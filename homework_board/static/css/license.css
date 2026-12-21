@@ -1,0 +1,128 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 BD1BWG */
+
+.license-page {
+  min-height: 100vh;
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(circle at 8% -6%, rgba(29, 78, 66, .12), transparent 30%),
+    linear-gradient(180deg, #f7f2e8 0%, #f0e9dc 100%);
+}
+
+.license-shell {
+  width: 100%;
+  max-width: 58rem;
+  margin: 0 auto;
+  padding: 1.2rem 1.2rem 3rem;
+}
+
+.license-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .7rem;
+  padding: .2rem .1rem 1rem;
+}
+
+.license-back {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .35rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 253, 248, .65);
+  color: var(--ink-soft);
+  font-size: .84rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.license-back:hover {
+  border-color: var(--line-strong);
+  background: #fffdf8;
+}
+
+.license-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .12rem;
+}
+
+.license-kicker {
+  color: var(--ink);
+  font-size: .9rem;
+  font-weight: 750;
+}
+
+.license-byline {
+  color: var(--muted);
+  font-size: .74rem;
+}
+
+.license-document {
+  padding: 1.6rem 1.7rem;
+  border: 1px solid rgba(109, 93, 67, .14);
+  border-radius: 1.2rem;
+  background: rgba(255, 253, 248, .94);
+  box-shadow: 0 .75rem 1.8rem rgba(44, 53, 47, .06);
+}
+
+.license-document h1 {
+  margin-top: .18rem;
+  color: var(--ink);
+  font-size: 1.65rem;
+  font-weight: 760;
+  letter-spacing: -.02em;
+  line-height: 1.35;
+}
+
+.license-note {
+  margin-top: .65rem;
+  padding: .8rem .9rem;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  background: #fffaf1;
+  color: var(--muted);
+  font-size: .86rem;
+  line-height: 1.75;
+}
+
+.license-text {
+  margin: 1.2rem 0 0;
+  padding: 0;
+  overflow-x: auto;
+  color: var(--ink-soft);
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: .78rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.license-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 1.2rem;
+}
+
+@media (max-width: 640px) {
+  .license-shell {
+    padding: .8rem .75rem 2.4rem;
+  }
+
+  .license-document {
+    padding: 1.2rem 1rem;
+    border-radius: 1rem;
+  }
+
+  .license-document h1 {
+    font-size: 1.35rem;
+  }
+
+  .license-brand {
+    align-items: flex-start;
+  }
+}

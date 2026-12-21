@@ -1,0 +1,30 @@
+# Runtime and development artifacts
+.venv/
+.browsers/
+.vendor/
+.runtime-build/
+.runtime-tmp/
+.screenshots/
+.tmp-data/
+.tmp-*/
+.tmp-*
+.wineprefix*/
+.wine-data/
+.wine-tmp/
+.xdg-runtime/
+.toolchain/
+dist/
+build/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+data/
+runtime/
+*.log
+
+# Local editor / OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

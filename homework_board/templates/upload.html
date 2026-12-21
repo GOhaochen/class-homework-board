@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}上传作业 · 班级作业板{% endblock %}
+{% block body_class %}upload-page{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/upload.css') }}?v={{ boot.version }}">
+{% endblock %}
+{% block content %}
+<div class="upload-shell">
+  <header class="upload-top">
+    <div class="upload-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48">
+          <rect width="48" height="48" rx="14" fill="#1d4e42"/>
+          <path d="M14 13h20a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3V16a3 3 0 0 1 3-3Z" fill="#f8f1e5"/>
+          <path d="M17 10v6M31 10v6" stroke="#c99a55" stroke-width="3" stroke-linecap="round"/>
+          <path d="M16 23l3.2 3.2 6-6.2" fill="none" stroke="#1d4e42" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M16 31h13" fill="none" stroke="#b7aa91" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="upload-brand-text">
+        <span class="upload-class" id="uploadClassName">班级作业板</span>
+        <strong>上传作业</strong>
+      </div>
+    </div>
+    <div class="upload-date" id="uploadDate">—</div>
+  </header>
+
+  <main class="upload-main">
+    <section class="upload-intro">
+      <p class="eyebrow">手机上传</p>
+      <h1>把作业发到白板上</h1>
+      <p>填写下面的内容，点击“发布到白板”。保存后会立刻出现在教室里，同学们就能看到了。</p>
+    </section>
+
+    <form class="upload-form" id="uploadForm" novalidate>
+      <section class="upload-card">
+        <div class="upload-step-head">
+          <span class="step-badge">1</span>
+          <div>
+            <h2>选择发布范围</h2>
+            <p>只发一个科目，还是一次发到所有科目？</p>
+          </div>
+        </div>
+        <div class="segmented segmented-wide" id="uploadScope" role="group" aria-label="发布范围">
+          <button type="button" data-scope="subject">单科</button>
+          <button type="button" data-scope="all">全科</button>
+        </div>
+        <p class="field-hint" id="uploadScopeHelp">全科作业会显示在每一个科目里，不用逐个添加。</p>
+
+        <div class="upload-subject-wrap" id="uploadSubjectField">
+          <span class="field-label">选择科目 <span class="req">*</span></span>
+          <div class="subject-picker subject-picker-mobile" id="uploadSubjects" role="group" aria-label="科目"></div>
+        </div>
+
+        <div class="upload-level-wrap" id="uploadLevelField" hidden>
+          <span class="field-label">选择层级 <span class="req">*</span></span>
+          <div class="segmented segmented-wide" id="uploadLevel" role="group" aria-label="层级">
+            <button type="button" data-level="A">A 层</button>
+            <button type="button" data-level="B">B 层</button>
+            <button type="button" data-level="AB">A/B 通用</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="upload-card">
+        <div class="upload-step-head">
+          <span class="step-badge">2</span>
+          <div>
+            <h2>填写作业内容</h2>
+            <p>有预设就直接点一下，标题会自动填好。</p>
+          </div>
+        </div>
+
+        <div class="upload-presets-wrap">
+          <span class="field-label">快捷预设</span>
+          <div class="preset-chips" id="uploadPresets"></div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="uploadTitle">作业标题 <span class="req">*</span></label>
+          <input class="text-input text-input-lg" id="uploadTitle" type="text" maxlength="80" placeholder="例如：练习册" autocomplete="off" enterkeyhint="next">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="uploadContent">详细内容 <span class="optional">可不填</span></label>
+          <textarea class="text-input" id="uploadContent" rows="4" maxlength="4000" placeholder="例如：P12 第 1—5 题，明天早读前交"></textarea>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label class="field-label" for="uploadDue">截止日期 <span class="optional">可不填</span></label>
+            <input class="text-input" id="uploadDue" type="date">
+          </div>
+          <div class="field">
+            <label class="field-label" for="uploadAuthor">发布人</label>
+            <input class="text-input" id="uploadAuthor" type="text" maxlength="30" placeholder="老师" autocomplete="name">
+          </div>
+        </div>
+      </section>
+
+      <section class="upload-card">
+        <div class="upload-step-head">
+          <span class="step-badge">3</span>
+          <div>
+            <h2>添加图片或文件 <span class="optional">可不传</span></h2>
+            <p>可以拍作业照片，也可以选择手机里的文件。</p>
+          </div>
+        </div>
+
+        <div class="upload-file-buttons">
+          <button class="photo-btn" id="photoPickBtn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-camera"></use></svg>
+            <span>
+              <strong>拍照</strong>
+              <small>拍下纸质作业</small>
+            </span>
+          </button>
+          <button class="photo-btn" id="filePickBtn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+            <span>
+              <strong>选择图片或文件</strong>
+              <small>可一次选择多个</small>
+            </span>
+          </button>
+        </div>
+        <input type="file" id="photoInput" accept="image/*" capture="environment" multiple hidden>
+        <input type="file" id="fileInput" multiple hidden>
+        <div class="upload-file-list" id="uploadFileList"></div>
+        <p class="field-hint" id="uploadFileHint">单个文件不超过 40 MB，每次最多 8 个文件。</p>
+      </section>
+
+      <p class="form-error upload-error" id="uploadError" role="alert" hidden></p>
+
+      <div class="upload-submit-bar">
+        <div class="upload-target">
+          <span class="target-label">将发布到</span>
+          <strong id="uploadTarget">语文</strong>
+        </div>
+        <button class="btn btn-primary btn-submit" id="uploadSubmit" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+          <span>发布到白板</span>
+        </button>
+      </div>
+    </form>
+
+    <section class="upload-success" id="uploadSuccess" hidden>
+      <div class="success-mark" aria-hidden="true">
+        <svg class="icon"><use href="#icon-check"></use></svg>
+      </div>
+      <p class="eyebrow">上传成功</p>
+      <h2>作业已经发布到白板</h2>
+      <p class="success-summary" id="uploadSuccessSummary"></p>
+      <p class="success-note">现在可以关闭这个页面，或者再传一项作业。</p>
+      <button class="btn btn-primary btn-lg" id="uploadAgainBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
+        <span>再传一项</span>
+      </button>
+    </section>
+
+    <p class="upload-footnote">
+      <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+      <span>只在教室内网传输，作业信息只保存在白板电脑上。</span>
+    </p>
+  </main>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/upload.js') }}?v={{ boot.version }}"></script>
+{% endblock %}

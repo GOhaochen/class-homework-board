@@ -1,0 +1,1162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BD1BWG
+"""Flask application: board API, LAN upload API, attachments and native helpers."""
+
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from datetime import date
+from functools import wraps
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from uuid import uuid4
+
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    url_for,
+)
+
+from . import APP_NAME, AUTHOR, LICENSE_NAME, VERSION
+from . import autostart, firewall, network
+from .config import SettingsStore
+from .constants import (
+    ALLOWED_EXTENSIONS,
+    AUTHOR_MAX_LENGTH,
+    CLASS_NAME_MAX_LENGTH,
+    CONTENT_MAX_LENGTH,
+    COUNTDOWN_TITLE_MAX_LENGTH,
+    DESCRIPTION,
+    FONT_SCALE_MAX,
+    FONT_SCALE_MIN,
+    IMAGE_EXTENSIONS,
+    LEVEL_KEYS,
+    LEVEL_SUBJECTS,
+    LEVELS,
+    MAX_FILE_SIZE,
+    MAX_FILES_PER_ASSIGNMENT,
+    MAX_REQUEST_BYTES,
+    PRESET_NAME_MAX_LENGTH,
+    SUBJECT_BY_KEY,
+    SUBJECTS,
+    THUMBNAIL_IMAGE_EXTENSIONS,
+    TITLE_MAX_LENGTH,
+    UPLOADER_NAME_MAX_LENGTH,
+)
+from .db import Database, now_iso
+from .paths import DataPaths, resolve_data_dir
+from .qr import qr_svg
+
+logger = logging.getLogger(__name__)
+
+IS_WINDOWS = sys.platform.startswith("win")
+LOCAL_ADDRESSES = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+UPLOAD_HEADER = "X-Homework-Board"
+UPLOAD_HEADER_VALUE = "1"
+
+# Extensions browsers can show inline safely. Everything else is opened by the
+# OS from the local-only /open endpoint.
+INLINE_EXTENSIONS = IMAGE_EXTENSIONS | frozenset(
+    {".pdf", ".txt", ".mp3", ".m4a", ".wav", ".mp4", ".mov"}
+)
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+# ---------------------------------------------------------------------------
+# Validation helpers
+# ---------------------------------------------------------------------------
+def _text(
+    value: Any,
+    label: str,
+    max_length: int,
+    *,
+    required: bool = False,
+    multiline: bool = False,
+    default: str = "",
+) -> str:
+    if value is None:
+        value = default
+    if not isinstance(value, str):
+        raise ApiError(f"{label}格式不正确。")
+    if multiline:
+        value = value.replace("\r\n", "\n").replace("\r", "\n")
+        value = "".join(
+            char for char in value if char in "\n\t" or (ord(char) >= 32 and ord(char) != 127)
+        )
+    else:
+        value = value.replace("\r", " ").replace("\n", " ")
+        value = "".join(char for char in value if ord(char) >= 32 and ord(char) != 127)
+    value = value.strip()
+    if len(value) > max_length:
+        raise ApiError(f"{label}不能超过 {max_length} 个字符。")
+    if required and not value:
+        raise ApiError(f"请填写{label}。")
+    return value
+
+
+def _bool(value: Any, label: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in {"true", "1", "yes", "on"}:
+        return True
+    if isinstance(value, str) and value.strip().lower() in {"false", "0", "no", "off", ""}:
+        return False
+    raise ApiError(f"{label}格式不正确。")
+
+
+def _parse_date(value: Any, label: str, *, required: bool = False) -> date | None:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ApiError(f"{label}格式不正确。")
+    value = value.strip()
+    if not value:
+        if required:
+            raise ApiError(f"请填写{label}。")
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ApiError(f"{label}格式不正确。") from exc
+
+
+def _int_list(value: Any, label: str) -> list[int]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            value = json.loads(text)
+        except ValueError:
+            value = [part.strip() for part in text.split(",") if part.strip()]
+    if not isinstance(value, (list, tuple)):
+        raise ApiError(f"{label}格式不正确。")
+    ids: list[int] = []
+    for item in value:
+        if isinstance(item, bool):
+            raise ApiError(f"{label}格式不正确。")
+        try:
+            number = int(item)
+        except (TypeError, ValueError) as exc:
+            raise ApiError(f"{label}格式不正确。") from exc
+        if number > 0 and number not in ids:
+            ids.append(number)
+    return ids
+
+
+def _original_filename(filename: str | None) -> str:
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(char for char in name if ord(char) >= 32 and ord(char) != 127).strip()
+    if not name:
+        name = "附件"
+    if len(name) > 180:
+        stem, suffix = os.path.splitext(name)
+        name = stem[: 180 - len(suffix)] + suffix
+    return name
+
+
+def _extension(filename: str) -> str:
+    return Path(filename).suffix.lower()
+
+
+def _clean_level_subject(
+    subject: str, level: Any, label: str, *, allow_default: bool = False
+) -> str | None:
+    if subject in LEVEL_SUBJECTS:
+        if level is None or (isinstance(level, str) and not level.strip()):
+            if allow_default:
+                return "AB"
+            raise ApiError(f"请选择{label}的 A 层、B 层或 A/B 通用。")
+        if not isinstance(level, str) or level.strip().upper() not in LEVEL_KEYS:
+            raise ApiError(f"{label}的层级只能是 A 层、B 层或 A/B 通用。")
+        return level.strip().upper()
+    return None
+
+
+def validate_scope(
+    data: dict[str, Any],
+    existing: dict[str, Any] | None,
+    *,
+    allow_default_level: bool = False,
+) -> tuple[str, str | None, str | None]:
+    def pick(key: str) -> Any:
+        if key in data and data[key] is not None:
+            return data[key]
+        if existing is not None:
+            return existing.get(key)
+        return None
+
+    raw_scope = pick("scope")
+    if raw_scope is None:
+        raise ApiError("请选择发布范围（单科或全科）。")
+    scope = str(raw_scope).strip().lower()
+    if scope not in {"subject", "all"}:
+        raise ApiError("发布范围只能是单科或全科。")
+    if scope == "all":
+        return "all", None, None
+    subject = pick("subject")
+    if subject is None:
+        raise ApiError("请选择科目。")
+    subject = str(subject).strip().lower()
+    if subject not in SUBJECT_BY_KEY:
+        raise ApiError("科目不在可选列表中。")
+    level = _clean_level_subject(
+        subject,
+        pick("level"),
+        "数学 / 英语",
+        allow_default=allow_default_level,
+    )
+    return "subject", subject, level
+
+
+def _assignment_fields(
+    data: dict[str, Any],
+    existing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    def pick(key: str, default: Any = "") -> Any:
+        if key in data:
+            return data[key]
+        if existing is not None:
+            return existing.get(key, default)
+        return default
+
+    title = _text(pick("title", ""), "作业标题", TITLE_MAX_LENGTH, required=True)
+    content = _text(
+        pick("content", ""),
+        "作业内容",
+        CONTENT_MAX_LENGTH,
+        multiline=True,
+    )
+    scope, subject, level = validate_scope(data, existing)
+    due = _parse_date(pick("due_date", ""), "截止日期")
+    author = _text(
+        pick("author", ""),
+        "发布人",
+        AUTHOR_MAX_LENGTH,
+        default="老师",
+    ) or "老师"
+    return {
+        "title": title,
+        "content": content,
+        "scope": scope,
+        "subject": subject,
+        "level": level,
+        "due_date": due.isoformat() if due else None,
+        "author": author,
+    }
+
+
+def _preset_fields(
+    data: dict[str, Any],
+    existing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    def pick(key: str, default: Any = None) -> Any:
+        if key in data and data[key] is not None:
+            return data[key]
+        if existing is not None:
+            return existing.get(key, default)
+        return default
+
+    name = _text(pick("name", ""), "预设名称", PRESET_NAME_MAX_LENGTH, required=True)
+    scope, subject, level = validate_scope(
+        {"scope": pick("scope"), "subject": pick("subject"), "level": pick("level")},
+        None,
+        allow_default_level=True,
+    )
+    return {"name": name, "scope": scope, "subject": subject, "level": level}
+
+
+def _countdown_fields(
+    data: dict[str, Any],
+    existing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    def pick(key: str, default: Any = None) -> Any:
+        if key in data:
+            return data[key]
+        if existing is not None:
+            return existing.get(key, default)
+        return default
+
+    title = _text(
+        pick("title", ""),
+        "倒计日名称",
+        COUNTDOWN_TITLE_MAX_LENGTH,
+        required=True,
+    )
+    target = _parse_date(pick("target_date", ""), "目标日期", required=True)
+    assert target is not None
+    return {"title": title, "target_date": target}
+
+
+# ---------------------------------------------------------------------------
+# App factory
+# ---------------------------------------------------------------------------
+def create_app(
+    data_dir: DataPaths | str | os.PathLike[str] | None = None,
+    *,
+    port: int = 5080,
+    settings_store: SettingsStore | None = None,
+    database: Database | None = None,
+    ips_provider: Callable[[], Iterable[str]] | None = None,
+    shutdown_callback: Callable[[], None] | None = None,
+) -> Flask:
+    """Build the Flask app.
+
+    ``ips_provider`` exists so tests can simulate an offline classroom without
+    touching the network stack. In production the automatically detected LAN
+    address is used, unless the teacher explicitly picked one in Settings.
+    """
+    if isinstance(data_dir, DataPaths):
+        paths = data_dir.ensure()
+    else:
+        paths = resolve_data_dir(data_dir)
+    store = settings_store or SettingsStore(paths.settings)
+    db = database or Database(paths.db)
+    db.initialize()
+
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
+    app.extensions["homework_board"] = {
+        "paths": paths,
+        "settings": store,
+        "db": db,
+        "port": port,
+    }
+
+    # -- request context helpers ----------------------------------------
+    def _local_network_ips() -> list[str]:
+        try:
+            if ips_provider is not None:
+                return list(ips_provider())
+            return network.get_lan_ips()
+        except Exception:  # pragma: no cover - defensive
+            return []
+
+    def is_local_request() -> bool:
+        address = request.remote_addr or ""
+        if address in LOCAL_ADDRESSES:
+            return True
+        if address.startswith("127."):
+            return True
+        return address in _local_network_ips()
+
+    def network_payload() -> dict[str, Any]:
+        settings = store.snapshot()
+        return network.network_info(
+            str(settings.get("lan_ip") or ""),
+            port,
+            resolver=ips_provider,
+        )
+
+    def local_only(view: Callable[..., Response]):
+        @wraps(view)
+        def wrapper(*args: Any, **kwargs: Any):
+            if not is_local_request():
+                return (
+                    jsonify(
+                        {
+                            "error": "这项操作只能在教室白板的本机软件中进行。",
+                            "code": "local_only",
+                        }
+                    ),
+                    403,
+                )
+            return view(*args, **kwargs)
+
+        return wrapper
+
+    def app_info() -> dict[str, str]:
+        return {
+            "name": APP_NAME,
+            "version": VERSION,
+            "author": AUTHOR,
+            "license": LICENSE_NAME,
+            "description": DESCRIPTION,
+        }
+
+    def settings_payload() -> dict[str, Any]:
+        settings = store.snapshot()
+        auto = autostart.status()
+        return {
+            "font_scale": settings.get("font_scale", 1.0),
+            "class_name": settings.get("class_name", ""),
+            "uploader_name": settings.get("uploader_name", "老师"),
+            "lan_ip": settings.get("lan_ip", ""),
+            "on_top": bool(settings.get("on_top", False)),
+            "window_mode": settings.get("window_mode", "desktop"),
+            "autostart": bool(auto.get("enabled", False)),
+            "autostart_supported": bool(auto.get("supported", False)),
+            "window": settings.get("window", {"width": 1440, "height": 900}),
+            "note_window": settings.get("note_window", {"width": 620, "height": 740}),
+            "port": port,
+        }
+
+    def attachment_public(attachment: dict[str, Any]) -> dict[str, Any]:
+        original = str(attachment.get("original_name") or "附件")
+        extension = _extension(original)
+        thumb_name = attachment.get("thumb_name")
+        return {
+            "id": attachment["id"],
+            "name": original,
+            "size": int(attachment.get("size") or 0),
+            "mime": attachment.get("mime") or "application/octet-stream",
+            "is_image": extension in IMAGE_EXTENSIONS,
+            "is_video": extension in {".mp4", ".mov"},
+            "is_audio": extension in {".mp3", ".m4a", ".wav"},
+            "previewable": bool(thumb_name),
+            "url": url_for("get_attachment", attachment_id=attachment["id"]),
+            "thumb_url": (
+                url_for("get_attachment_thumb", attachment_id=attachment["id"])
+                if thumb_name
+                else None
+            ),
+        }
+
+    def assignment_public(assignment: dict[str, Any]) -> dict[str, Any]:
+        subject = assignment.get("subject")
+        subject_meta = SUBJECT_BY_KEY.get(subject) if subject else None
+        level = assignment.get("level")
+        level_name = next(
+            (item["name"] for item in LEVELS if item["key"] == level), None
+        )
+        return {
+            "id": assignment["id"],
+            "title": assignment["title"],
+            "content": assignment.get("content", ""),
+            "scope": assignment["scope"],
+            "subject": subject,
+            "subject_name": subject_meta["name"] if subject_meta else "全科",
+            "subject_short": subject_meta["short"] if subject_meta else "全",
+            "subject_color": subject_meta["color"] if subject_meta else "#9b7a36",
+            "level": level,
+            "level_name": level_name,
+            "due_date": assignment.get("due_date"),
+            "author": assignment.get("author") or "老师",
+            "created_at": assignment["created_at"],
+            "updated_at": assignment["updated_at"],
+            "attachments": [
+                attachment_public(item) for item in assignment.get("attachments", [])
+            ],
+        }
+
+    def preset_public(preset: dict[str, Any]) -> dict[str, Any]:
+        subject = preset.get("subject")
+        level = preset.get("level")
+        subject_meta = SUBJECT_BY_KEY.get(subject) if subject else None
+        level_name = next(
+            (item["name"] for item in LEVELS if item["key"] == level), None
+        )
+        return {
+            "id": preset["id"],
+            "name": preset["name"],
+            "scope": preset["scope"],
+            "subject": subject,
+            "subject_name": subject_meta["name"] if subject_meta else "全科",
+            "level": level,
+            "level_name": level_name,
+            "sort_order": preset.get("sort_order", 0),
+        }
+
+    def upload_info_public() -> dict[str, Any]:
+        settings = store.snapshot()
+        return {
+            "class_name": settings.get("class_name", ""),
+            "uploader_name": settings.get("uploader_name", "老师"),
+            "presets": [preset_public(item) for item in db.list_presets()],
+            "subjects": SUBJECTS,
+            "levels": LEVELS,
+            "today": date.today().isoformat(),
+        }
+
+    def _load_payload() -> dict[str, Any]:
+        if request.is_json:
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ApiError("请求内容格式不正确。")
+            return payload
+        if request.mimetype in {
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+        }:
+            return request.form.to_dict(flat=True)
+        if not request.data:
+            return {}
+        raise ApiError("请使用表单或 JSON 提交。")
+
+    def _selected_files() -> list[tuple[Any, str, str]]:
+        files = []
+        for storage in request.files.getlist("files"):
+            if storage and storage.filename:
+                files.append(storage)
+        if not files:
+            for storage in request.files.getlist("file"):
+                if storage and storage.filename:
+                    files.append(storage)
+        return _validate_file_storages(files)
+
+    def _validate_file_storages(files: list[Any]) -> list[tuple[Any, str, str]]:
+        if len(files) > MAX_FILES_PER_ASSIGNMENT:
+            raise ApiError(
+                f"每次最多上传 {MAX_FILES_PER_ASSIGNMENT} 个文件。",
+                400,
+            )
+        cleaned: list[tuple[Any, str, str]] = []
+        for storage in files:
+            original = _original_filename(storage.filename)
+            extension = _extension(original)
+            if extension not in ALLOWED_EXTENSIONS:
+                raise ApiError(
+                    f"「{original}」的类型不支持。可上传图片、PDF、Office/WPS 文档、"
+                    "压缩包或音视频文件。"
+                )
+            length = getattr(storage, "content_length", None)
+            if length is not None and int(length) > MAX_FILE_SIZE:
+                raise ApiError(
+                    f"「{original}」超过单个文件 {MAX_FILE_SIZE // (1024 * 1024)} MB 的限制。"
+                )
+            cleaned.append((storage, original, extension))
+        return cleaned
+
+    def _after_upload_cleanup(records: Iterable[dict[str, Any]]) -> None:
+        for record in records:
+            _unlink_file_record(record)
+
+    def _unlink_file_record(record: dict[str, Any]) -> None:
+        for key in ("stored_name", "thumb_name"):
+            name = record.get(key)
+            if not name:
+                continue
+            try:
+                (paths.uploads / Path(str(name)).name).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("清理附件文件失败：%s", name, exc_info=True)
+
+    def _unlink_refs(records: Iterable[dict[str, Any]]) -> None:
+        _after_upload_cleanup(records)
+
+    def _store_upload_files(
+        assignment_id: int, selected: Iterable[tuple[Any, str, str]]
+    ) -> list[dict[str, Any]]:
+        added: list[dict[str, Any]] = []
+        try:
+            for storage, original, extension in selected:
+                stored_name = f"{uuid4().hex}{extension}"
+                destination = paths.uploads / stored_name
+                thumb_path: Path | None = None
+                try:
+                    storage.save(str(destination))
+                    size = destination.stat().st_size
+                    if size <= 0:
+                        raise ApiError(f"「{original}」是空文件，已取消上传。")
+                    if size > MAX_FILE_SIZE:
+                        raise ApiError(
+                            f"「{original}」超过单个文件 "
+                            f"{MAX_FILE_SIZE // (1024 * 1024)} MB 的限制。"
+                        )
+                    thumb_name: str | None = None
+                    if extension in THUMBNAIL_IMAGE_EXTENSIONS:
+                        thumb_name = f"{Path(stored_name).stem}.thumb.jpg"
+                        thumb_path = paths.uploads / thumb_name
+                        if not _make_thumbnail(destination, thumb_path):
+                            thumb_name = None
+                            thumb_path = None
+                    mime = mimetypes.guess_type(original)[0] or "application/octet-stream"
+                    try:
+                        record = db.add_attachment(
+                            assignment_id,
+                            stored_name=stored_name,
+                            original_name=original,
+                            mime=mime,
+                            size=size,
+                            thumb_name=thumb_name,
+                        )
+                    except Exception:
+                        destination.unlink(missing_ok=True)
+                        if thumb_path is not None:
+                            thumb_path.unlink(missing_ok=True)
+                        raise
+                    added.append(record)
+                except ApiError:
+                    destination.unlink(missing_ok=True)
+                    if thumb_path is not None:
+                        thumb_path.unlink(missing_ok=True)
+                    raise
+                except OSError as exc:
+                    logger.exception("保存附件失败：%s", original)
+                    destination.unlink(missing_ok=True)
+                    if thumb_path is not None:
+                        thumb_path.unlink(missing_ok=True)
+                    raise ApiError(f"保存附件「{original}」失败，请检查磁盘空间后重试。") from exc
+        except Exception:
+            if added:
+                removed = db.delete_attachments(assignment_id, [r["id"] for r in added])
+                _unlink_refs(removed)
+            raise
+        return added
+
+    def _make_thumbnail(source: Path, target: Path) -> bool:
+        """Best-effort JPEG thumbnail. HEIC etc. fall back to a file chip."""
+        try:
+            from PIL import Image, ImageOps
+        except Exception:  # pragma: no cover - Pillow is a declared dependency
+            logger.debug("Pillow 不可用，跳过缩略图。")
+            return False
+        try:
+            with Image.open(source) as image:
+                image = ImageOps.exif_transpose(image)
+                image.seek(0)
+                if image.mode in {"RGBA", "LA"} or (
+                    image.mode == "P" and "transparency" in image.info
+                ):
+                    rgba = image.convert("RGBA")
+                    background = Image.new("RGB", rgba.size, (255, 255, 255))
+                    background.paste(rgba, mask=rgba.getchannel("A"))
+                    converted = background
+                else:
+                    converted = image.convert("RGB")
+                converted.thumbnail((640, 640), Image.Resampling.LANCZOS)
+                converted.save(
+                    target,
+                    "JPEG",
+                    quality=84,
+                    optimize=True,
+                    progressive=True,
+                )
+            return True
+        except Exception:
+            logger.debug("生成图片缩略图失败：%s", source, exc_info=True)
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+
+    def _thumbnail_exists(attachment: dict[str, Any]) -> Path | None:
+        name = attachment.get("thumb_name")
+        if not name:
+            return None
+        path = paths.uploads / Path(str(name)).name
+        return path if path.is_file() else None
+
+    def _attachment_path(attachment: dict[str, Any]) -> Path | None:
+        path = paths.uploads / Path(str(attachment.get("stored_name") or "")).name
+        return path if path.is_file() else None
+
+    def _assignment_files_count(assignment: dict[str, Any]) -> int:
+        return len(assignment.get("attachments", []))
+
+    # -- before request: remote writes require our upload header ---------
+    @app.before_request
+    def _write_guard():
+        # The custom header cannot be added by a plain cross-site HTML form or
+        # by a page on another origin (it would trigger a CORS preflight that we
+        # never approve). This protects localhost management APIs from drive-by
+        # requests while keeping same-origin fetch from the board/upload pages
+        # simple.
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            if request.headers.get(UPLOAD_HEADER) != UPLOAD_HEADER_VALUE:
+                return (
+                    jsonify(
+                        {
+                            "error": "请求缺少安全标记，请从班级作业板页面中操作。",
+                            "code": "upload_header_required",
+                        }
+                    ),
+                    403,
+                )
+        return None
+
+    # -- pages ------------------------------------------------------------
+    @app.get("/")
+    def board_page():
+        if not is_local_request():
+            return redirect(url_for("upload_page"))
+        boot = {
+            "version": VERSION,
+            "font_scale": store.snapshot().get("font_scale", 1.0),
+            "platform": sys.platform,
+            "desktop": False,
+        }
+        return render_template("board.html", boot=boot)
+
+    @app.get("/desktop")
+    def desktop_page():
+        if not is_local_request():
+            return redirect(url_for("upload_page"))
+        boot = {
+            "version": VERSION,
+            "font_scale": store.snapshot().get("font_scale", 1.0),
+            "platform": sys.platform,
+            "desktop": True,
+            "class_name": store.snapshot().get("class_name", ""),
+        }
+        return render_template("board.html", boot=boot)
+
+    @app.get("/upload")
+    def upload_page():
+        boot = {
+            "version": VERSION,
+            "font_scale": 1.0,
+            "platform": sys.platform,
+        }
+        return render_template("upload.html", boot=boot)
+
+    @app.get("/license")
+    def license_page():
+        license_file = Path(__file__).resolve().parent.parent / "LICENSE"
+        text = ""
+        try:
+            text = license_file.read_text(encoding="utf-8")
+        except OSError:
+            text = "本项目以 GNU General Public License v3.0 或更高版本发布。"
+        return render_template("license.html", license_text=text, app=app_info())
+
+    @app.get("/healthz")
+    def healthz():
+        return jsonify({"ok": True, "app": APP_NAME, "version": VERSION})
+
+    # -- public API -------------------------------------------------------
+    @app.get("/api/public")
+    def api_public():
+        return jsonify(
+            {
+                "app": app_info(),
+                **upload_info_public(),
+                "max_file_size": MAX_FILE_SIZE,
+                "max_files": MAX_FILES_PER_ASSIGNMENT,
+                "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
+            }
+        )
+
+    # -- board API --------------------------------------------------------
+    @app.get("/api/board")
+    @local_only
+    def api_board():
+        payload = {
+            "app": app_info(),
+            "settings": settings_payload(),
+            "subjects": SUBJECTS,
+            "levels": LEVELS,
+            "assignments": [
+                assignment_public(item) for item in db.list_assignments()
+            ],
+            "presets": [preset_public(item) for item in db.list_presets()],
+            "countdowns": db.list_countdowns(),
+            "network": network_payload(),
+            "today": date.today().isoformat(),
+            "server_time": now_iso(),
+            "platform": sys.platform,
+            "storage_path": str(paths.root),
+            "features": {
+                "autostart": IS_WINDOWS,
+                "firewall_setup": IS_WINDOWS,
+                "open_data_folder": True,
+            },
+            "files": {
+                "max_file_size": MAX_FILE_SIZE,
+                "max_files": MAX_FILES_PER_ASSIGNMENT,
+                "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
+            },
+        }
+        return jsonify(payload)
+
+    @app.get("/api/qr.svg")
+    @local_only
+    def api_qr():
+        info = network_payload()
+        upload_url = info.get("upload_url")
+        if not upload_url:
+            return (
+                jsonify({"error": "未检测到局域网地址。请确认已连接 Wi-Fi 或网线。"}),
+                404,
+            )
+        response = Response(qr_svg(upload_url), mimetype="image/svg+xml")
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
+    # -- assignments ------------------------------------------------------
+    @app.post("/api/assignments")
+    def api_create_assignment():
+        payload = _load_payload()
+        fields = _assignment_fields(payload)
+        selected_files = _selected_files()
+        created = db.create_assignment(**fields)
+        try:
+            _store_upload_files(created["id"], selected_files)
+        except Exception:
+            removed = db.delete_assignment(created["id"])
+            if removed:
+                _unlink_refs(removed)
+            raise
+        fresh = db.get_assignment(created["id"])
+        assert fresh is not None
+        creator_address = request.remote_addr or ""
+        logger.info(
+            "新增作业 #%s《%s》（%s%s），来源 %s",
+            fresh["id"],
+            fresh["title"],
+            "全科" if fresh["scope"] == "all" else fresh["subject"],
+            f" {fresh['level']}" if fresh["level"] else "",
+            creator_address,
+        )
+        return jsonify(assignment_public(fresh)), 201
+
+    @app.put("/api/assignments/<int:assignment_id>")
+    @local_only
+    def api_update_assignment(assignment_id: int):
+        existing = db.get_assignment(assignment_id)
+        if existing is None:
+            raise ApiError("这项作业不存在或已被删除。", 404)
+        payload = _load_payload()
+        selected_files = _selected_files()
+        remove_ids = _int_list(payload.get("remove_attachment_ids"), "要删除的附件")
+        existing_ids = {item["id"] for item in existing.get("attachments", [])}
+        effective_removals = [value for value in remove_ids if value in existing_ids]
+        remaining = _assignment_files_count(existing) - len(effective_removals)
+        if remaining + len(selected_files) > MAX_FILES_PER_ASSIGNMENT:
+            raise ApiError(
+                f"每项作业最多保留 {MAX_FILES_PER_ASSIGNMENT} 个附件，"
+                "请先删除旧附件或减少新文件。"
+            )
+        fields = _assignment_fields(payload, existing)
+        updated = db.update_assignment(assignment_id, **fields)
+        if updated is None:
+            raise ApiError("这项作业不存在或已被删除。", 404)
+        if effective_removals:
+            removed = db.delete_attachments(assignment_id, effective_removals)
+            _unlink_refs(removed)
+        if selected_files:
+            _store_upload_files(assignment_id, selected_files)
+        fresh = db.get_assignment(assignment_id)
+        assert fresh is not None
+        logger.info("修改作业 #%s《%s》", assignment_id, fresh["title"])
+        return jsonify(assignment_public(fresh))
+
+    @app.delete("/api/assignments/<int:assignment_id>")
+    @local_only
+    def api_delete_assignment(assignment_id: int):
+        removed = db.delete_assignment(assignment_id)
+        if removed is None:
+            raise ApiError("这项作业不存在或已被删除。", 404)
+        _unlink_refs(removed)
+        logger.info("删除作业 #%s", assignment_id)
+        return jsonify({"ok": True})
+
+    # -- attachments ------------------------------------------------------
+    @app.get("/api/attachments/<int:attachment_id>")
+    @local_only
+    def get_attachment(attachment_id: int):
+        attachment = db.get_attachment(attachment_id)
+        if attachment is None:
+            raise ApiError("附件不存在。", 404)
+        path = _attachment_path(attachment)
+        if path is None:
+            raise ApiError("附件文件已被移动或删除。", 404)
+        extension = _extension(str(attachment.get("original_name") or ""))
+        force_download = request.args.get("download") == "1"
+        inline = not force_download and extension in INLINE_EXTENSIONS
+        response = send_file(
+            path,
+            mimetype=attachment.get("mime") or "application/octet-stream",
+            as_attachment=not inline,
+            download_name=str(attachment.get("original_name") or "附件"),
+            conditional=True,
+            max_age=3600,
+        )
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.get("/api/attachments/<int:attachment_id>/thumb")
+    @local_only
+    def get_attachment_thumb(attachment_id: int):
+        attachment = db.get_attachment(attachment_id)
+        if attachment is None:
+            raise ApiError("附件不存在。", 404)
+        path = _thumbnail_exists(attachment)
+        if path is None:
+            raise ApiError("这张图片没有可用的缩略图。", 404)
+        response = send_file(
+            path,
+            mimetype="image/jpeg",
+            as_attachment=False,
+            download_name="thumbnail.jpg",
+            conditional=True,
+            max_age=86400,
+        )
+        response.headers["Cache-Control"] = "private, max-age=86400"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.post("/api/attachments/<int:attachment_id>/open")
+    @local_only
+    def open_attachment(attachment_id: int):
+        attachment = db.get_attachment(attachment_id)
+        if attachment is None:
+            raise ApiError("附件不存在。", 404)
+        path = _attachment_path(attachment)
+        if path is None:
+            raise ApiError("附件文件已被移动或删除。", 404)
+        try:
+            if IS_WINDOWS:
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                if shutil.which("xdg-open"):
+                    subprocess.Popen(["xdg-open", str(path)])
+                else:
+                    raise ApiError("当前系统无法直接打开附件，请在数据文件夹中查看。")
+        except OSError as exc:
+            raise ApiError("无法调用系统程序打开这个附件。") from exc
+        return jsonify({"ok": True})
+
+    # -- presets ----------------------------------------------------------
+    @app.get("/api/presets")
+    @local_only
+    def api_list_presets():
+        return jsonify(
+            {"presets": [preset_public(item) for item in db.list_presets()]}
+        )
+
+    @app.post("/api/presets")
+    @local_only
+    def api_create_preset():
+        fields = _preset_fields(_load_payload())
+        created = db.create_preset(**fields)
+        return jsonify(preset_public(created)), 201
+
+    @app.put("/api/presets/<int:preset_id>")
+    @local_only
+    def api_update_preset(preset_id: int):
+        existing = db.get_preset(preset_id)
+        if existing is None:
+            raise ApiError("这个预设不存在或已被删除。", 404)
+        fields = _preset_fields(_load_payload(), existing)
+        updated = db.update_preset(preset_id, **fields)
+        if updated is None:
+            raise ApiError("这个预设不存在或已被删除。", 404)
+        return jsonify(preset_public(updated))
+
+    @app.delete("/api/presets/<int:preset_id>")
+    @local_only
+    def api_delete_preset(preset_id: int):
+        if not db.delete_preset(preset_id):
+            raise ApiError("这个预设不存在或已被删除。", 404)
+        return jsonify({"ok": True})
+
+    # -- countdowns -------------------------------------------------------
+    @app.get("/api/countdowns")
+    @local_only
+    def api_list_countdowns():
+        return jsonify({"countdowns": db.list_countdowns()})
+
+    @app.post("/api/countdowns")
+    @local_only
+    def api_create_countdown():
+        fields = _countdown_fields(_load_payload())
+        created = db.create_countdown(**fields)
+        return jsonify(created), 201
+
+    @app.put("/api/countdowns/<int:countdown_id>")
+    @local_only
+    def api_update_countdown(countdown_id: int):
+        existing = db.get_countdown(countdown_id)
+        if existing is None:
+            raise ApiError("这个倒计日不存在或已被删除。", 404)
+        fields = _countdown_fields(_load_payload(), existing)
+        updated = db.update_countdown(countdown_id, **fields)
+        if updated is None:
+            raise ApiError("这个倒计日不存在或已被删除。", 404)
+        return jsonify(updated)
+
+    @app.delete("/api/countdowns/<int:countdown_id>")
+    @local_only
+    def api_delete_countdown(countdown_id: int):
+        if not db.delete_countdown(countdown_id):
+            raise ApiError("这个倒计日不存在或已被删除。", 404)
+        return jsonify({"ok": True})
+
+    # -- settings ---------------------------------------------------------
+    @app.put("/api/settings")
+    @local_only
+    def api_update_settings():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise ApiError("设置内容格式不正确。")
+        updates: dict[str, Any] = {}
+        if "font_scale" in payload:
+            try:
+                scale = float(payload["font_scale"])
+            except (TypeError, ValueError) as exc:
+                raise ApiError("字体大小格式不正确。") from exc
+            if not FONT_SCALE_MIN <= scale <= FONT_SCALE_MAX:
+                raise ApiError(
+                    f"字体大小需在 {int(FONT_SCALE_MIN * 100)}% 至 "
+                    f"{int(FONT_SCALE_MAX * 100)}% 之间。"
+                )
+            updates["font_scale"] = round(scale, 2)
+        if "class_name" in payload:
+            updates["class_name"] = _text(
+                payload["class_name"],
+                "班级名称",
+                CLASS_NAME_MAX_LENGTH,
+            )
+        if "uploader_name" in payload:
+            name = _text(
+                payload["uploader_name"],
+                "默认发布人",
+                UPLOADER_NAME_MAX_LENGTH,
+            )
+            updates["uploader_name"] = name or "老师"
+        if "lan_ip" in payload:
+            raw = payload["lan_ip"]
+            if not isinstance(raw, str):
+                raise ApiError("网络地址格式不正确。")
+            raw = raw.strip()
+            if raw and not network.is_usable_ipv4(raw):
+                raise ApiError("网络地址不是有效的局域网 IPv4 地址。")
+            updates["lan_ip"] = raw
+            network.clear_cache()
+        if "window_mode" in payload:
+            mode = payload["window_mode"]
+            if mode not in {"desktop", "classic"}:
+                raise ApiError("显示方式只能是桌面便签或普通窗口。")
+            updates["window_mode"] = mode
+        if "autostart" in payload:
+            enabled = _bool(payload["autostart"], "开机自启")
+            if enabled and not autostart.IS_WINDOWS:
+                raise ApiError("开机自动启动目前只支持 Windows。")
+            if autostart.IS_WINDOWS:
+                enabled = autostart.set_enabled(enabled)
+            updates["autostart"] = enabled
+        if updates:
+            store.update(updates)
+        return jsonify(settings_payload())
+
+    # -- local system helpers --------------------------------------------
+    @app.post("/api/system/open-data")
+    @local_only
+    def api_open_data_folder():
+        try:
+            if IS_WINDOWS:
+                os.startfile(str(paths.root))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(paths.root)])
+            elif shutil.which("xdg-open"):
+                subprocess.Popen(["xdg-open", str(paths.root)])
+            else:
+                raise ApiError("当前系统没有可用的文件管理器。")
+        except OSError as exc:
+            raise ApiError("无法打开数据文件夹。") from exc
+        return jsonify({"ok": True, "path": str(paths.root)})
+
+    @app.post("/api/system/shutdown")
+    @local_only
+    def api_shutdown():
+        if shutdown_callback is None:
+            raise ApiError("当前运行方式不支持从这里退出，请关闭程序窗口。")
+        timer = threading.Timer(0.2, shutdown_callback)
+        timer.daemon = True
+        timer.start()
+        return jsonify({"ok": True})
+
+    @app.post("/api/system/firewall")
+    @local_only
+    def api_allow_firewall():
+        if not firewall.IS_WINDOWS:
+            raise ApiError("防火墙修复只适用于 Windows。")
+        try:
+            result = firewall.launch_firewall_setup(paths.root)
+        except RuntimeError as exc:
+            raise ApiError(str(exc)) from exc
+        return jsonify(result)
+
+    # -- error handling ---------------------------------------------------
+    @app.errorhandler(ApiError)
+    def handle_api_error(error: ApiError):
+        return jsonify({"error": error.message}), error.status
+
+    @app.errorhandler(404)
+    def handle_not_found(error):  # noqa: ANN001
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "接口不存在。"}), 404
+        return Response(
+            "页面不存在。<a href='/'>返回班级作业板</a>",
+            status=404,
+            mimetype="text/html",
+        )
+
+    @app.errorhandler(405)
+    def handle_method_not_allowed(error):  # noqa: ANN001
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "不支持这种请求方式。"}), 405
+        return Response("不支持这种请求方式。", status=405, mimetype="text/html")
+
+    @app.errorhandler(413)
+    def handle_too_large(error):  # noqa: ANN001
+        return (
+            jsonify(
+                {
+                    "error": "上传内容过大。每项作业最多上传 8 个文件，"
+                    f"单个文件不超过 {MAX_FILE_SIZE // (1024 * 1024)} MB。"
+                }
+            ),
+            413,
+        )
+
+    @app.errorhandler(Exception)
+    def handle_unexpected(error):  # noqa: ANN001
+        # Let Flask/werkzeug HTTP errors pass through normally where possible.
+        from werkzeug.exceptions import HTTPException
+
+        if isinstance(error, HTTPException):
+            return error.get_response()
+        logger.exception("未处理的服务器错误")
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "软件内部出错了，请稍后重试。"}), 500
+        return Response(
+            "软件内部出错了，请稍后重试。",
+            status=500,
+            mimetype="text/html",
+        )
+
+    @app.after_request
+    def add_response_headers(response):  # noqa: ANN001
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=3600")
+        elif request.path.startswith("/api/attachments/"):
+            pass
+        else:
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    return app
+
+

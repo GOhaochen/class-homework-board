@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# For development and browser smoke tests only.
+-r requirements.txt
+pytest==9.2.0
+playwright==1.66.0
+pefile==2024.8.26

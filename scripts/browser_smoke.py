@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BD1BWG
+"""Browser smoke test for the board and phone-upload UI.
+
+Requires the development extras (requirements-dev.txt) and a Playwright browser:
+
+    python -m playwright install chromium
+    python scripts/browser_smoke.py
+
+The script starts a temporary headless server, drives the real UI with Chromium,
+and verifies the main teacher/student flows plus responsive rendering.
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if (ROOT / ".browsers").is_dir():
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".browsers"))
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def wait_for_health(port: int, timeout: float = 20.0) -> None:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + timeout
+    url = f"http://127.0.0.1:{port}/healthz"
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(url, timeout=0.5) as response:
+                if response.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.15)
+    raise RuntimeError("开发服务器未能在限定时间内启动")
+
+
+def main() -> int:
+    from playwright.sync_api import sync_playwright
+
+    port = free_port()
+    with tempfile.TemporaryDirectory(prefix="homework-board-smoke-") as tmp:
+        data_dir = Path(tmp) / "data"
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                str(ROOT / "app.py"),
+                "--no-window",
+                "--port",
+                str(port),
+                "--data-dir",
+                str(data_dir),
+            ],
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            wait_for_health(port)
+            base = f"http://127.0.0.1:{port}"
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                desktop = browser.new_context(viewport={"width": 1920, "height": 1080})
+                page = desktop.new_page()
+                page.set_default_timeout(15000)
+                errors: list[str] = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+
+                page.goto(base + "/", wait_until="networkidle")
+                page.wait_for_timeout(500)
+                assert page.locator(".nav-item").count() == 10
+                assert page.locator(".empty-state").is_visible()
+
+                # 1) Add an all-subject homework with an image attachment.
+                page.locator("#addAssignmentBtn").click()
+                page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").first.click()
+                page.locator("#assignmentContent").fill("P12 第 1—5 题")
+                page.locator("#assignmentFilesInput").set_input_files(str(ROOT / "assets" / "app-icon.png"))
+                page.locator("#assignmentSaveBtn").click()
+                page.locator(".assignment-card").filter(has_text="练习册").first.wait_for()
+                assert page.locator(".assignment-card").filter(has_text="练习册").first.locator(".att-thumb").count() == 1
+
+                # 2) Add a math A-level homework and verify the A/B filter.
+                page.locator("#addAssignmentBtn").click()
+                page.locator("#assignmentSubjects [data-subject-pick='math']").click()
+                page.locator("#assignmentLevel [data-level='A']").click()
+                page.locator("#assignmentTitle").fill("函数专题")
+                page.locator("#assignmentContent").fill("P18 第 1—3 题")
+                page.locator("#assignmentSaveBtn").click()
+                page.locator(".assignment-card").filter(has_text="函数专题").first.wait_for()
+                page.locator(".nav-item[data-subject='math']").click()
+                page.locator(".layer-chip[data-layer='A']").click()
+                assert page.locator(".assignment-card").filter(has_text="函数专题").count() == 1
+                page.locator(".nav-item[data-subject='all']").click()
+
+                # 3) Add a countdown.
+                page.locator("#countdownBtn").click()
+                page.locator("#countdownTitleInput").fill("期末考试")
+                page.locator("#countdownDateInput").fill("2026-12-28")
+                page.locator("#countdownSaveBtn").click()
+                page.locator(".countdown-card").filter(has_text="期末考试").first.wait_for()
+                page.locator("#countdownDialog [data-close-dialog]").first.click()
+
+                # 4) Settings: change font size and verify it takes effect.
+                page.locator("#settingsBtn").click()
+                page.locator("#fontIncreaseBtn").click()
+                page.locator("#fontIncreaseBtn").click()
+                page.wait_for_timeout(150)
+                assert page.locator("#fontScaleReadout").inner_text() == "110%"
+                assert page.evaluate("getComputedStyle(document.documentElement).fontSize") == "17.6px"
+                page.locator("#settingsDialog [data-close-dialog]").first.click()
+
+                # 5) QR dialog displays a local upload URL and image.
+                page.locator("#uploadCard").click()
+                assert page.locator("#qrDialog").evaluate("el => el.open")
+                assert "/upload" in page.locator("#qrDialogUrl").inner_text()
+                assert page.locator("#qrDialogImage").get_attribute("src").startswith("/api/qr.svg")
+                page.locator("#qrDialog [data-close-dialog]").first.click()
+
+                # 6) Phone upload page at a phone viewport.
+                phone = browser.new_context(
+                    viewport={"width": 390, "height": 844},
+                    device_scale_factor=2,
+                    is_mobile=True,
+                    has_touch=True,
+                )
+                phone_page = phone.new_page()
+                phone_page.set_default_timeout(15000)
+                phone_page.on("pageerror", lambda exc: errors.append(str(exc)))
+                phone_page.goto(base + "/upload", wait_until="networkidle")
+                phone_page.locator("#uploadPresets .preset-chip").filter(has_text="背诵单词").click()
+                phone_page.locator("#uploadContent").fill("Unit 3 单词表")
+                phone_page.locator("#uploadSubmit").click()
+                phone_page.locator("#uploadSuccess").wait_for(state="visible")
+                assert "背诵单词" in phone_page.locator("#uploadSuccessSummary").inner_text()
+
+                # The board polls and should show the phone submission.
+                page.locator(".assignment-card").filter(has_text="背诵单词").first.wait_for()
+                assert page.locator(".assignment-card").count() >= 3
+
+                # 7) Narrow desktop viewport must not cause horizontal overflow.
+                desktop.close()
+                narrow = browser.new_context(viewport={"width": 1366, "height": 768})
+                narrow_page = narrow.new_page()
+                narrow_page.goto(base + "/", wait_until="networkidle")
+                narrow_page.wait_for_timeout(400)
+                assert narrow_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                narrow_page.locator("#settingsBtn").click()
+                narrow_page.locator("#settingsDialog [data-close-dialog]").first.click()
+                narrow.close()
+
+                # 8) Desktop sticky-note window: compact right-side panel, no chrome.
+                note = browser.new_context(viewport={"width": 620, "height": 740})
+                note_page = note.new_page()
+                note_page.set_default_timeout(15000)
+                note_page.on("pageerror", lambda exc: errors.append(str(exc)))
+                note_page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+                note_page.goto(base + "/desktop", wait_until="networkidle")
+                note_page.wait_for_timeout(400)
+                assert note_page.locator(".desktop-page").count() == 1
+                assert not note_page.locator(".topbar").is_visible()
+                assert not note_page.locator(".sidebar").is_visible()
+                assert note_page.locator(".desktop-clock").is_visible()
+                assert note_page.locator("#desktopDock").is_visible()
+                assert note_page.locator("#desktopQrCard").is_visible()
+                assert note_page.locator(".desktop-drag-grip").count() == 1
+                assert note_page.locator("#desktopQr").get_attribute("src").startswith("/api/qr.svg")
+                assert note_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+                note_page.locator("#desktopAddBtn").click()
+                note_page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").click()
+                note_page.locator("#assignmentContent").fill("桌面便签测试")
+                note_page.locator("#assignmentSaveBtn").click()
+                note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.wait_for()
+
+                note_page.locator("#desktopSettingsBtn").click()
+                assert note_page.locator("#windowModeControl").is_visible()
+                assert note_page.locator(".window-size-section").is_visible()
+                assert not note_page.locator("#windowFullscreenBtn").is_visible()
+                note_page.locator("#settingsDialog [data-close-dialog]").first.click()
+
+                note_page.locator("#desktopQrCard").click()
+                assert note_page.locator("#qrDialog").evaluate("el => el.open")
+                note_page.locator("#qrDialog [data-close-dialog]").first.click()
+                note.close()
+
+                if errors:
+                    raise AssertionError("浏览器控制台出现错误：" + "\n".join(errors))
+                browser.close()
+            print("BROWSER_SMOKE_OK")
+            return 0
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

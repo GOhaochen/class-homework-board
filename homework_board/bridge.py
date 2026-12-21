@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BD1BWG
+"""Bridge object exposed to JavaScript through pywebview.
+
+Only this module needs to know how to talk to the native window. Keeping it
+separate also makes the surrounding Flask app easy to exercise in a browser and
+in tests.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import sys
+import threading
+from typing import Any
+
+from .config import SettingsStore
+from .paths import DataPaths
+
+logger = logging.getLogger(__name__)
+
+MIN_WINDOW_WIDTH = 900
+MIN_WINDOW_HEIGHT = 620
+MIN_NOTE_WINDOW_WIDTH = 520
+MIN_NOTE_WINDOW_HEIGHT = 520
+
+
+class NativeApi:
+    def __init__(self, store: SettingsStore, paths: DataPaths, mode: str = "classic"):
+        self.store = store
+        self.paths = paths
+        self.mode = "desktop" if mode == "desktop" else "classic"
+        self.window: Any = None
+        self._lock = threading.RLock()
+        self._is_fullscreen = False
+
+    @property
+    def _geometry_key(self) -> str:
+        return "note_window" if self.mode == "desktop" else "window"
+
+    @property
+    def _min_width(self) -> int:
+        return MIN_NOTE_WINDOW_WIDTH if self.mode == "desktop" else MIN_WINDOW_WIDTH
+
+    @property
+    def _min_height(self) -> int:
+        return MIN_NOTE_WINDOW_HEIGHT if self.mode == "desktop" else MIN_WINDOW_HEIGHT
+
+    # -- helpers ---------------------------------------------------------
+    def attach(self, window: Any) -> None:
+        with self._lock:
+            self.window = window
+
+    def _require_window(self) -> Any:
+        window = self.window
+        if window is None:
+            raise RuntimeError("桌面窗口尚未就绪。")
+        return window
+
+    def _remember_size(self, width: int, height: int) -> None:
+        if self._is_fullscreen:
+            return
+        if width < self._min_width or height < self._min_height:
+            return
+        self.store.update({self._geometry_key: {"width": int(width), "height": int(height)}})
+
+
+    # -- desktop sticky-note hit regions ----------------------------------
+    def set_desktop_region(self, rects: Any = None, dpr: float = 1.0) -> dict[str, Any]:
+        """Clip the transparent desktop window to the given visible islands.
+
+        JavaScript sends the bounding boxes (CSS pixels) of clickable elements:
+        notes, dock, clock, QR card, countdown chips, toasts, etc. Everything
+        outside them is not part of the window region, so mouse events fall
+        through to the real Windows desktop / applications underneath.
+
+        This is a best-effort enhancement: if the system rejects the region,
+        the window simply remains rectangular and transparent.
+        """
+        if not sys.platform.startswith("win"):
+            raise RuntimeError("桌面便签层只支持 Windows。")
+        try:
+            scale = float(dpr)
+        except (TypeError, ValueError):
+            scale = 1.0
+        scale = max(0.5, min(4.0, scale))
+        clean: list[tuple[int, int, int, int]] = []
+        for item in rects or []:
+            if isinstance(item, dict):
+                left = item.get("left", item.get("x", 0))
+                top = item.get("top", item.get("y", 0))
+                right = item.get("right", float(left) + float(item.get("width", 0)))
+                bottom = item.get("bottom", float(top) + float(item.get("height", 0)))
+            elif isinstance(item, (list, tuple)) and len(item) == 4:
+                left, top, right, bottom = item
+            else:
+                continue
+            try:
+                l = max(0, int(round(float(left) * scale)))
+                t = max(0, int(round(float(top) * scale)))
+                r = max(0, int(round(float(right) * scale)))
+                b = max(0, int(round(float(bottom) * scale)))
+            except (TypeError, ValueError):
+                continue
+            if r > l and b > t:
+                clean.append((l, t, r, b))
+
+        with self._lock:
+            window = self._require_window()
+            native = getattr(window, "native", None)
+            handle = getattr(native, "Handle", None)
+            if handle is None:
+                raise RuntimeError("桌面便签窗口尚未就绪。")
+            hwnd = int(handle.ToInt64()) if hasattr(handle, "ToInt64") else int(handle)
+
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+            gdi32.CreateRectRgn.argtypes = [
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+            ]
+            gdi32.CreateRectRgn.restype = ctypes.c_void_p
+            gdi32.CombineRgn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            gdi32.CombineRgn.restype = ctypes.c_int
+            gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+            gdi32.DeleteObject.restype = ctypes.c_int
+            user32.SetWindowRgn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            user32.SetWindowRgn.restype = ctypes.c_int
+
+            if not clean:
+                # No visible islands yet: remove any previous clipping so the
+                # page stays usable during startup or transient states.
+                if not user32.SetWindowRgn(hwnd, None, 1):
+                    raise RuntimeError("无法恢复便签窗口区域。")
+                return {"ok": True, "rectangles": 0}
+
+            region = gdi32.CreateRectRgn(0, 0, 0, 0)
+            if not region:
+                raise RuntimeError("无法创建便签窗口区域。")
+            try:
+                for l, t, r, b in clean:
+                    piece = gdi32.CreateRectRgn(l, t, r, b)
+                    if not piece:
+                        raise RuntimeError("无法创建便签窗口区域。")
+                    try:
+                        if gdi32.CombineRgn(region, region, piece, 2) == 0:
+                            raise RuntimeError("无法合并便签窗口区域。")
+                    finally:
+                        gdi32.DeleteObject(piece)
+                if not user32.SetWindowRgn(hwnd, region, 1):
+                    raise RuntimeError("无法设置便签窗口区域。")
+                # Windows owns the region after a successful SetWindowRgn.
+                region = None
+            finally:
+                if region:
+                    gdi32.DeleteObject(region)
+            logger.debug("桌面便签可交互区域：%s 个矩形", len(clean))
+            return {"ok": True, "rectangles": len(clean)}
+
+    # -- methods callable from JS ---------------------------------------
+    def set_topmost(self, enabled: bool) -> dict[str, Any]:
+        """Toggle always-on-top immediately and persist the choice."""
+        with self._lock:
+            window = self._require_window()
+            enabled = bool(enabled)
+            window.on_top = enabled
+            self.store.update({"on_top": enabled})
+            logger.info("窗口置顶：%s", enabled)
+            return {"ok": True, "on_top": enabled}
+
+    def window_action(
+        self,
+        action: str,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        """Resize / toggle fullscreen / minimize / quit the native window."""
+        with self._lock:
+            window = self._require_window()
+            action = (action or "").strip().lower()
+            if action == "resize":
+                if width is None or height is None:
+                    raise ValueError("缺少窗口尺寸。")
+                new_width = max(self._min_width, min(10000, int(width)))
+                new_height = max(self._min_height, min(10000, int(height)))
+                # A resize while fullscreen should first leave fullscreen, so the
+                # remembered windowed size and the real window stay in sync.
+                if self._is_fullscreen:
+                    window.toggle_fullscreen()
+                    self._is_fullscreen = False
+                if self.mode == "desktop":
+                    # The compact note panel is anchored to the right desktop
+                    # edge; keep that edge fixed when growing/shrinking.
+                    try:
+                        from webview.window import FixPoint
+
+                        window.resize(
+                            new_width,
+                            new_height,
+                            FixPoint.NORTH | FixPoint.EAST,
+                        )
+                    except Exception:
+                        logger.debug("右锚定调整便签窗口失败，退回默认调整", exc_info=True)
+                        window.resize(new_width, new_height)
+                else:
+                    window.resize(new_width, new_height)
+                self._remember_size(new_width, new_height)
+                return {"ok": True, "width": new_width, "height": new_height}
+            if action == "fullscreen":
+                if not self._is_fullscreen:
+                    try:
+                        self._remember_size(int(window.width), int(window.height))
+                    except Exception:
+                        logger.debug("进入全屏前保存窗口尺寸失败", exc_info=True)
+                window.toggle_fullscreen()
+                self._is_fullscreen = not self._is_fullscreen
+                return {"ok": True, "fullscreen": self._is_fullscreen}
+            if action == "maximize":
+                window.maximize()
+                return {"ok": True}
+            if action == "restore":
+                window.restore()
+                return {"ok": True}
+            if action == "minimize":
+                window.minimize()
+                return {"ok": True}
+            if action == "quit":
+                window.destroy()
+                return {"ok": True}
+            raise ValueError(f"不支持的窗口操作：{action}")
+
+    def get_window_state(self) -> dict[str, Any]:
+        with self._lock:
+            window = self._require_window()
+            return {
+                "width": int(window.width),
+                "height": int(window.height),
+                "on_top": bool(window.on_top),
+                "fullscreen": self._is_fullscreen,
+            }
+
+    # -- properties used by the launcher --------------------------------
+    @property
+    def is_fullscreen(self) -> bool:
+        return self._is_fullscreen

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}开源许可证 · 班级作业板{% endblock %}
+{% block body_class %}license-page{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/license.css') }}?v={{ boot.version }}">
+{% endblock %}
+{% block content %}
+<div class="license-shell">
+  <header class="license-header">
+    <a class="license-back" href="/">
+      <span aria-hidden="true">←</span>
+      返回班级作业板
+    </a>
+    <div class="license-brand">
+      <span class="license-kicker">班级作业板</span>
+      <span class="license-byline">作者 BD1BWG · GNU GPL v3.0 或更高版本</span>
+    </div>
+  </header>
+
+  <article class="license-document">
+    <p class="eyebrow">开源许可证</p>
+    <h1>GNU 通用公共许可证</h1>
+    <p class="license-note">
+      本软件是自由软件：你可以按照自由软件基金会发布的 GNU 通用公共许可证（第 3 版或你选择的任何更高版本）的条款重新分发和/或修改它。
+      本软件不提供任何担保，也不承诺适用于特定用途。以下为许可证英文原文，具有法律效力。
+    </p>
+    <pre class="license-text">{{ license_text }}</pre>
+  </article>
+
+  <footer class="license-footer">
+    <a class="btn btn-primary" href="/">返回班级作业板</a>
+  </footer>
+</div>
+{% endblock %}

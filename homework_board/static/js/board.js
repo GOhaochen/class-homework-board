@@ -1,0 +1,2570 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 BD1BWG */
+(function () {
+  "use strict";
+
+  const boot = window.__BOOT__ || {};
+  const APP_NAME = "班级作业板";
+  const IS_DESKTOP = Boolean(boot.desktop);
+  const ALL_NAV = { key: "all", name: "全部", short: "全", color: "#1d4e42", soft: "#e3eee8" };
+  const ALL_CARD = { key: "all", name: "全科", short: "全", color: "#8a6a36", soft: "#f3e6ce" };
+  const WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+  const MAX_FONT_SCALE = 1.6;
+  const MIN_FONT_SCALE = 0.8;
+  const MAX_WINDOW_WIDTH = 1600;
+  const MAX_WINDOW_HEIGHT = 900;
+  const MIN_WINDOW_WIDTH = 900;
+  const MIN_WINDOW_HEIGHT = 620;
+  const MIN_NOTE_WINDOW_WIDTH = 520;
+  const MIN_NOTE_WINDOW_HEIGHT = 520;
+
+  const $ = (selector, root) => (root || document).querySelector(selector);
+  const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function icon(name, className) {
+    return '<svg class="icon' + (className ? " " + className : "") + '" aria-hidden="true"><use href="#icon-' + esc(name) + '"></use></svg>';
+  }
+
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  function localDateKey(date) {
+    const d = date || new Date();
+    return [d.getFullYear(), pad2(d.getMonth() + 1), pad2(d.getDate())].join("-");
+  }
+
+  function parseDateOnly(text) {
+    const parts = String(text || "").split("-").map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+
+  function diffDays(fromKey, toKey) {
+    const from = parseDateOnly(fromKey);
+    const to = parseDateOnly(toKey);
+    if (!from || !to) return 0;
+    return Math.round((to.getTime() - from.getTime()) / 86400000);
+  }
+
+  function formatFullDate(value) {
+    const d = value instanceof Date ? value : parseDateOnly(value);
+    if (!d) return "";
+    return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日 " + WEEKDAYS[d.getDay()];
+  }
+
+  function formatMonthDay(value) {
+    const d = value instanceof Date ? value : parseDateOnly(value);
+    if (!d) return "";
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  function formatTime(value) {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+
+  function formatDateTime(value) {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    return (
+      d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日 " +
+      WEEKDAYS[d.getDay()] + " " + formatTime(d)
+    );
+  }
+
+  function formatRelativeDateTime(value) {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const key = localDateKey(d);
+    if (key === localDateKey(today)) return "今天 " + formatTime(d);
+    if (key === localDateKey(yesterday)) return "昨天 " + formatTime(d);
+    if (d.getFullYear() === today.getFullYear()) return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+    return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  function formatBytes(bytes) {
+    const size = Number(bytes) || 0;
+    if (size < 1024) return size + " B";
+    if (size < 1024 * 1024) return (size / 1024).toFixed(0) + " KB";
+    return (size / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function extensionOf(name) {
+    const match = /\.([^.]+)$/.exec(String(name || ""));
+    return match ? "." + match[1].toLowerCase() : "";
+  }
+
+  const state = {
+    app: { name: APP_NAME, version: boot.version || "1.0.0" },
+    subjects: [],
+    levels: [],
+    subjectMap: {},
+    levelMap: {},
+    assignments: [],
+    presets: [],
+    countdowns: [],
+    settings: {},
+    network: {},
+    features: {},
+    files: {},
+    storagePath: "",
+    filter: { subject: "all", layer: "all" },
+    loaded: false,
+    offline: false,
+    dateKey: localDateKey(new Date()),
+    boardSignature: "",
+    qrSignature: "",
+    fetchedAt: 0,
+    lastFetchDuration: 0,
+    fetchInFlight: false,
+    native: null,
+    nativeDetected: false,
+    nativeFullscreen: false,
+    fontScale: Number(boot.font_scale) || 1,
+    fontSaveTimer: null,
+    settingsTab: "display",
+    presetEditingId: null,
+    countdownEditingId: null,
+    countdownEditScroll: 0,
+    assignment: {
+      mode: "create",
+      id: null,
+      scope: "subject",
+      subject: "chinese",
+      level: "AB",
+      presetId: null,
+      files: [],
+      removed: new Set(),
+      existing: [],
+      saving: false,
+    },
+    confirmResolver: null,
+    lightboxAttachmentId: null,
+    pollStarted: false,
+    desktopRegionSignature: "",
+    desktopRegionScheduled: false,
+  };
+
+  // ---------------------------------------------------------------------
+  // Element references
+  // ---------------------------------------------------------------------
+  let el = {};
+
+  function cacheElements() {
+    el = {
+      subjectNav: $("#subjectNav"),
+      totalCountBadge: $("#totalCountBadge"),
+      brandSub: $("#brandSub"),
+      dateText: $("#dateText"),
+      timeText: $("#timeText"),
+      addAssignmentBtn: $("#addAssignmentBtn"),
+      countdownBtn: $("#countdownBtn"),
+      settingsBtn: $("#settingsBtn"),
+      fullscreenBtn: $("#fullscreenBtn"),
+      fullscreenIcon: $("#fullscreenIcon"),
+      emptyAddBtn: $("#emptyAddBtn"),
+      emptyState: $("#emptyState"),
+      emptyKicker: $("#emptyKicker"),
+      emptyTitle: $("#emptyTitle"),
+      emptyText: $("#emptyText"),
+      assignmentGrid: $("#assignmentGrid"),
+      boardTitle: $("#boardTitle"),
+      boardSubtitle: $("#boardSubtitle"),
+      boardEyebrow: $("#boardEyebrow"),
+      layerFilter: $("#layerFilter"),
+      countdownStrip: $("#countdownStrip"),
+      offlineBanner: $("#offlineBanner"),
+      contentMain: $("#contentMain"),
+      uploadCard: $("#uploadCard"),
+      uploadQrWrap: $("#uploadQrWrap"),
+      uploadOffline: $("#uploadOffline"),
+      sidebarQr: $("#sidebarQr"),
+      sidebarUploadUrl: $("#sidebarUploadUrl"),
+      desktopQr: $("#desktopQr"),
+      desktopQrCard: $("#desktopQrCard"),
+      desktopQrImage: $("#desktopQrImage"),
+      desktopQrOffline: $("#desktopQrOffline"),
+      desktopUploadUrl: $("#desktopUploadUrl"),
+      desktopAddBtn: $("#desktopAddBtn"),
+      desktopQrBtn: $("#desktopQrBtn"),
+      desktopCountdownBtn: $("#desktopCountdownBtn"),
+      desktopSettingsBtn: $("#desktopSettingsBtn"),
+      desktopQuitBtn: $("#desktopQuitBtn"),
+      desktopDateText: $("#desktopDateText"),
+      desktopTimeText: $("#desktopTimeText"),
+      desktopClassName: $("#desktopClassName"),
+      windowModeControl: $("#windowModeControl"),
+      toastStack: $("#toastStack"),
+      assignmentDialog: $("#assignmentDialog"),
+      assignmentForm: $("#assignmentForm"),
+      assignmentEyebrow: $("#assignmentEyebrow"),
+      assignmentDialogTitle: $("#assignmentDialogTitle"),
+      assignmentDialogSub: $("#assignmentDialogSub"),
+      assignmentPresetPanel: $("#assignmentPresetPanel"),
+      assignmentPresets: $("#assignmentPresets"),
+      assignmentScope: $("#assignmentScope"),
+      assignmentLevelField: $("#assignmentLevelField"),
+      assignmentLevel: $("#assignmentLevel"),
+      assignmentSubjectField: $("#assignmentSubjectField"),
+      assignmentSubjects: $("#assignmentSubjects"),
+      assignmentTitle: $("#assignmentTitle"),
+      assignmentContent: $("#assignmentContent"),
+      assignmentDue: $("#assignmentDue"),
+      assignmentAuthor: $("#assignmentAuthor"),
+      assignmentDropzone: $("#assignmentDropzone"),
+      assignmentFilesInput: $("#assignmentFilesInput"),
+      assignmentExistingFiles: $("#assignmentExistingFiles"),
+      assignmentNewFiles: $("#assignmentNewFiles"),
+      formError: $("#formError"),
+      assignmentSaveBtn: $("#assignmentSaveBtn"),
+      qrDialog: $("#qrDialog"),
+      qrFrame: $("#qrFrame"),
+      qrDialogImage: $("#qrDialogImage"),
+      qrDialogUrl: $("#qrDialogUrl"),
+      qrOffline: $("#qrOffline"),
+      qrLinkRow: $("#qrLinkRow"),
+      copyQrUrlBtn: $("#copyQrUrlBtn"),
+      qrGoNetworkBtn: $("#qrGoNetworkBtn"),
+      countdownDialog: $("#countdownDialog"),
+      countdownTitleInput: $("#countdownTitleInput"),
+      countdownDateInput: $("#countdownDateInput"),
+      countdownSaveBtn: $("#countdownSaveBtn"),
+      countdownCancelEditBtn: $("#countdownCancelEditBtn"),
+      countdownError: $("#countdownError"),
+      countdownList: $("#countdownList"),
+      settingsDialog: $("#settingsDialog"),
+      settingsTabs: $$(".settings-tab"),
+      settingsPanels: $$(".settings-panel"),
+      fontDecreaseBtn: $("#fontDecreaseBtn"),
+      fontIncreaseBtn: $("#fontIncreaseBtn"),
+      fontScaleRange: $("#fontScaleRange"),
+      fontScaleReadout: $("#fontScaleReadout"),
+      fontPresets: $("#fontPresets"),
+      windowSmallBtn: $("#windowSmallBtn"),
+      windowLargeBtn: $("#windowLargeBtn"),
+      windowFullscreenBtn: $("#windowFullscreenBtn"),
+      browserModeNote: $("#browserModeNote"),
+      topmostSwitch: $("#topmostSwitch"),
+      autostartSwitch: $("#autostartSwitch"),
+      autostartNote: $("#autostartNote"),
+      classNameInput: $("#classNameInput"),
+      uploaderNameInput: $("#uploaderNameInput"),
+      saveClassInfoBtn: $("#saveClassInfoBtn"),
+      classInfoError: $("#classInfoError"),
+      presetNameInput: $("#presetNameInput"),
+      presetScopeSelect: $("#presetScopeSelect"),
+      presetSubjectField: $("#presetSubjectField"),
+      presetSubjectSelect: $("#presetSubjectSelect"),
+      presetLevelField: $("#presetLevelField"),
+      presetLevelSelect: $("#presetLevelSelect"),
+      presetSaveBtn: $("#presetSaveBtn"),
+      presetCancelEditBtn: $("#presetCancelEditBtn"),
+      presetError: $("#presetError"),
+      presetList: $("#presetList"),
+      settingsQrBtn: $("#settingsQrBtn"),
+      settingsQr: $("#settingsQr"),
+      settingsUploadUrl: $("#settingsUploadUrl"),
+      settingsNetworkState: $("#settingsNetworkState"),
+      lanIpSelect: $("#lanIpSelect"),
+      refreshNetworkBtn: $("#refreshNetworkBtn"),
+      firewallBtn: $("#firewallBtn"),
+      dataPath: $("#dataPath"),
+      openDataFolderBtn: $("#openDataFolderBtn"),
+      quitBtn: $("#quitBtn"),
+      aboutVersion: $("#aboutVersion"),
+      aboutVersionInline: $("#aboutVersionInline"),
+      confirmDialog: $("#confirmDialog"),
+      confirmTitle: $("#confirmTitle"),
+      confirmMessage: $("#confirmMessage"),
+      confirmIcon: $("#confirmIcon"),
+      confirmOkBtn: $("#confirmOkBtn"),
+      confirmCancelBtn: $("#confirmCancelBtn"),
+      imageLightbox: $("#imageLightbox"),
+      lightboxImage: $("#lightboxImage"),
+      lightboxName: $("#lightboxName"),
+      lightboxOpenBtn: $("#lightboxOpenBtn"),
+    };
+  }
+
+  // ---------------------------------------------------------------------
+  // Generic helpers
+  // ---------------------------------------------------------------------
+  function showError(element, message) {
+    if (!element) return;
+    element.textContent = message;
+    element.hidden = false;
+  }
+
+  function hideError(element) {
+    if (!element) return;
+    element.hidden = true;
+    element.textContent = "";
+  }
+
+  function nativeApi() {
+    if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+    return null;
+  }
+
+  function subjectHasLevels(key) {
+    const meta = state.subjectMap[key];
+    return Boolean(meta && meta.has_levels);
+  }
+
+  function levelName(key) {
+    const found = state.levelMap[key];
+    return found ? found.name : "";
+  }
+
+  function subjectCount(key) {
+    if (key === "all") return state.assignments.length;
+    return state.assignments.filter((item) => item.scope === "all" || item.subject === key).length;
+  }
+
+  function layerCount(subject, layer) {
+    if (!subjectHasLevels(subject) || layer === "all") return subjectCount(subject);
+    return state.assignments.filter((item) => {
+      if (item.scope === "all") return true;
+      return item.subject === subject && (item.level === layer || item.level === "AB");
+    }).length;
+  }
+
+  function matchesFilter(item) {
+    if (state.filter.subject === "all") return true;
+    if (item.scope === "all") return true;
+    if (item.subject !== state.filter.subject) return false;
+    if (subjectHasLevels(state.filter.subject) && state.filter.layer !== "all") {
+      return item.level === state.filter.layer || item.level === "AB";
+    }
+    return true;
+  }
+
+  function cardColors(item) {
+    if (item.scope === "all") {
+      return { soft: ALL_CARD.soft, accent: ALL_CARD.color, accentSoft: "#f3e6ce" };
+    }
+    const meta = state.subjectMap[item.subject] || {};
+    return {
+      soft: meta.soft || "#f3e6ce",
+      accent: meta.color || item.subject_color || "#7a5a22",
+    };
+  }
+
+  function ensureFilterValid() {
+    if (state.filter.subject !== "all" && !state.subjectMap[state.filter.subject]) {
+      state.filter = { subject: "all", layer: "all" };
+      return;
+    }
+    if (!subjectHasLevels(state.filter.subject)) {
+      state.filter.layer = "all";
+    } else if (!["all", "A", "B"].includes(state.filter.layer)) {
+      state.filter.layer = "all";
+    }
+  }
+
+  function dueInfo(value) {
+    if (!value) return null;
+    const diff = diffDays(state.dateKey, value);
+    if (diff < 0) return { text: "已截止", cls: "is-overdue" };
+    if (diff === 0) return { text: "今天截止", cls: "is-today" };
+    if (diff === 1) return { text: "明天截止", cls: "is-soon" };
+    return { text: formatMonthDay(value) + "截止", cls: diff <= 3 ? "is-soon" : "" };
+  }
+
+  function firstChar(value) {
+    const chars = Array.from(String(value || "师").trim());
+    return chars.length ? chars[0] : "师";
+  }
+
+  // ---------------------------------------------------------------------
+  // Toast / confirm / dialog
+  // ---------------------------------------------------------------------
+  function toastSupportsPopover() {
+    return Boolean(el.toastStack) && typeof el.toastStack.showPopover === "function";
+  }
+
+  function presentToastStack() {
+    if (!toastSupportsPopover()) return;
+    try {
+      if (el.toastStack.matches(":popover-open")) {
+        el.toastStack.hidePopover();
+      }
+      el.toastStack.showPopover();
+    } catch (error) {
+      try {
+        el.toastStack.showPopover();
+      } catch (ignored) {
+        /* older browser fallback */
+      }
+    }
+  }
+
+  function toast(message, options) {
+    const opts = options || {};
+    if (!el.toastStack) return;
+    while (el.toastStack.children.length >= 4) {
+      el.toastStack.firstElementChild.remove();
+    }
+    const node = document.createElement("div");
+    node.className = "toast" + (opts.error ? " is-error" : "");
+    node.setAttribute("role", opts.error ? "alert" : "status");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#icon-" + (opts.error ? "alert" : "check"));
+    svg.appendChild(use);
+    const text = document.createElement("span");
+    text.textContent = message;
+    node.appendChild(svg);
+    node.appendChild(text);
+    el.toastStack.appendChild(node);
+    presentToastStack();
+    scheduleDesktopRegion();
+    const duration = opts.duration || (opts.error ? 4600 : 2800);
+    window.setTimeout(() => {
+      node.classList.add("is-leaving");
+      window.setTimeout(() => {
+        node.remove();
+        if (!el.toastStack.children.length && toastSupportsPopover()) {
+          try {
+            if (el.toastStack.matches(":popover-open")) el.toastStack.hidePopover();
+          } catch (ignored) {
+            /* noop */
+          }
+        }
+      }, 230);
+    }, duration);
+  }
+
+  function askConfirm(options) {
+    const opts = options || {};
+    if (!el.confirmDialog) return Promise.resolve(false);
+    if (el.confirmDialog.open) {
+      if (state.confirmResolver) state.confirmResolver(false);
+      el.confirmDialog.close();
+    }
+    el.confirmTitle.textContent = opts.title || "确认操作？";
+    el.confirmMessage.textContent = opts.message || "";
+    el.confirmOkBtn.textContent = opts.okLabel || "确认";
+    el.confirmOkBtn.className = "btn " + (opts.danger === false ? "btn-primary" : "btn-danger");
+    return new Promise((resolve) => {
+      state.confirmResolver = resolve;
+      el.confirmDialog.showModal();
+    });
+  }
+
+  function resolveConfirm(result) {
+    const resolver = state.confirmResolver;
+    state.confirmResolver = null;
+    if (el.confirmDialog && el.confirmDialog.open) el.confirmDialog.close();
+    if (resolver) resolver(result);
+  }
+
+  function closeOtherDialogs(except) {
+    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog].forEach((dialog) => {
+      if (dialog && dialog !== except && dialog.open) dialog.close();
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Network / API helpers
+  // ---------------------------------------------------------------------
+  async function apiRequest(path, options) {
+    const opts = options || {};
+    const method = (opts.method || "GET").toUpperCase();
+    const headers = {};
+    if (method !== "GET") headers["X-Homework-Board"] = "1";
+    let body;
+    if (opts.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.json);
+    } else if (opts.body !== undefined) {
+      body = opts.body;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), opts.timeout || 12000);
+    try {
+      const response = await fetch(path, { method, headers, body, signal: controller.signal });
+      const text = await response.text();
+      let data = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch (error) {
+          data = { error: text };
+        }
+      }
+      if (!response.ok) {
+        const error = new Error((data && data.error) || "请求失败（" + response.status + "）");
+        error.status = response.status;
+        error.code = data && data.code;
+        throw error;
+      }
+      return data;
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw new Error("请求超时，请检查网络连接后重试。");
+      }
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  function findAssignment(id) {
+    return state.assignments.find((item) => item.id === id) || null;
+  }
+
+  function findAttachment(id) {
+    for (const assignment of state.assignments) {
+      for (const attachment of assignment.attachments || []) {
+        if (attachment.id === id) return { attachment, assignment };
+      }
+    }
+    return null;
+  }
+
+  function networkIsUsable() {
+    return Boolean(state.network && state.network.upload_url);
+  }
+
+  // ---------------------------------------------------------------------
+  // Clock
+  // ---------------------------------------------------------------------
+  function tickClock() {
+    const now = new Date();
+    if (el.dateText) {
+      el.dateText.textContent =
+        now.getFullYear() + "年" + (now.getMonth() + 1) + "月" + now.getDate() + "日 " +
+        WEEKDAYS[now.getDay()];
+    }
+    if (el.timeText) {
+      el.timeText.textContent = pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + ":" + pad2(now.getSeconds());
+    }
+    if (el.desktopDateText) {
+      el.desktopDateText.textContent =
+        now.getFullYear() + "年" + (now.getMonth() + 1) + "月" + now.getDate() + "日 " +
+        WEEKDAYS[now.getDay()];
+    }
+    if (el.desktopTimeText) {
+      el.desktopTimeText.textContent = pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + ":" + pad2(now.getSeconds());
+    }
+    const key = localDateKey(now);
+    if (key !== state.dateKey) {
+      state.dateKey = key;
+      if (state.loaded) {
+        renderCountdownStrip();
+        renderBoardContent();
+        if (el.countdownDialog && el.countdownDialog.open) renderCountdownList();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Board fetch / apply
+  // ---------------------------------------------------------------------
+  async function fetchBoardData() {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const started = performance.now();
+    try {
+      const response = await fetch("/api/board", { cache: "no-store", signal: controller.signal });
+      if (!response.ok) {
+        let message = "读取作业失败（" + response.status + "）";
+        try {
+          const data = await response.json();
+          if (data && data.error) message = data.error;
+        } catch (error) {
+          /* keep generic message */
+        }
+        throw new Error(message);
+      }
+      const data = await response.json();
+      state.lastFetchDuration = performance.now() - started;
+      return data;
+    } catch (error) {
+      if (error && error.name === "AbortError") throw new Error("读取作业超时。");
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  function applyBoard(data) {
+    const previousSignature = state.boardSignature;
+    state.app = data.app || state.app || { name: APP_NAME, version: boot.version || "1.0.0" };
+    state.settings = data.settings || {};
+    state.subjects = data.subjects || [];
+    state.levels = data.levels || [];
+    state.subjectMap = Object.fromEntries(state.subjects.map((item) => [item.key, item]));
+    state.levelMap = Object.fromEntries(state.levels.map((item) => [item.key, item]));
+    state.assignments = data.assignments || [];
+    state.presets = data.presets || [];
+    state.countdowns = data.countdowns || [];
+    state.network = data.network || {};
+    state.features = data.features || {};
+    state.files = data.files || {};
+    state.storagePath = data.storage_path || "";
+    state.loaded = true;
+    state.fetchedAt = Date.now();
+    ensureFilterValid();
+
+    const signature = JSON.stringify({
+      assignments: state.assignments,
+      presets: state.presets,
+      countdowns: state.countdowns,
+      subjects: state.subjects,
+      levels: state.levels,
+      network: state.network,
+      features: state.features,
+      files: state.files,
+      storagePath: state.storagePath,
+      className: state.settings.class_name || "",
+      uploaderName: state.settings.uploader_name || "",
+      version: state.app && state.app.version,
+    });
+    if (signature !== previousSignature) {
+      state.boardSignature = signature;
+      renderBackground();
+    } else {
+      setOffline(false);
+    }
+  }
+
+  async function pollBoard() {
+    if (document.hidden || state.fetchInFlight) return;
+    state.fetchInFlight = true;
+    try {
+      const data = await fetchBoardData();
+      applyBoard(data);
+      setOffline(false);
+    } catch (error) {
+      handleBoardError(error);
+    } finally {
+      state.fetchInFlight = false;
+    }
+  }
+
+  async function refreshBoard() {
+    const deadline = Date.now() + 10000;
+    while (state.fetchInFlight && Date.now() < deadline) await sleep(70);
+    state.fetchInFlight = true;
+    try {
+      const data = await fetchBoardData();
+      applyBoard(data);
+      setOffline(false);
+      return data;
+    } catch (error) {
+      handleBoardError(error);
+      throw error;
+    } finally {
+      state.fetchInFlight = false;
+    }
+  }
+
+  function setOffline(offline) {
+    state.offline = Boolean(offline);
+    if (el.offlineBanner) el.offlineBanner.hidden = !state.offline;
+  }
+
+  function handleBoardError() {
+    setOffline(true);
+    if (!state.loaded) {
+      if (el.assignmentGrid) {
+        el.assignmentGrid.hidden = false;
+        el.assignmentGrid.setAttribute("aria-busy", "false");
+        el.assignmentGrid.innerHTML = '<div class="loading-grid">暂时无法读取作业记录，正在自动重试…</div>';
+      }
+      if (el.emptyState) el.emptyState.hidden = true;
+      if (el.boardSubtitle) el.boardSubtitle.textContent = "暂时无法读取作业记录，正在重试…";
+    }
+  }
+
+  function renderBackground() {
+    renderBranding();
+    renderSubjectNav();
+    renderCountdownStrip();
+    renderBoardContent();
+    updateUploadUi();
+    syncNativeControls();
+    scheduleDesktopRegion();
+  }
+
+  function renderBranding() {
+    const className = String((state.settings && state.settings.class_name) || "").trim();
+    if (el.brandSub) el.brandSub.textContent = className || "作业发布与查看";
+    if (el.desktopClassName) el.desktopClassName.textContent = className || APP_NAME;
+    document.title = className ? className + " · " + APP_NAME : APP_NAME;
+  }
+
+  function renderSubjectNav() {
+    if (!el.subjectNav) return;
+    const items = [ALL_NAV].concat(state.subjects);
+    el.subjectNav.innerHTML = items.map((item) => {
+      const active = state.filter.subject === item.key;
+      return (
+        '<button class="nav-item' + (active ? " is-active" : "") + '" type="button"' +
+        ' data-subject="' + esc(item.key) + '" aria-pressed="' + (active ? "true" : "false") + '">' +
+        '<span class="nav-tile" style="--nav-color:' + esc(item.color) + ';--nav-soft:' + esc(item.soft) + '">' +
+        esc(item.short) + '</span>' +
+        '<span class="nav-label">' + esc(item.name) + '</span>' +
+        '<span class="nav-count">' + subjectCount(item.key) + '</span>' +
+        '</button>'
+      );
+    }).join("");
+    if (el.totalCountBadge) el.totalCountBadge.textContent = "共 " + state.assignments.length + " 项";
+  }
+
+  function renderCountdownStrip() {
+    if (!el.countdownStrip) return;
+    const upcoming = state.countdowns
+      .filter((item) => item.target_date >= state.dateKey)
+      .slice()
+      .sort((a, b) => a.target_date.localeCompare(b.target_date) || a.id - b.id);
+    if (!upcoming.length) {
+      el.countdownStrip.hidden = true;
+      el.countdownStrip.innerHTML = "";
+      scheduleDesktopRegion();
+      return;
+    }
+    el.countdownStrip.hidden = false;
+    el.countdownStrip.innerHTML = upcoming.map((item) => {
+      const days = diffDays(state.dateKey, item.target_date);
+      const today = days === 0;
+      const label = today
+        ? '今天就是 <strong>' + esc(item.title) + "</strong>"
+        : '距离 <strong>' + esc(item.title) + "</strong> 还有";
+      return (
+        '<button class="countdown-card' + (today ? " is-today" : "") + '" type="button"' +
+        ' data-action="open-countdowns" aria-label="' + esc(item.title + "，" + (today ? "就是今天" : "还有 " + days + " 天")) + '">' +
+        '<span class="countdown-icon">' + icon("calendar") + '</span>' +
+        '<span class="countdown-info">' +
+        '<span class="countdown-label">' + label + '</span>' +
+        '<span class="countdown-date">' + esc(formatFullDate(item.target_date)) + '</span>' +
+        '</span>' +
+        '<span class="countdown-days"><strong>' + days + '</strong><span>天</span></span>' +
+        '</button>'
+      );
+    }).join("");
+    scheduleDesktopRegion();
+  }
+
+  function renderBoardContent() {
+    if (!el.assignmentGrid || !state.loaded) return;
+    const filtered = state.assignments.filter(matchesFilter);
+    const subject = state.filter.subject;
+    const isAll = subject === "all";
+    const meta = isAll ? null : state.subjectMap[subject];
+    const hasLevels = !isAll && subjectHasLevels(subject);
+
+    if (el.boardEyebrow) el.boardEyebrow.textContent = isAll ? "作业看板" : "分科作业";
+    if (el.boardTitle) {
+      el.boardTitle.textContent = isAll ? "全部作业" : meta.name + "作业";
+    }
+    if (el.boardSubtitle) {
+      if (isAll) {
+        el.boardSubtitle.textContent = "共 " + filtered.length + " 项 · 所有科目";
+      } else {
+        const layerNote = hasLevels && state.filter.layer !== "all" ? " · " + levelName(state.filter.layer) : "";
+        const suffix = filtered.length ? "" : " · 点击右上角添加";
+        el.boardSubtitle.textContent = "共 " + filtered.length + " 项" + layerNote + suffix;
+      }
+    }
+
+    if (el.layerFilter) {
+      if (!hasLevels) {
+        el.layerFilter.hidden = true;
+        el.layerFilter.innerHTML = "";
+      } else {
+        el.layerFilter.hidden = false;
+        const chips = [
+          { key: "all", label: "全部层级", count: layerCount(subject, "all") },
+          { key: "A", label: "A 层", count: layerCount(subject, "A") },
+          { key: "B", label: "B 层", count: layerCount(subject, "B") },
+        ];
+        el.layerFilter.innerHTML = chips.map((chip) => (
+          '<button class="layer-chip' + (state.filter.layer === chip.key ? " is-active" : "") + '" type="button"' +
+          ' data-layer="' + chip.key + '" aria-pressed="' + (state.filter.layer === chip.key ? "true" : "false") + '">' +
+          esc(chip.label) + ' <span class="chip-count">' + chip.count + "</span></button>"
+        )).join("");
+      }
+    }
+
+    if (!filtered.length) {
+      el.assignmentGrid.hidden = true;
+      el.assignmentGrid.innerHTML = "";
+      el.assignmentGrid.setAttribute("aria-busy", "false");
+      showEmptyState(subject, hasLevels);
+      scheduleDesktopRegion();
+      return;
+    }
+
+    if (el.emptyState) el.emptyState.hidden = true;
+    el.assignmentGrid.hidden = false;
+    el.assignmentGrid.setAttribute("aria-busy", "false");
+    el.assignmentGrid.innerHTML = filtered.map(renderCard).join("");
+    scheduleDesktopRegion();
+  }
+
+  function showEmptyState(subject, hasLevels) {
+    if (!el.emptyState) return;
+    el.emptyState.hidden = false;
+    const total = state.assignments.length;
+    if (!total) {
+      el.emptyKicker.textContent = "开始记录";
+      el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有便签" : "还没有作业记录";
+      el.emptyText.textContent = IS_DESKTOP
+        ? "点下方小工具条里的“写便签”，或者让老师用手机扫码上传，作业会像便签一样出现在桌面上。"
+        : "点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。";
+      el.emptyAddBtn.querySelector("span").textContent = IS_DESKTOP ? "写第一张便签" : "添加第一项作业";
+      return;
+    }
+    const meta = subject !== "all" ? state.subjectMap[subject] : null;
+    if (meta && hasLevels && state.filter.layer !== "all") {
+      el.emptyKicker.textContent = "换个层级看看";
+      el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "还没有作业";
+      el.emptyText.textContent = "可以切换到“全部层级”查看，或者为这个层级添加一项作业。";
+      el.emptyAddBtn.querySelector("span").textContent = "添加" + meta.name + "作业";
+      return;
+    }
+    if (meta) {
+      el.emptyKicker.textContent = "这个科目";
+      el.emptyTitle.textContent = meta.name + "还没有作业";
+      el.emptyText.textContent = "点击下方按钮，为" + meta.name + "添加一项作业。";
+      el.emptyAddBtn.querySelector("span").textContent = "添加" + meta.name + "作业";
+      return;
+    }
+    el.emptyKicker.textContent = "开始记录";
+    el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有便签" : "还没有作业记录";
+    el.emptyText.textContent = IS_DESKTOP
+      ? "点下方小工具条里的“写便签”，或者让老师用手机扫码上传，作业会像便签一样出现在桌面上。"
+      : "点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。";
+    el.emptyAddBtn.querySelector("span").textContent = IS_DESKTOP ? "写第一张便签" : "添加第一项作业";
+  }
+
+  function renderCard(assignment, index) {
+    const colors = cardColors(assignment);
+    const tags = [];
+    if (assignment.scope === "all") {
+      tags.push('<span class="tag tag-all">全科</span>');
+    } else {
+      tags.push('<span class="tag tag-subject">' + esc(assignment.subject_name) + "</span>");
+      if (assignment.level_name) tags.push('<span class="tag tag-level">' + esc(assignment.level_name) + "</span>");
+    }
+    const due = dueInfo(assignment.due_date);
+    const attachments = (assignment.attachments || []).map(renderAttachment).join("");
+    const title = esc(assignment.title);
+    const author = String(assignment.author || "老师");
+    const content = assignment.content
+      ? '<p class="card-content">' + esc(assignment.content) + "</p>"
+      : "";
+    const dueBadge = due
+      ? '<span class="due-badge ' + esc(due.cls) + '">' + esc(due.text) + "</span>"
+      : "";
+    const attachmentsHtml = attachments
+      ? '<div class="card-attachments">' + attachments + "</div>"
+      : "";
+    return (
+      '<article class="assignment-card" data-assignment-id="' + assignment.id + '"' +
+      ' style="--card-soft:' + esc(colors.soft) + ";--card-accent:" + esc(colors.accent) + ";--card-index:" + index + '">' +
+      '<div class="card-top">' +
+      '<div class="card-tags">' + tags.join("") + "</div>" +
+      dueBadge +
+      "</div>" +
+      '<h3 class="card-title">' + title + "</h3>" +
+      content +
+      attachmentsHtml +
+      '<div class="card-meta">' +
+      '<div class="card-byline">' +
+      '<span class="author-avatar" aria-hidden="true">' + esc(firstChar(author)) + "</span>" +
+      '<span class="card-author" title="发布人">' + esc(author) + "</span>" +
+      '<span class="meta-dot"></span>' +
+      '<span title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '">' +
+      esc(formatRelativeDateTime(assignment.created_at)) + "</span>" +
+      "</div>" +
+      '<div class="card-actions">' +
+      '<button class="card-action" type="button" data-action="edit" data-assignment-id="' + assignment.id + '"' +
+      ' aria-label="编辑 ' + title + '">' + icon("pencil") + "<span>编辑</span></button>" +
+      '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' +
+      ' aria-label="删除 ' + title + '">' + icon("trash") + "<span>删除</span></button>" +
+      "</div>" +
+      "</div>" +
+      "</article>"
+    );
+  }
+
+  function renderAttachment(attachment) {
+    const name = esc(attachment.name);
+    if (attachment.previewable && attachment.thumb_url) {
+      return (
+        '<button class="att-thumb" type="button" data-action="preview" data-attachment-id="' + attachment.id + '"' +
+        ' title="查看图片：' + name + '" aria-label="查看图片 ' + name + '">' +
+        '<img loading="lazy" src="' + esc(attachment.thumb_url) + '" alt="' + name + '">' +
+        "</button>"
+      );
+    }
+    const iconName = attachment.is_image ? "image" : attachment.is_video ? "file" : "file";
+    return (
+      '<button class="att-chip" type="button" data-action="open-attachment" data-attachment-id="' + attachment.id + '"' +
+      ' title="用电脑默认程序打开：' + name + '">' +
+      icon(iconName) + '<span class="att-name">' + name + "</span>" +
+      "</button>"
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Upload QR / upload card
+  // ---------------------------------------------------------------------
+  function updateUploadUi() {
+    if (!el.uploadCard) return;
+    const net = state.network || {};
+    const url = net.upload_url || "";
+    const available = Boolean(url);
+    el.uploadCard.classList.toggle("is-offline", !available);
+    el.uploadQrWrap.hidden = !available;
+    el.uploadOffline.hidden = available;
+    el.uploadCard.title = available ? "放大手机上传二维码" : "查看手机上传说明";
+    if (el.sidebarUploadUrl) el.sidebarUploadUrl.textContent = available ? url : "未连接局域网";
+    if (el.desktopQrCard) {
+      el.desktopQrCard.classList.toggle("is-offline", !available);
+      el.desktopQrCard.title = available ? "放大手机上传二维码" : "查看手机上传说明";
+    }
+    if (el.desktopQrImage) el.desktopQrImage.hidden = !available;
+    if (el.desktopQrOffline) el.desktopQrOffline.hidden = available;
+    if (el.desktopUploadUrl) {
+      el.desktopUploadUrl.textContent = available
+        ? url.replace(/^https?:\/\//, "").replace(/\/upload$/, "")
+        : "未连接局域网";
+    }
+    if (el.qrFrame) el.qrFrame.hidden = !available;
+    if (el.qrLinkRow) el.qrLinkRow.hidden = !available;
+    if (el.qrOffline) el.qrOffline.hidden = available;
+    if (el.qrDialogUrl) el.qrDialogUrl.textContent = url || "";
+    if (el.copyQrUrlBtn) el.copyQrUrlBtn.disabled = !available;
+    if (el.settingsUploadUrl) el.settingsUploadUrl.textContent = available ? url : "未连接局域网";
+    if (el.settingsNetworkState) {
+      el.settingsNetworkState.textContent = available
+        ? "已连接局域网 · 端口 " + (net.port || "")
+        : "还没有检测到可用的局域网地址";
+    }
+    if (el.settingsQrBtn) el.settingsQrBtn.disabled = !available;
+
+    if (available) {
+      if (state.qrSignature !== url) {
+        state.qrSignature = url;
+        const src = "/api/qr.svg?ts=" + Date.now();
+        if (el.sidebarQr) el.sidebarQr.src = src;
+        if (el.desktopQr) el.desktopQr.src = src;
+        if (el.qrDialogImage) el.qrDialogImage.src = src;
+        if (el.settingsQr) el.settingsQr.src = src;
+      }
+    } else {
+      state.qrSignature = "";
+      [el.sidebarQr, el.desktopQr, el.qrDialogImage, el.settingsQr].forEach((img) => {
+        if (img) img.removeAttribute("src");
+      });
+    }
+  }
+
+  function openQrDialog() {
+    updateUploadUi();
+    if (!el.qrDialog) return;
+    if (el.qrDialog.open) return;
+    el.qrDialog.showModal();
+  }
+
+  async function copyQrUrl() {
+    const url = (state.network && state.network.upload_url) || "";
+    if (!url) {
+      toast("还没有可复制的上传地址。", { error: true });
+      return;
+    }
+    const copied = await copyText(url);
+    if (copied) toast("上传链接已复制。");
+    else toast("复制失败，请手动选择链接复制。", { error: true });
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (error) {
+      /* fall through to the legacy path */
+    }
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      area.style.pointerEvents = "none";
+      document.body.appendChild(area);
+      area.select();
+      area.setSelectionRange(0, area.value.length);
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Assignment dialog
+  // ---------------------------------------------------------------------
+  function resetAssignmentFileInput() {
+    if (el.assignmentFilesInput) el.assignmentFilesInput.value = "";
+  }
+
+  function cleanupAssignmentFiles() {
+    state.assignment.files.forEach((entry) => {
+      if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    });
+    state.assignment.files = [];
+    resetAssignmentFileInput();
+  }
+
+  function applyFileInputAccept() {
+    if (!el.assignmentFilesInput) return;
+    const extensions = state.files && state.files.allowed_extensions;
+    if (Array.isArray(extensions) && extensions.length) {
+      el.assignmentFilesInput.accept = extensions.join(",");
+    }
+  }
+
+  function openAssignmentDialog(mode, assignment) {
+    const isEdit = mode === "edit" && assignment;
+    const contextSubject = state.filter.subject !== "all" ? state.filter.subject : "chinese";
+    const contextLevel = state.filter.layer !== "all" && subjectHasLevels(state.filter.subject)
+      ? state.filter.layer : "AB";
+    state.assignment = {
+      mode: isEdit ? "edit" : "create",
+      id: isEdit ? assignment.id : null,
+      scope: isEdit ? assignment.scope : (state.filter.subject === "all" ? "subject" : "subject"),
+      subject: isEdit ? assignment.subject : (state.subjectMap[contextSubject] ? contextSubject : "chinese"),
+      level: isEdit ? (assignment.level || "AB") : contextLevel,
+      presetId: null,
+      files: [],
+      removed: new Set(),
+      existing: isEdit ? (assignment.attachments || []).slice() : [],
+      saving: false,
+    };
+    if (!isEdit) {
+      el.assignmentTitle.value = "";
+      el.assignmentContent.value = "";
+      el.assignmentDue.value = "";
+      el.assignmentAuthor.value = (state.settings && state.settings.uploader_name) || "老师";
+    } else {
+      el.assignmentTitle.value = assignment.title || "";
+      el.assignmentContent.value = assignment.content || "";
+      el.assignmentDue.value = assignment.due_date || "";
+      el.assignmentAuthor.value = assignment.author || "";
+    }
+    applyFileInputAccept();
+    resetAssignmentFileInput();
+    cleanupAssignmentFiles();
+    hideError(el.formError);
+    el.assignmentEyebrow.textContent = isEdit ? "修改作业" : "发布作业";
+    el.assignmentDialogTitle.textContent = isEdit ? "编辑作业" : "添加作业";
+    el.assignmentDialogSub.textContent = isEdit
+      ? "修改后会立即更新白板上的内容。"
+      : "选择预设或直接填写，保存后会立即显示在白板上。";
+    el.assignmentSaveBtn.textContent = isEdit ? "保存修改" : "保存作业";
+    el.assignmentPresetPanel.hidden = Boolean(isEdit);
+    el.assignmentExistingFiles.hidden = !isEdit;
+    renderAssignmentPickers();
+    renderAssignmentPresets();
+    renderAssignmentFileLists();
+    if (!el.assignmentDialog.open) el.assignmentDialog.showModal();
+    const modalBody = $(".assignment-body", el.assignmentDialog);
+    if (modalBody) modalBody.scrollTop = 0;
+    window.setTimeout(() => {
+      if (el.assignmentDialog.open && el.assignmentTitle) el.assignmentTitle.focus();
+    }, 80);
+  }
+
+  function renderAssignmentPickers() {
+    const current = state.assignment;
+    if (!state.assignment.subject && state.subjects.length) {
+      current.subject = state.subjects[0].key;
+    }
+    if (!subjectHasLevels(current.subject)) {
+      current.level = "AB";
+    } else if (!["A", "B", "AB"].includes(current.level)) {
+      current.level = "AB";
+    }
+    $$("button", el.assignmentScope).forEach((button) => {
+      const active = button.dataset.scope === current.scope;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    el.assignmentSubjectField.hidden = current.scope === "all";
+    el.assignmentLevelField.hidden = current.scope === "all" || !subjectHasLevels(current.subject);
+    el.assignmentSubjects.innerHTML = state.subjects.map((subject) => {
+      const active = current.subject === subject.key;
+      return (
+        '<button class="subject-option' + (active ? " is-active" : "") + '" type="button"' +
+        ' data-subject-pick="' + esc(subject.key) + '" aria-pressed="' + (active ? "true" : "false") + '"' +
+        ' style="--subject-color:' + esc(subject.color) + ';--subject-soft:' + esc(subject.soft) + '">' +
+        '<span class="mini-tile">' + esc(subject.short) + '</span><span>' + esc(subject.name) + "</span>" +
+        "</button>"
+      );
+    }).join("");
+    $$("button", el.assignmentLevel).forEach((button) => {
+      const active = button.dataset.level === current.level;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  function renderAssignmentPresets() {
+    if (!el.assignmentPresets) return;
+    if (!state.presets.length) {
+      el.assignmentPresets.innerHTML = '<span class="field-note">还没有预设。可以到“设置 → 预设作业”里添加。</span>';
+      return;
+    }
+    el.assignmentPresets.innerHTML = state.presets.map((preset) => {
+      const active = state.assignment.presetId === preset.id;
+      let scope = "全科";
+      if (preset.scope === "subject") {
+        scope = preset.subject_name || "单科";
+        if (preset.level_name) scope += " · " + preset.level_name;
+      }
+      return (
+        '<button class="preset-chip' + (active ? " is-active" : "") + '" type="button"' +
+        ' data-preset-id="' + preset.id + '">' +
+        "<span>" + esc(preset.name) + '</span><span class="chip-scope">' + esc(scope) + "</span>" +
+        "</button>"
+      );
+    }).join("");
+  }
+
+  function applyPresetToForm(preset) {
+    const current = state.assignment;
+    current.presetId = preset.id;
+    current.scope = preset.scope;
+    if (preset.scope === "subject") {
+      current.subject = preset.subject;
+      current.level = preset.level || "AB";
+    }
+    el.assignmentTitle.value = preset.name;
+    renderAssignmentPickers();
+    renderAssignmentPresets();
+    hideError(el.formError);
+    window.setTimeout(() => {
+      if (el.assignmentContent) el.assignmentContent.focus();
+    }, 40);
+  }
+
+  function renderAssignmentFileLists() {
+    if (!el.assignmentExistingFiles || !el.assignmentNewFiles) return;
+    const current = state.assignment;
+    if (current.existing.length) {
+      el.assignmentExistingFiles.hidden = false;
+      el.assignmentExistingFiles.innerHTML = current.existing.map((attachment) => {
+        const removed = current.removed.has(attachment.id);
+        const thumb = attachment.previewable && attachment.thumb_url
+          ? '<img src="' + esc(attachment.thumb_url) + '" alt="">'
+          : icon(attachment.is_image ? "image" : "file");
+        return (
+          '<div class="file-row' + (removed ? " is-marked-removed" : "") + '">' +
+          '<span class="file-row-thumb">' + thumb + "</span>" +
+          '<span class="file-row-text"><span class="file-row-name">' + esc(attachment.name) + "</span>" +
+          '<span class="file-row-meta">' + formatBytes(attachment.size) +
+          (removed ? ' · <span class="file-row-note">保存后删除</span>' : "") + "</span></span>" +
+          '<button class="file-remove" type="button" data-existing-file="' + attachment.id + '">' +
+          icon(removed ? "rotate" : "trash") + "<span>" + (removed ? "恢复" : "移除") + "</span></button>" +
+          "</div>"
+        );
+      }).join("");
+    } else {
+      el.assignmentExistingFiles.hidden = true;
+      el.assignmentExistingFiles.innerHTML = "";
+    }
+    el.assignmentNewFiles.innerHTML = current.files.map((entry, index) => {
+      const file = entry.file;
+      const thumb = entry.previewUrl
+        ? '<img src="' + esc(entry.previewUrl) + '" alt="">'
+        : icon("file");
+      return (
+        '<div class="file-row">' +
+        '<span class="file-row-thumb">' + thumb + "</span>" +
+        '<span class="file-row-text"><span class="file-row-name">' + esc(file.name) + "</span>" +
+        '<span class="file-row-meta">' + formatBytes(file.size) + "</span></span>" +
+        '<button class="file-remove" type="button" data-new-file="' + index + '">' +
+        icon("trash") + "<span>移除</span></button>" +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  function maxFileLimit() {
+    const value = Number(state.files && state.files.max_files);
+    return Number.isFinite(value) && value > 0 ? value : 8;
+  }
+
+  function maxFileSizeLimit() {
+    const value = Number(state.files && state.files.max_file_size);
+    return Number.isFinite(value) && value > 0 ? value : 40 * 1024 * 1024;
+  }
+
+  function addAssignmentFiles(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    const allowed = new Set(((state.files && state.files.allowed_extensions) || []).map((ext) => String(ext).toLowerCase()));
+    const maxSize = maxFileSizeLimit();
+    const maxFiles = maxFileLimit();
+    const current = state.assignment;
+    const keptExisting = current.existing.filter((item) => !current.removed.has(item.id)).length;
+    let remaining = maxFiles - keptExisting - current.files.length;
+    let error = "";
+    incoming.forEach((file) => {
+      if (remaining <= 0) {
+        error = "每项作业最多保留 " + maxFiles + " 个附件。";
+        return;
+      }
+      const ext = extensionOf(file.name);
+      if (allowed.size && !allowed.has(ext)) {
+        error = "「" + file.name + "」的类型不支持。";
+        return;
+      }
+      if (file.size <= 0) {
+        error = "「" + file.name + "」是空文件。";
+        return;
+      }
+      if (file.size > maxSize) {
+        error = "「" + file.name + "」超过 " + Math.round(maxSize / 1024 / 1024) + " MB。";
+        return;
+      }
+      const duplicate = current.files.some((entry) => (
+        entry.file.name === file.name &&
+        entry.file.size === file.size &&
+        entry.file.lastModified === file.lastModified
+      ));
+      if (duplicate) return;
+      const previewUrl = file.type && file.type.startsWith("image/") && !/[.](heic|heif)$/i.test(file.name)
+        ? URL.createObjectURL(file)
+        : null;
+      current.files.push({ file, previewUrl });
+      remaining -= 1;
+    });
+    if (error) showError(el.formError, error);
+    else hideError(el.formError);
+    renderAssignmentFileLists();
+  }
+
+  function toggleExistingAttachment(attachmentId) {
+    const current = state.assignment;
+    const attachment = current.existing.find((item) => item.id === attachmentId);
+    if (!attachment) return;
+    if (!current.removed.has(attachmentId)) {
+      current.removed.add(attachmentId);
+    } else {
+      const keptExisting = current.existing.filter((item) => !current.removed.has(item.id)).length;
+      if (keptExisting + current.files.length >= maxFileLimit()) {
+        showError(el.formError, "最多保留 " + maxFileLimit() + " 个附件，请先移除其他文件。");
+        return;
+      }
+      current.removed.delete(attachmentId);
+      hideError(el.formError);
+    }
+    renderAssignmentFileLists();
+  }
+
+  function removeNewFile(index) {
+    const entry = state.assignment.files[index];
+    if (!entry) return;
+    if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    state.assignment.files.splice(index, 1);
+    hideError(el.formError);
+    renderAssignmentFileLists();
+  }
+
+  async function saveAssignment() {
+    if (state.assignment.saving) return;
+    hideError(el.formError);
+    const title = el.assignmentTitle.value.trim();
+    if (!title) {
+      showError(el.formError, "请填写作业标题。");
+      el.assignmentTitle.focus();
+      return;
+    }
+    const current = state.assignment;
+    if (current.scope === "subject" && !current.subject) {
+      showError(el.formError, "请选择科目。");
+      return;
+    }
+    if (current.scope === "subject" && subjectHasLevels(current.subject) && !["A", "B", "AB"].includes(current.level)) {
+      showError(el.formError, "请选择 A 层、B 层或 A/B 通用。");
+      return;
+    }
+    const form = new FormData();
+    form.append("title", title);
+    form.append("content", el.assignmentContent.value.trim());
+    form.append("scope", current.scope);
+    if (current.scope === "subject") {
+      form.append("subject", current.subject);
+      if (subjectHasLevels(current.subject)) form.append("level", current.level);
+    }
+    form.append("due_date", el.assignmentDue.value || "");
+    form.append("author", el.assignmentAuthor.value.trim());
+    current.files.forEach((entry) => form.append("files", entry.file, entry.file.name));
+    if (current.mode === "edit") {
+      form.append("remove_attachment_ids", JSON.stringify(Array.from(current.removed)));
+    }
+
+    current.saving = true;
+    const originalLabel = current.mode === "edit" ? "保存修改" : "保存作业";
+    el.assignmentSaveBtn.disabled = true;
+    el.assignmentSaveBtn.textContent = "保存中…";
+    try {
+      const url = current.mode === "edit" ? "/api/assignments/" + current.id : "/api/assignments";
+      const saved = await apiRequest(url, {
+        method: current.mode === "edit" ? "PUT" : "POST",
+        body: form,
+      });
+      el.assignmentDialog.close();
+      if (saved) revealAssignment(saved);
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* Polling will catch up; the action itself succeeded. */
+      }
+      toast(current.mode === "edit" ? "作业已更新。" : "作业已发布到白板。");
+    } catch (error) {
+      showError(el.formError, error.message || "保存失败，请重试。");
+      const formError = el.formError;
+      if (formError && typeof formError.scrollIntoView === "function") {
+        formError.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    } finally {
+      current.saving = false;
+      el.assignmentSaveBtn.disabled = false;
+      el.assignmentSaveBtn.textContent = originalLabel;
+    }
+  }
+
+  function revealAssignment(assignment) {
+    if (!assignment) return;
+    if (assignment.scope === "all") return;
+    const subject = assignment.subject;
+    if (!subject) return;
+    if (state.filter.subject === "all") return;
+    if (state.filter.subject !== subject) {
+      state.filter = { subject, layer: "all" };
+      return;
+    }
+    if (subjectHasLevels(subject) && state.filter.layer !== "all") {
+      if (!(assignment.level === state.filter.layer || assignment.level === "AB")) {
+        state.filter.layer = "all";
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Card actions
+  // ---------------------------------------------------------------------
+  async function deleteAssignment(assignment) {
+    const confirmed = await askConfirm({
+      title: "删除这项作业？",
+      message: "「" + assignment.title + "」将从白板上消失，删除后不能恢复。",
+      okLabel: "删除",
+    });
+    if (!confirmed) return;
+    try {
+      await apiRequest("/api/assignments/" + assignment.id, { method: "DELETE" });
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* Polling will eventually refresh. */
+      }
+      toast("作业已删除。");
+    } catch (error) {
+      toast(error.message || "删除失败，请重试。", { error: true });
+    }
+  }
+
+  async function openAttachmentWithSystem(attachmentId) {
+    try {
+      await apiRequest("/api/attachments/" + attachmentId + "/open", { method: "POST" });
+      toast("已交给电脑的默认程序打开。");
+    } catch (error) {
+      toast(error.message || "无法打开附件。", { error: true });
+    }
+  }
+
+  function openLightbox(attachmentId) {
+    const found = findAttachment(attachmentId);
+    if (!found) return;
+    const { attachment } = found;
+    state.lightboxAttachmentId = attachmentId;
+    el.lightboxName.textContent = attachment.name;
+    el.lightboxImage.alt = attachment.name;
+    el.lightboxImage.src = attachment.url;
+    el.imageLightbox.hidden = false;
+    document.body.classList.add("lightbox-open");
+    scheduleDesktopRegion();
+    window.setTimeout(() => {
+      if (el.lightboxOpenBtn) el.lightboxOpenBtn.focus();
+    }, 30);
+  }
+
+  function closeLightbox() {
+    if (!el.imageLightbox || el.imageLightbox.hidden) return;
+    el.imageLightbox.hidden = true;
+    document.body.classList.remove("lightbox-open");
+    if (el.lightboxImage) el.lightboxImage.removeAttribute("src");
+    state.lightboxAttachmentId = null;
+    scheduleDesktopRegion();
+  }
+
+  // ---------------------------------------------------------------------
+  // Countdown dialog
+  // ---------------------------------------------------------------------
+  function sortCountdownsForManager() {
+    const upcoming = state.countdowns
+      .filter((item) => item.target_date >= state.dateKey)
+      .sort((a, b) => a.target_date.localeCompare(b.target_date) || a.id - b.id);
+    const past = state.countdowns
+      .filter((item) => item.target_date < state.dateKey)
+      .sort((a, b) => b.target_date.localeCompare(a.target_date) || b.id - a.id);
+    return upcoming.concat(past);
+  }
+
+  function renderCountdownList() {
+    if (!el.countdownList) return;
+    const items = sortCountdownsForManager();
+    if (!items.length) {
+      el.countdownList.innerHTML = '<div class="countdown-empty">还没有倒计日。填上名称和日期，点“添加倒计日”吧。</div>';
+      return;
+    }
+    el.countdownList.innerHTML = items.map((item) => {
+      const date = parseDateOnly(item.target_date);
+      const diff = diffDays(state.dateKey, item.target_date);
+      const past = diff < 0;
+      const dayText = past ? Math.abs(diff) + " 天前结束" : diff === 0 ? "就是今天" : "还有 " + diff + " 天";
+      return (
+        '<div class="countdown-row' + (past ? " is-past" : "") + '">' +
+        '<div class="countdown-row-date">' +
+        '<span class="day">' + (date ? date.getDate() : "—") + "</span>" +
+        '<span class="month">' + (date ? (date.getMonth() + 1) + "月" : "") + "</span>" +
+        "</div>" +
+        '<div class="countdown-row-main">' +
+        '<span class="countdown-row-title">' + esc(item.title) + "</span>" +
+        '<span class="countdown-row-sub">' + esc(formatFullDate(item.target_date)) + "</span>" +
+        "</div>" +
+        '<span class="countdown-row-days">' + esc(dayText) + "</span>" +
+        '<div class="countdown-row-actions">' +
+        '<button class="card-action" type="button" data-countdown-edit="' + item.id + '" aria-label="编辑倒计日 ' + esc(item.title) + '">' +
+        icon("pencil") + "<span>编辑</span></button>" +
+        '<button class="card-action is-danger" type="button" data-countdown-delete="' + item.id + '" aria-label="删除倒计日 ' + esc(item.title) + '">' +
+        icon("trash") + "<span>删除</span></button>" +
+        "</div>" +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  function resetCountdownForm() {
+    state.countdownEditingId = null;
+    if (el.countdownTitleInput) el.countdownTitleInput.value = "";
+    if (el.countdownDateInput) el.countdownDateInput.value = "";
+    if (el.countdownSaveBtn) el.countdownSaveBtn.textContent = "添加倒计日";
+    if (el.countdownCancelEditBtn) el.countdownCancelEditBtn.hidden = true;
+    hideError(el.countdownError);
+  }
+
+  function openCountdownDialog() {
+    resetCountdownForm();
+    renderCountdownList();
+    if (!el.countdownDialog.open) el.countdownDialog.showModal();
+    const body = $(".modal-body", el.countdownDialog);
+    if (body) body.scrollTop = 0;
+  }
+
+  function fillCountdownForm(item) {
+    state.countdownEditingId = item.id;
+    el.countdownTitleInput.value = item.title;
+    el.countdownDateInput.value = item.target_date;
+    el.countdownSaveBtn.textContent = "保存修改";
+    el.countdownCancelEditBtn.hidden = false;
+    hideError(el.countdownError);
+    const body = $(".modal-body", el.countdownDialog);
+    if (body) body.scrollTop = 0;
+    el.countdownTitleInput.focus();
+  }
+
+  async function saveCountdown() {
+    const title = el.countdownTitleInput.value.trim();
+    const target = el.countdownDateInput.value;
+    if (!title) {
+      showError(el.countdownError, "请填写倒计日名称。");
+      el.countdownTitleInput.focus();
+      return;
+    }
+    if (!target) {
+      showError(el.countdownError, "请选择目标日期。");
+      el.countdownDateInput.focus();
+      return;
+    }
+    hideError(el.countdownError);
+    const editingId = state.countdownEditingId;
+    const method = editingId ? "PUT" : "POST";
+    const url = editingId ? "/api/countdowns/" + editingId : "/api/countdowns";
+    el.countdownSaveBtn.disabled = true;
+    try {
+      await apiRequest(url, { method, json: { title, target_date: target } });
+      resetCountdownForm();
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore and let polling refresh */
+      }
+      renderCountdownList();
+      toast(editingId ? "倒计日已更新。" : "倒计日已添加。");
+    } catch (error) {
+      showError(el.countdownError, error.message || "保存失败，请重试。");
+    } finally {
+      el.countdownSaveBtn.disabled = false;
+    }
+  }
+
+  async function deleteCountdown(item) {
+    const confirmed = await askConfirm({
+      title: "删除这个倒计日？",
+      message: "「" + item.title + "」将从倒计日和列表中移除。",
+      okLabel: "删除",
+    });
+    if (!confirmed) return;
+    try {
+      await apiRequest("/api/countdowns/" + item.id, { method: "DELETE" });
+      if (state.countdownEditingId === item.id) resetCountdownForm();
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore */
+      }
+      renderCountdownList();
+      toast("倒计日已删除。");
+    } catch (error) {
+      toast(error.message || "删除失败，请重试。", { error: true });
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Settings dialog
+  // ---------------------------------------------------------------------
+  function syncFontControls() {
+    if (!el.fontScaleReadout) return;
+    const scale = state.fontScale;
+    const percent = Math.round(scale * 100);
+    el.fontScaleReadout.textContent = percent + "%";
+    if (el.fontScaleRange) el.fontScaleRange.value = String(percent);
+    if (el.fontDecreaseBtn) el.fontDecreaseBtn.disabled = scale <= MIN_FONT_SCALE + 0.001;
+    if (el.fontIncreaseBtn) el.fontIncreaseBtn.disabled = scale >= MAX_FONT_SCALE - 0.001;
+    $$("button", el.fontPresets).forEach((button) => {
+      const target = Number(button.dataset.fontScale);
+      button.classList.toggle("is-active", Math.abs(target - scale) < 0.001);
+    });
+  }
+
+  function applyFontScale(value, options) {
+    const opts = options || {};
+    const numeric = Number(value);
+    const scale = Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, Math.round((Number.isFinite(numeric) ? numeric : 1) * 100) / 100));
+    state.fontScale = scale;
+    document.documentElement.style.setProperty("--font-scale", String(scale));
+    syncFontControls();
+    scheduleDesktopRegion();
+    if (opts.persist) {
+      window.clearTimeout(state.fontSaveTimer);
+      state.fontSaveTimer = window.setTimeout(() => {
+        state.fontSaveTimer = null;
+        saveFontScale(scale);
+      }, 320);
+    }
+  }
+
+  async function saveFontScale(scale) {
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { font_scale: scale } });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+    } catch (error) {
+      toast("字体大小没有保存成功：" + (error.message || "请稍后重试。"), { error: true });
+    }
+  }
+
+  function flushFontSave() {
+    if (state.fontSaveTimer) {
+      window.clearTimeout(state.fontSaveTimer);
+      state.fontSaveTimer = null;
+      saveFontScale(state.fontScale);
+    }
+  }
+
+  function setPresetFormVisibility() {
+    const scope = el.presetScopeSelect.value;
+    el.presetSubjectField.hidden = scope !== "subject";
+    if (scope !== "subject") {
+      el.presetLevelField.hidden = true;
+      return;
+    }
+    const subject = el.presetSubjectSelect.value;
+    el.presetLevelField.hidden = !subjectHasLevels(subject);
+    if (subjectHasLevels(subject) && !["A", "B", "AB"].includes(el.presetLevelSelect.value)) {
+      el.presetLevelSelect.value = "AB";
+    }
+  }
+
+  function fillPresetSubjectOptions() {
+    if (!el.presetSubjectSelect) return;
+    const current = el.presetSubjectSelect.value;
+    el.presetSubjectSelect.innerHTML = state.subjects.map((subject) => (
+      '<option value="' + esc(subject.key) + '">' + esc(subject.name) + "</option>"
+    )).join("");
+    if (state.subjectMap[current]) el.presetSubjectSelect.value = current;
+    else if (state.subjects.length) el.presetSubjectSelect.value = state.subjects[0].key;
+  }
+
+  function resetPresetForm() {
+    state.presetEditingId = null;
+    if (el.presetNameInput) el.presetNameInput.value = "";
+    if (el.presetScopeSelect) el.presetScopeSelect.value = "subject";
+    if (el.presetSubjectSelect) {
+      if (!el.presetSubjectSelect.options.length) fillPresetSubjectOptions();
+      el.presetSubjectSelect.value = state.subjects.length ? state.subjects[0].key : "chinese";
+    }
+    if (el.presetLevelSelect) el.presetLevelSelect.value = "AB";
+    if (el.presetSaveBtn) el.presetSaveBtn.textContent = "添加预设";
+    if (el.presetCancelEditBtn) el.presetCancelEditBtn.hidden = true;
+    hideError(el.presetError);
+    setPresetFormVisibility();
+  }
+
+  function renderPresetList() {
+    if (!el.presetList) return;
+    if (!state.presets.length) {
+      el.presetList.innerHTML = '<div class="preset-empty">还没有预设。添加一个“练习册”或“伴你学”试试。</div>';
+      return;
+    }
+    el.presetList.innerHTML = state.presets.map((preset) => {
+      let badge;
+      if (preset.scope === "all") {
+        badge = '<span class="tag tag-all">全科</span>';
+      } else {
+        const meta = state.subjectMap[preset.subject] || {};
+        badge = '<span class="tag tag-subject" style="--card-soft:' + esc(meta.soft || "#f3e6ce") +
+          ';--card-accent:' + esc(meta.color || "#7a5a22") + '">' + esc(preset.subject_name) + "</span>";
+        if (preset.level_name) badge += '<span class="tag tag-level">' + esc(preset.level_name) + "</span>";
+      }
+      return (
+        '<div class="preset-row">' +
+        '<div class="preset-row-info"><span class="preset-row-name">' + esc(preset.name) + "</span>" + badge + "</div>" +
+        '<div class="preset-row-actions">' +
+        '<button class="card-action" type="button" data-preset-edit="' + preset.id + '" aria-label="编辑预设 ' + esc(preset.name) + '">' +
+        icon("pencil") + "</button>" +
+        '<button class="card-action is-danger" type="button" data-preset-delete="' + preset.id + '" aria-label="删除预设 ' + esc(preset.name) + '">' +
+        icon("trash") + "</button>" +
+        "</div>" +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  function syncNetworkPanel() {
+    if (!state.network) return;
+    const net = state.network;
+    const override = net.override_ip || "";
+    const primary = net.primary_ip || "";
+    const options = [];
+    options.push('<option value="">' + (primary ? "自动选择（" + esc(primary) + "）" : "自动选择") + "</option>");
+    (net.ips || []).forEach((ip) => {
+      let label = ip;
+      if (ip === primary) label += "（推荐）";
+      if (override && ip === override) label += "（当前）";
+      options.push('<option value="' + esc(ip) + '">' + esc(label) + "</option>");
+    });
+    if (!(net.ips || []).length && !override) {
+      options.length = 0;
+      options.push('<option value="">未检测到局域网地址</option>');
+    }
+    el.lanIpSelect.innerHTML = options.join("");
+    el.lanIpSelect.value = override;
+    el.lanIpSelect.disabled = !(net.ips || []).length && !override;
+    if (el.firewallBtn) el.firewallBtn.hidden = !(state.features && state.features.firewall_setup);
+    if (el.dataPath) el.dataPath.textContent = state.storagePath || "—";
+    updateUploadUi();
+  }
+
+  function syncAutostartControl() {
+    const supported = Boolean(state.settings && state.settings.autostart_supported);
+    const enabled = Boolean(state.settings && state.settings.autostart);
+    if (el.autostartSwitch) {
+      el.autostartSwitch.disabled = !supported;
+      el.autostartSwitch.setAttribute("aria-checked", enabled ? "true" : "false");
+      el.autostartSwitch.title = supported ? "切换开机自启" : "只有 Windows 支持开机自启";
+    }
+    if (el.autostartNote) el.autostartNote.hidden = supported;
+  }
+
+  function syncWindowModeControl() {
+    if (!el.windowModeControl) return;
+    const mode = (state.settings && state.settings.window_mode) || "desktop";
+    $$("[data-window-mode]", el.windowModeControl).forEach((button) => {
+      const active = button.dataset.windowMode === mode;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  async function setWindowMode(mode) {
+    if (!["desktop", "classic"].includes(mode)) return;
+    if (((state.settings && state.settings.window_mode) || "desktop") === mode) return;
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { window_mode: mode } });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      syncWindowModeControl();
+      toast(
+        "已切换为" + (mode === "desktop" ? "桌面便签" : "普通窗口") + "模式，请退出并重新打开软件。",
+        { duration: 6200 }
+      );
+    } catch (error) {
+      toast("切换显示方式失败：" + (error.message || "请稍后重试。"), { error: true });
+      syncWindowModeControl();
+    }
+  }
+
+  function syncNativeControls() {
+    const available = Boolean(state.native);
+    if (el.browserModeNote) el.browserModeNote.hidden = available;
+    if (el.windowSmallBtn) el.windowSmallBtn.disabled = !available;
+    if (el.windowLargeBtn) el.windowLargeBtn.disabled = !available;
+    if (el.topmostSwitch) {
+      el.topmostSwitch.disabled = !available;
+      el.topmostSwitch.setAttribute("aria-checked", state.settings && state.settings.on_top ? "true" : "false");
+      el.topmostSwitch.title = available ? "切换窗口置顶" : "浏览器模式不支持独立窗口置顶";
+    }
+    syncAutostartControl();
+  }
+
+  function openSettings(tab) {
+    if (!el.settingsDialog) return;
+    if (el.settingsDialog.open) {
+      setSettingsTab(tab || state.settingsTab);
+      syncSettingsForm();
+      return;
+    }
+    state.settingsTab = tab || "display";
+    syncSettingsForm();
+    el.settingsDialog.showModal();
+    const panels = $(".settings-panels", el.settingsDialog);
+    if (panels) panels.scrollTop = 0;
+  }
+
+  function syncSettingsForm() {
+    if (!el.settingsDialog) return;
+    el.classNameInput.value = (state.settings && state.settings.class_name) || "";
+    el.uploaderNameInput.value = (state.settings && state.settings.uploader_name) || "";
+    hideError(el.classInfoError);
+    syncFontControls();
+    syncWindowModeControl();
+    syncNativeControls();
+    fillPresetSubjectOptions();
+    resetPresetForm();
+    renderPresetList();
+    syncNetworkPanel();
+    el.aboutVersion.textContent = "版本 " + ((state.app && state.app.version) || boot.version || "1.0.0");
+    el.aboutVersionInline.textContent = (state.app && state.app.version) || boot.version || "1.0.0";
+    setSettingsTab(state.settingsTab);
+  }
+
+  function setSettingsTab(tab) {
+    state.settingsTab = tab;
+    el.settingsTabs.forEach((button) => {
+      const active = button.dataset.settingsTab === tab;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    el.settingsPanels.forEach((panel) => {
+      panel.hidden = panel.dataset.settingsPanel !== tab;
+    });
+    const panels = $(".settings-panels", el.settingsDialog);
+    if (panels) panels.scrollTop = 0;
+  }
+
+  async function saveClassInfo() {
+    hideError(el.classInfoError);
+    const className = el.classNameInput.value.trim();
+    const uploaderName = el.uploaderNameInput.value.trim();
+    el.saveClassInfoBtn.disabled = true;
+    try {
+      const saved = await apiRequest("/api/settings", {
+        method: "PUT",
+        json: { class_name: className, uploader_name: uploaderName },
+      });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      el.uploaderNameInput.value = state.settings.uploader_name || "";
+      el.classNameInput.value = state.settings.class_name || "";
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore */
+      }
+      renderBranding();
+      syncNetworkPanel();
+      toast("班级信息已保存。");
+    } catch (error) {
+      showError(el.classInfoError, error.message || "保存失败，请重试。");
+    } finally {
+      el.saveClassInfoBtn.disabled = false;
+    }
+  }
+
+  async function savePreset() {
+    hideError(el.presetError);
+    const name = el.presetNameInput.value.trim();
+    if (!name) {
+      showError(el.presetError, "请填写预设名称。");
+      el.presetNameInput.focus();
+      return;
+    }
+    const scope = el.presetScopeSelect.value;
+    const subject = scope === "subject" ? el.presetSubjectSelect.value : null;
+    const level = scope === "subject" && subjectHasLevels(subject) ? el.presetLevelSelect.value : null;
+    const editingId = state.presetEditingId;
+    el.presetSaveBtn.disabled = true;
+    try {
+      await apiRequest(editingId ? "/api/presets/" + editingId : "/api/presets", {
+        method: editingId ? "PUT" : "POST",
+        json: { name, scope, subject, level },
+      });
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore */
+      }
+      resetPresetForm();
+      renderPresetList();
+      toast(editingId ? "预设已更新。" : "预设已添加。");
+    } catch (error) {
+      showError(el.presetError, error.message || "保存失败，请重试。");
+    } finally {
+      el.presetSaveBtn.disabled = false;
+    }
+  }
+
+  function editPreset(preset) {
+    if (!preset) return;
+    state.presetEditingId = preset.id;
+    el.presetNameInput.value = preset.name;
+    el.presetScopeSelect.value = preset.scope;
+    if (preset.scope === "subject") {
+      el.presetSubjectSelect.value = preset.subject || (state.subjects[0] && state.subjects[0].key) || "chinese";
+      el.presetLevelSelect.value = preset.level || "AB";
+    }
+    state.presetEditingId = preset.id;
+    el.presetSaveBtn.textContent = "保存修改";
+    el.presetCancelEditBtn.hidden = false;
+    hideError(el.presetError);
+    setPresetFormVisibility();
+    el.presetNameInput.focus();
+  }
+
+  async function deletePreset(preset) {
+    const confirmed = await askConfirm({
+      title: "删除这个预设？",
+      message: "「" + preset.name + "」将不再出现在快捷预设里，已发布的作业不会受影响。",
+      okLabel: "删除",
+    });
+    if (!confirmed) return;
+    try {
+      await apiRequest("/api/presets/" + preset.id, { method: "DELETE" });
+      if (state.presetEditingId === preset.id) resetPresetForm();
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore */
+      }
+      renderPresetList();
+      toast("预设已删除。");
+    } catch (error) {
+      toast(error.message || "删除失败，请重试。", { error: true });
+    }
+  }
+
+  async function toggleAutostart() {
+    if (!(state.settings && state.settings.autostart_supported)) {
+      toast("开机自启目前只支持 Windows。", { error: true });
+      return;
+    }
+    const next = !state.settings.autostart;
+    if (el.autostartSwitch) el.autostartSwitch.disabled = true;
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { autostart: next } });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      syncAutostartControl();
+      toast(state.settings.autostart ? "已设置开机自启。" : "已取消开机自启。");
+    } catch (error) {
+      toast("设置开机自启失败：" + (error.message || "请稍后重试。"), { error: true });
+      syncAutostartControl();
+    }
+  }
+
+  async function toggleTopmost() {
+    if (!state.native) {
+      toast("只有桌面独立窗口才能设置置顶。", { error: true });
+      return;
+    }
+    const next = !(state.settings && state.settings.on_top);
+    try {
+      const result = await state.native.set_topmost(next);
+      state.settings = Object.assign({}, state.settings, {
+        on_top: result && typeof result.on_top === "boolean" ? result.on_top : next,
+      });
+      syncNativeControls();
+      toast(state.settings.on_top ? "窗口已置顶。" : "已取消窗口置顶。");
+    } catch (error) {
+      toast("设置置顶失败：" + (error.message || "请稍后重试。"), { error: true });
+    }
+  }
+
+  function computeWindowSize(requestedWidth, requestedHeight) {
+    const minWidth = IS_DESKTOP ? MIN_NOTE_WINDOW_WIDTH : MIN_WINDOW_WIDTH;
+    const minHeight = IS_DESKTOP ? MIN_NOTE_WINDOW_HEIGHT : MIN_WINDOW_HEIGHT;
+    const availWidth = Number(window.screen.availWidth) || requestedWidth;
+    const availHeight = Number(window.screen.availHeight) || requestedHeight;
+    const maxWidth = Math.max(minWidth, availWidth - 60);
+    const maxHeight = Math.max(minHeight, availHeight - 100);
+    return {
+      width: Math.max(minWidth, Math.min(requestedWidth, maxWidth)),
+      height: Math.max(minHeight, Math.min(requestedHeight, maxHeight)),
+    };
+  }
+
+  async function resizeNativeWindow(requestedWidth, requestedHeight) {
+    if (!state.native) {
+      toast("浏览器模式无法调整独立窗口，请直接调整浏览器窗口。", { error: true });
+      return;
+    }
+    const size = computeWindowSize(requestedWidth, requestedHeight);
+    try {
+      const result = await state.native.window_action("resize", size.width, size.height);
+      state.settings = Object.assign({}, state.settings, {
+        window: {
+          width: (result && result.width) || size.width,
+          height: (result && result.height) || size.height,
+        },
+      });
+      toast("窗口已调整为 " + size.width + " × " + size.height + "。");
+    } catch (error) {
+      toast("调整窗口失败：" + (error.message || "请稍后重试。"), { error: true });
+    }
+  }
+
+  async function updateFullscreenButton() {
+    if (!el.fullscreenIcon) return;
+    const active = state.native ? state.nativeFullscreen : Boolean(document.fullscreenElement);
+    const use = $("use", el.fullscreenIcon);
+    if (use) use.setAttribute("href", active ? "#icon-compress" : "#icon-fullscreen");
+    if (el.fullscreenBtn) {
+      el.fullscreenBtn.title = active ? "退出全屏" : "全屏显示";
+      el.fullscreenBtn.setAttribute("aria-label", active ? "退出全屏" : "全屏显示");
+    }
+  }
+
+  async function toggleFullscreen() {
+    if (state.native) {
+      try {
+        const result = await state.native.window_action("fullscreen");
+        state.nativeFullscreen = result && typeof result.fullscreen === "boolean" ? result.fullscreen : !state.nativeFullscreen;
+        updateFullscreenButton();
+      } catch (error) {
+        toast("切换全屏失败：" + (error.message || "请稍后重试。"), { error: true });
+      }
+      return;
+    }
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch (error) {
+      toast("浏览器阻止了全屏，请按 F11 试试。", { error: true });
+    }
+  }
+
+  async function openDataFolder() {
+    try {
+      await apiRequest("/api/system/open-data", { method: "POST" });
+    } catch (error) {
+      toast(error.message || "无法打开数据文件夹。", { error: true });
+    }
+  }
+
+  async function launchFirewallSetup() {
+    if (!(state.features && state.features.firewall_setup)) {
+      el.firewallBtn.hidden = true;
+      return;
+    }
+    el.firewallBtn.disabled = true;
+    try {
+      await apiRequest("/api/system/firewall", { method: "POST" });
+      toast("已请求管理员权限。请在 Windows 弹窗中点击“是”，完成后让手机重新扫码。", { duration: 5200 });
+    } catch (error) {
+      toast(error.message || "无法启动防火墙修复。", { error: true });
+    } finally {
+      el.firewallBtn.disabled = false;
+    }
+  }
+
+  async function quitApplication() {
+    const confirmed = await askConfirm({
+      title: "退出班级作业板？",
+      message: IS_DESKTOP
+        ? "退出后桌面便签会消失，手机上传也会停止。作业记录已经自动保存。"
+        : "退出后白板将不再显示，手机上传也会停止。作业记录已经自动保存。",
+      okLabel: "退出",
+    });
+    if (!confirmed) return;
+    if (state.native) {
+      try {
+        await state.native.window_action("quit");
+      } catch (error) {
+        toast("退出失败：" + (error.message || "请直接关闭窗口。"), { error: true });
+      }
+      return;
+    }
+    try {
+      await apiRequest("/api/system/shutdown", { method: "POST" });
+    } catch (error) {
+      toast(error.message || "无法退出，请关闭运行本程序的窗口。", { error: true });
+    }
+  }
+
+  async function changeLanIp() {
+    if (!el.lanIpSelect) return;
+    const value = el.lanIpSelect.value || "";
+    el.lanIpSelect.disabled = true;
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { lan_ip: value } });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore */
+      }
+      syncNetworkPanel();
+      toast(value ? "已切换到 " + value + "。" : "已恢复自动选择网络地址。");
+    } catch (error) {
+      toast(error.message || "切换网络地址失败。", { error: true });
+      syncNetworkPanel();
+    } finally {
+      el.lanIpSelect.disabled = false;
+    }
+  }
+
+  async function refreshNetworkAddress() {
+    el.refreshNetworkBtn.disabled = true;
+    try {
+      const current = (state.settings && state.settings.lan_ip) || "";
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { lan_ip: current } });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* ignore */
+      }
+      syncNetworkPanel();
+      toast("已重新检测局域网地址。");
+    } catch (error) {
+      toast(error.message || "刷新失败，请稍后重试。", { error: true });
+    } finally {
+      el.refreshNetworkBtn.disabled = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Desktop sticky-note window region (click-through outside notes/toolbar)
+  // ---------------------------------------------------------------------
+  const DESKTOP_REGION_PADDING = 10;
+
+  function desktopRegionRects() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    if (document.querySelector("dialog[open]") || (el.imageLightbox && !el.imageLightbox.hidden)) {
+      return [[0, 0, width, height]];
+    }
+    const rects = [];
+    const clip = el.contentMain ? el.contentMain.getBoundingClientRect() : null;
+    const add = (node, pad, clipBox) => {
+      if (!node || node.hidden) return;
+      const box = node.getBoundingClientRect();
+      if (!box || box.width < 1 || box.height < 1) return;
+      let left = Math.floor(box.left - pad);
+      let top = Math.floor(box.top - pad);
+      let right = Math.ceil(box.right + pad);
+      let bottom = Math.ceil(box.bottom + pad);
+      if (clipBox) {
+        left = Math.max(left, Math.floor(clipBox.left));
+        top = Math.max(top, Math.floor(clipBox.top));
+        right = Math.min(right, Math.ceil(clipBox.right));
+        bottom = Math.min(bottom, Math.ceil(clipBox.bottom));
+      }
+      left = Math.max(0, left);
+      top = Math.max(0, top);
+      right = Math.min(width, right);
+      bottom = Math.min(height, bottom);
+      if (right > left && bottom > top) rects.push([left, top, right, bottom]);
+    };
+    $$(".assignment-card").forEach((node) => add(node, 12, clip));
+    $$("[data-desktop-keep]").forEach((node) => add(node, DESKTOP_REGION_PADDING));
+    $$("#countdownStrip .countdown-card").forEach((node) => add(node, 8));
+    $$(".empty-state:not([hidden])").forEach((node) => add(node, 8, clip));
+    $$("#offlineBanner:not([hidden])").forEach((node) => add(node, 8));
+    $$(".loading-grid").forEach((node) => add(node, 8, clip));
+    if (el.toastStack && el.toastStack.children.length) add(el.toastStack, DESKTOP_REGION_PADDING);
+    if (el.contentMain && clip && el.contentMain.scrollHeight > el.contentMain.clientHeight + 2) {
+      rects.push([
+        Math.floor(clip.right - 14),
+        Math.floor(clip.top),
+        Math.ceil(clip.right),
+        Math.ceil(clip.bottom),
+      ]);
+    }
+    return rects;
+  }
+
+  function syncDesktopRegion(force) {
+    if (!IS_DESKTOP) return;
+    const api = nativeApi();
+    if (!api || typeof api.set_desktop_region !== "function") return;
+    const rects = desktopRegionRects();
+    const dpr = Number(window.devicePixelRatio) || 1;
+    const signature = JSON.stringify(rects) + "|" + dpr;
+    if (!force && signature === state.desktopRegionSignature) return;
+    state.desktopRegionSignature = signature;
+    try {
+      const result = api.set_desktop_region(rects, dpr);
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {
+          state.desktopRegionSignature = "";
+        });
+      }
+    } catch (error) {
+      state.desktopRegionSignature = "";
+    }
+  }
+
+  function scheduleDesktopRegion(force) {
+    if (!IS_DESKTOP) return;
+    if (force) {
+      window.setTimeout(() => syncDesktopRegion(true), 0);
+      return;
+    }
+    if (state.desktopRegionScheduled) return;
+    state.desktopRegionScheduled = true;
+    window.setTimeout(() => {
+      state.desktopRegionScheduled = false;
+      syncDesktopRegion(false);
+    }, 30);
+  }
+
+  function installDesktopModalHooks() {
+    if (!IS_DESKTOP || !window.HTMLDialogElement) return;
+    const proto = window.HTMLDialogElement.prototype;
+    if (!proto.__homeworkBoardHooked) {
+      const nativeShowModal = proto.showModal;
+      const nativeClose = proto.close;
+      proto.showModal = function () {
+        const result = nativeShowModal.apply(this, arguments);
+        scheduleDesktopRegion(true);
+        return result;
+      };
+      proto.close = function () {
+        const result = nativeClose.apply(this, arguments);
+        scheduleDesktopRegion(true);
+        return result;
+      };
+      proto.__homeworkBoardHooked = true;
+    }
+    document.addEventListener("close", () => scheduleDesktopRegion(true), true);
+    document.addEventListener("cancel", () => scheduleDesktopRegion(true), true);
+  }
+
+  // ---------------------------------------------------------------------
+  // Native detection
+  // ---------------------------------------------------------------------
+  function detectNative() {
+    const api = nativeApi();
+    if (!api) {
+      state.nativeDetected = true;
+      syncNativeControls();
+      return;
+    }
+    if (state.native === api) return;
+    state.native = api;
+    state.nativeDetected = true;
+    state.nativeFullscreen = false;
+    syncNativeControls();
+    updateFullscreenButton();
+    scheduleDesktopRegion(true);
+  }
+
+  // ---------------------------------------------------------------------
+  // Event wiring
+  // ---------------------------------------------------------------------
+  function wireEvents() {
+    el.addAssignmentBtn.addEventListener("click", () => openAssignmentDialog("create"));
+    el.emptyAddBtn.addEventListener("click", () => openAssignmentDialog("create"));
+    el.settingsBtn.addEventListener("click", () => openSettings("display"));
+    el.countdownBtn.addEventListener("click", openCountdownDialog);
+    el.fullscreenBtn.addEventListener("click", toggleFullscreen);
+    el.uploadCard.addEventListener("click", openQrDialog);
+    if (el.desktopAddBtn) el.desktopAddBtn.addEventListener("click", () => openAssignmentDialog("create"));
+    if (el.desktopQrBtn) el.desktopQrBtn.addEventListener("click", openQrDialog);
+    if (el.desktopQrCard) el.desktopQrCard.addEventListener("click", openQrDialog);
+    if (el.desktopCountdownBtn) el.desktopCountdownBtn.addEventListener("click", openCountdownDialog);
+    if (el.desktopSettingsBtn) el.desktopSettingsBtn.addEventListener("click", () => openSettings("display"));
+    if (el.desktopQuitBtn) el.desktopQuitBtn.addEventListener("click", quitApplication);
+    if (el.windowModeControl) {
+      el.windowModeControl.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-window-mode]");
+        if (button) setWindowMode(button.dataset.windowMode);
+      });
+    }
+
+    el.subjectNav.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-subject]");
+      if (!button) return;
+      const key = button.dataset.subject;
+      if (key === state.filter.subject && state.filter.layer === "all") return;
+      state.filter = { subject: key, layer: "all" };
+      renderSubjectNav();
+      renderBoardContent();
+      if (el.contentMain) el.contentMain.scrollTop = 0;
+    });
+
+    el.layerFilter.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-layer]");
+      if (!button) return;
+      state.filter.layer = button.dataset.layer;
+      renderBoardContent();
+      if (el.contentMain) el.contentMain.scrollTop = 0;
+    });
+
+    el.countdownStrip.addEventListener("click", (event) => {
+      if (event.target.closest('[data-action="open-countdowns"]')) openCountdownDialog();
+    });
+
+    el.assignmentGrid.addEventListener("click", (event) => {
+      const trigger = event.target.closest("[data-action]");
+      if (!trigger) return;
+      const action = trigger.dataset.action;
+      if (action === "edit") {
+        const assignment = findAssignment(Number(trigger.dataset.assignmentId));
+        if (assignment) openAssignmentDialog("edit", assignment);
+      } else if (action === "delete") {
+        const assignment = findAssignment(Number(trigger.dataset.assignmentId));
+        if (assignment) deleteAssignment(assignment);
+      } else if (action === "preview") {
+        openLightbox(Number(trigger.dataset.attachmentId));
+      } else if (action === "open-attachment") {
+        openAttachmentWithSystem(Number(trigger.dataset.attachmentId));
+      }
+    });
+
+    // Assignment dialog controls
+    el.assignmentScope.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-scope]");
+      if (!button) return;
+      state.assignment.scope = button.dataset.scope;
+      state.assignment.presetId = null;
+      if (state.assignment.scope === "subject" && !state.assignment.subject) {
+        state.assignment.subject = state.subjects.length ? state.subjects[0].key : "chinese";
+      }
+      renderAssignmentPickers();
+      renderAssignmentPresets();
+    });
+
+    el.assignmentSubjects.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-subject-pick]");
+      if (!button) return;
+      state.assignment.subject = button.dataset.subjectPick;
+      state.assignment.presetId = null;
+      renderAssignmentPickers();
+      renderAssignmentPresets();
+    });
+
+    el.assignmentLevel.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-level]");
+      if (!button) return;
+      state.assignment.level = button.dataset.level;
+      state.assignment.presetId = null;
+      renderAssignmentPickers();
+      renderAssignmentPresets();
+    });
+
+    el.assignmentPresets.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-preset-id]");
+      if (!button) return;
+      const preset = state.presets.find((item) => item.id === Number(button.dataset.presetId));
+      if (preset) applyPresetToForm(preset);
+    });
+
+    el.assignmentFilesInput.addEventListener("change", () => {
+      addAssignmentFiles(el.assignmentFilesInput.files);
+      resetAssignmentFileInput();
+    });
+
+    el.assignmentDropzone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      el.assignmentDropzone.classList.add("is-dragover");
+    });
+
+    el.assignmentDropzone.addEventListener("dragleave", () => {
+      el.assignmentDropzone.classList.remove("is-dragover");
+    });
+
+    el.assignmentDropzone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      el.assignmentDropzone.classList.remove("is-dragover");
+      if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
+        addAssignmentFiles(event.dataTransfer.files);
+      }
+    });
+
+    el.assignmentExistingFiles.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-existing-file]");
+      if (!button) return;
+      toggleExistingAttachment(Number(button.dataset.existingFile));
+    });
+
+    el.assignmentNewFiles.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-new-file]");
+      if (!button) return;
+      removeNewFile(Number(button.dataset.newFile));
+    });
+
+    el.assignmentForm.addEventListener("submit", (event) => event.preventDefault());
+    el.assignmentForm.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
+      if (event.target.type === "file" || event.target.type === "date") return;
+      event.preventDefault();
+      if (event.target === el.assignmentTitle) el.assignmentContent.focus();
+    });
+    el.assignmentSaveBtn.addEventListener("click", saveAssignment);
+
+    el.assignmentDialog.addEventListener("close", () => {
+      cleanupAssignmentFiles();
+      state.assignment.existing = [];
+      state.assignment.removed = new Set();
+      hideError(el.formError);
+    });
+
+    // QR dialog
+    el.copyQrUrlBtn.addEventListener("click", copyQrUrl);
+    el.qrGoNetworkBtn.addEventListener("click", () => {
+      if (el.qrDialog.open) el.qrDialog.close();
+      if (el.settingsDialog.open) {
+        syncSettingsForm();
+        setSettingsTab("network");
+      } else {
+        openSettings("network");
+      }
+    });
+
+    // Countdown dialog
+    el.countdownSaveBtn.addEventListener("click", saveCountdown);
+    el.countdownCancelEditBtn.addEventListener("click", resetCountdownForm);
+    el.countdownList.addEventListener("click", (event) => {
+      const editButton = event.target.closest("[data-countdown-edit]");
+      const deleteButton = event.target.closest("[data-countdown-delete]");
+      if (editButton) {
+        const item = state.countdowns.find((entry) => entry.id === Number(editButton.dataset.countdownEdit));
+        if (item) fillCountdownForm(item);
+      } else if (deleteButton) {
+        const item = state.countdowns.find((entry) => entry.id === Number(deleteButton.dataset.countdownDelete));
+        if (item) deleteCountdown(item);
+      }
+    });
+    el.countdownDialog.addEventListener("close", resetCountdownForm);
+
+    // General close buttons
+    document.addEventListener("click", (event) => {
+      const closer = event.target.closest("[data-close-dialog]");
+      if (!closer) return;
+      const dialog = document.getElementById(closer.dataset.closeDialog);
+      if (dialog && dialog.open) dialog.close();
+    });
+
+    // Settings tabs and font
+    el.settingsTabs.forEach((button) => {
+      button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
+    });
+
+    el.fontDecreaseBtn.addEventListener("click", () => {
+      applyFontScale(Math.round((state.fontScale - 0.05) * 100) / 100, { persist: true });
+    });
+    el.fontIncreaseBtn.addEventListener("click", () => {
+      applyFontScale(Math.round((state.fontScale + 0.05) * 100) / 100, { persist: true });
+    });
+    el.fontScaleRange.addEventListener("input", () => {
+      applyFontScale(Number(el.fontScaleRange.value) / 100, { persist: true });
+    });
+    el.fontPresets.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-font-scale]");
+      if (!button) return;
+      applyFontScale(Number(button.dataset.fontScale), { persist: true });
+    });
+
+    // Native/window controls
+    el.topmostSwitch.addEventListener("click", toggleTopmost);
+    el.autostartSwitch.addEventListener("click", toggleAutostart);
+    el.windowSmallBtn.addEventListener("click", () =>
+      resizeNativeWindow(IS_DESKTOP ? 560 : 1200, IS_DESKTOP ? 680 : 760)
+    );
+    el.windowLargeBtn.addEventListener("click", () =>
+      resizeNativeWindow(IS_DESKTOP ? 800 : MAX_WINDOW_WIDTH, IS_DESKTOP ? 840 : MAX_WINDOW_HEIGHT)
+    );
+    el.windowFullscreenBtn.addEventListener("click", toggleFullscreen);
+
+    // Class info
+    el.saveClassInfoBtn.addEventListener("click", saveClassInfo);
+
+    // Presets
+    el.presetScopeSelect.addEventListener("change", () => {
+      if (el.presetScopeSelect.value === "subject" && el.presetSubjectSelect && !el.presetSubjectSelect.options.length) {
+        fillPresetSubjectOptions();
+      }
+      setPresetFormVisibility();
+    });
+    el.presetSubjectSelect.addEventListener("change", () => {
+      if (subjectHasLevels(el.presetSubjectSelect.value) && !["A", "B", "AB"].includes(el.presetLevelSelect.value)) {
+        el.presetLevelSelect.value = "AB";
+      }
+      setPresetFormVisibility();
+    });
+    el.presetSaveBtn.addEventListener("click", savePreset);
+    el.presetCancelEditBtn.addEventListener("click", resetPresetForm);
+    el.presetList.addEventListener("click", (event) => {
+      const editButton = event.target.closest("[data-preset-edit]");
+      const deleteButton = event.target.closest("[data-preset-delete]");
+      if (editButton) {
+        const preset = state.presets.find((item) => item.id === Number(editButton.dataset.presetEdit));
+        if (preset) editPreset(preset);
+      } else if (deleteButton) {
+        const preset = state.presets.find((item) => item.id === Number(deleteButton.dataset.presetDelete));
+        if (preset) deletePreset(preset);
+      }
+    });
+
+    // Network
+    el.lanIpSelect.addEventListener("change", changeLanIp);
+    el.refreshNetworkBtn.addEventListener("click", refreshNetworkAddress);
+    el.firewallBtn.addEventListener("click", launchFirewallSetup);
+    el.openDataFolderBtn.addEventListener("click", openDataFolder);
+    el.quitBtn.addEventListener("click", quitApplication);
+    el.settingsQrBtn.addEventListener("click", openQrDialog);
+
+    // Settings close
+    el.settingsDialog.addEventListener("close", flushFontSave);
+
+    // Confirm dialog
+    el.confirmOkBtn.addEventListener("click", () => resolveConfirm(true));
+    el.confirmCancelBtn.addEventListener("click", () => resolveConfirm(false));
+    el.confirmDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      resolveConfirm(false);
+    });
+    el.confirmDialog.addEventListener("close", () => {
+      if (state.confirmResolver) resolveConfirm(false);
+    });
+
+    // Lightbox
+    el.imageLightbox.addEventListener("click", (event) => {
+      if (event.target.closest("[data-lightbox-close]")) {
+        closeLightbox();
+        return;
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && el.imageLightbox && !el.imageLightbox.hidden) {
+        event.preventDefault();
+        closeLightbox();
+      }
+      if (event.key === "Escape" && el.confirmDialog && el.confirmDialog.open) {
+        /* handled by the dialog's cancel event */
+      }
+    });
+    el.lightboxOpenBtn.addEventListener("click", () => {
+      if (state.lightboxAttachmentId) {
+        openAttachmentWithSystem(state.lightboxAttachmentId);
+        closeLightbox();
+      }
+    });
+
+    document.addEventListener("fullscreenchange", updateFullscreenButton);
+
+    // Auto-refresh when the tab becomes visible again.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) pollBoard();
+    });
+    window.addEventListener("focus", () => pollBoard());
+    if (el.contentMain) {
+      el.contentMain.addEventListener("scroll", () => scheduleDesktopRegion(), { passive: true });
+    }
+    window.addEventListener("resize", () => scheduleDesktopRegion());
+  }
+
+  // ---------------------------------------------------------------------
+  // Start-up
+  // ---------------------------------------------------------------------
+  function init() {
+    cacheElements();
+    if (IS_DESKTOP) {
+      state.filter = { subject: "all", layer: "all" };
+      installDesktopModalHooks();
+      window.setInterval(() => syncDesktopRegion(false), 450);
+    }
+    applyFontScale(state.fontScale, { persist: false });
+    tickClock();
+    window.setInterval(tickClock, 500);
+    wireEvents();
+    window.addEventListener("pywebviewready", detectNative);
+    detectNative();
+    window.setTimeout(detectNative, 400);
+    window.setTimeout(detectNative, 1200);
+    scheduleDesktopRegion(true);
+
+    el.assignmentGrid.innerHTML = '<div class="loading-grid">正在读取作业记录…</div>';
+    if (!state.pollStarted) {
+      state.pollStarted = true;
+      refreshBoard().catch(() => {});
+      window.setInterval(pollBoard, 2500);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

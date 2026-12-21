@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BD1BWG
+"""Persistent, atomically-written settings for one installation."""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import tempfile
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Mapping
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "schema": 1,
+    "font_scale": 1.0,
+    "on_top": False,
+    "autostart": False,
+    "window_mode": "desktop",
+    "lan_ip": "",
+    "port": 5080,
+    "class_name": "",
+    "uploader_name": "老师",
+    "window": {"width": 1440, "height": 900},
+    "note_window": {"width": 620, "height": 740},
+}
+
+
+def _deep_merge(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
+    merged: dict[str, Any] = copy.deepcopy(dict(base))
+    for key, value in patch.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+class SettingsStore:
+    """Thread-safe JSON settings with atomic replace on save."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._data = self._load()
+
+    # -- persistence -----------------------------------------------------
+    def _load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return copy.deepcopy(DEFAULT_SETTINGS)
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("settings root is not an object")
+            data = _deep_merge(DEFAULT_SETTINGS, raw)
+        except (OSError, ValueError) as exc:
+            backup = self.path.with_suffix(
+                self.path.suffix + f".broken-{datetime.now():%Y%m%d-%H%M%S}"
+            )
+            logger.warning("设置文件损坏，已备份为 %s：%s", backup, exc)
+            try:
+                self.path.replace(backup)
+            except OSError:
+                pass
+            data = copy.deepcopy(DEFAULT_SETTINGS)
+        # Basic sanitation so hand-edited files can never crash the app.
+        try:
+            scale = float(data.get("font_scale", 1.0))
+            data["font_scale"] = min(1.6, max(0.8, round(scale, 2)))
+        except (TypeError, ValueError):
+            data["font_scale"] = 1.0
+        for key, width_default, height_default, width_floor, height_floor in (
+            ("window", 1440, 900, 900, 620),
+            ("note_window", 620, 740, 520, 520),
+        ):
+            geometry = data.get(key)
+            if not isinstance(geometry, dict):
+                geometry = {}
+            for field, default, floor in (
+                ("width", width_default, width_floor),
+                ("height", height_default, height_floor),
+            ):
+                try:
+                    geometry[field] = int(geometry.get(field, default))
+                except (TypeError, ValueError):
+                    geometry[field] = default
+                geometry[field] = min(10000, max(floor, geometry[field]))
+            data[key] = geometry
+        try:
+            port = int(data.get("port", 5080))
+            data["port"] = port if 1024 <= port <= 65535 else 5080
+        except (TypeError, ValueError):
+            data["port"] = 5080
+        if data.get("window_mode") not in {"desktop", "classic"}:
+            data["window_mode"] = "desktop"
+        return data
+
+    def _save_locked(self) -> None:
+        payload = json.dumps(self._data, ensure_ascii=False, indent=2) + "\n"
+        fd, tmp_name = tempfile.mkstemp(
+            prefix="settings-", suffix=".json", dir=str(self.path.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self.path)
+        finally:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+    # -- public API ------------------------------------------------------
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self._data)
+
+    def update(self, patch: Mapping[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._data = _deep_merge(self._data, patch)
+            self._save_locked()
+            return copy.deepcopy(self._data)
+
+    def replace(self, data: Mapping[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._data = _deep_merge(DEFAULT_SETTINGS, data)
+            self._save_locked()
+            return copy.deepcopy(self._data)

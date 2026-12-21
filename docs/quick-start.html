@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>班级作业板 · 教师快速上手</title>
+  <style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+      color: #1c2b28;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .page {
+      width: 210mm;
+      height: 296.5mm;
+      padding: 14mm 16mm 10mm;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      page-break-after: always;
+      background-color: #f6f1e7;
+      background-image:
+        radial-gradient(circle at 8% -8%, rgba(29, 78, 66, .15), transparent 31%),
+        radial-gradient(circle at 103% 8%, rgba(189, 138, 69, .14), transparent 28%),
+        linear-gradient(180deg, #fbf7ef 0%, #f2ecdf 100%);
+    }
+    .page:last-child { page-break-after: auto; }
+    .kicker { color: #bd8a45; font-size: 9.5pt; font-weight: 700; letter-spacing: .16em; }
+    h1, h2, h3, p { margin: 0; }
+
+    .cover-head { display: flex; align-items: center; gap: 4.5mm; }
+    .cover-head .logo { width: 18mm; height: 18mm; border-radius: 4.6mm; box-shadow: 0 2mm 5mm rgba(29, 78, 66, .2); }
+    .cover-head h1 { margin-top: .5mm; font-size: 29pt; font-weight: 800; line-height: 1.15; letter-spacing: -.02em; }
+    .cover-head .sub { margin-top: 1mm; color: #6a7872; font-size: 10.5pt; font-weight: 600; }
+    .os-badge {
+      margin-left: auto;
+      padding: 2mm 3.6mm;
+      border: .35mm solid #d8cbb3;
+      border-radius: 999px;
+      background: rgba(255, 253, 248, .7);
+      color: #6a7872;
+      font-size: 8.5pt;
+      font-weight: 600;
+    }
+    .lead { margin-top: 7mm; color: #354641; font-size: 12.5pt; line-height: 1.75; }
+    .lead strong { color: #1d4e42; }
+    .quick-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.2mm; margin-top: 6mm; }
+    .quick {
+      display: flex; align-items: center; gap: 2.7mm;
+      min-height: 18mm; padding: 3mm 3.2mm;
+      border: .35mm solid rgba(114, 96, 68, .16);
+      border-radius: 3.4mm;
+      background: rgba(255, 253, 248, .82);
+      box-shadow: 0 1.4mm 4mm rgba(44, 53, 47, .05);
+    }
+    .quick-no {
+      display: grid; place-items: center;
+      width: 8.2mm; height: 8.2mm; flex: 0 0 auto;
+      border-radius: 50%;
+      background: #1d4e42; color: #fff8eb;
+      font-size: 12pt; font-weight: 700;
+    }
+    .quick b { display: block; color: #1c2b28; font-size: 11pt; line-height: 1.35; }
+    .quick small { display: block; margin-top: .7mm; color: #6a7872; font-size: 8pt; line-height: 1.45; }
+    .board-shot { margin: 6mm 0 0; }
+    .board-shot img { display: block; width: 100%; height: auto; border: .35mm solid rgba(109, 93, 67, .16); border-radius: 3.4mm; box-shadow: 0 2.2mm 7mm rgba(40, 48, 42, .12); }
+    figcaption { margin-top: 2mm; color: #6a7872; font-size: 8pt; line-height: 1.5; text-align: center; }
+    .chips { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 5mm; }
+    .chips span { padding: 1.5mm 3mm; border-radius: 999px; background: rgba(29, 78, 66, .08); color: #1d4e42; font-size: 8.5pt; font-weight: 600; }
+    .page-foot {
+      margin-top: auto; display: flex; align-items: center; justify-content: space-between;
+      padding-top: 3mm; border-top: .25mm solid rgba(114, 96, 68, .2);
+      color: #8a958e; font-size: 8pt;
+    }
+
+    .page-head { display: flex; align-items: flex-start; gap: 4.5mm; }
+    .page-no {
+      flex: 0 0 auto; display: grid; place-items: center;
+      width: 14mm; height: 14mm; border-radius: 4mm;
+      background: #e3eee8; color: #1d4e42;
+      font-size: 14pt; font-weight: 800;
+    }
+    .page-head h2 { color: #1c2b28; font-size: 21pt; font-weight: 800; letter-spacing: -.015em; line-height: 1.25; }
+    .page-head p { margin-top: 1.6mm; color: #6a7872; font-size: 10pt; line-height: 1.55; }
+    .shot { margin: 5mm 0 0; }
+    .shot img { display: block; width: 100%; height: auto; border: .35mm solid rgba(109, 93, 67, .16); border-radius: 3.2mm; box-shadow: 0 2mm 6mm rgba(40, 48, 42, .1); }
+    .steps { margin: 6mm 0 0; padding: 0; list-style: none; counter-reset: step; }
+    .steps li { position: relative; counter-increment: step; margin: 0 0 2.6mm; padding-left: 10mm; color: #354641; font-size: 10.6pt; line-height: 1.62; }
+    .steps li::before {
+      content: counter(step);
+      position: absolute; left: 0; top: .1mm;
+      display: grid; place-items: center;
+      width: 6.7mm; height: 6.7mm;
+      border-radius: 50%;
+      background: #f3e6ce; color: #7c5b25;
+      font-size: 9pt; font-weight: 700;
+    }
+    .steps b { color: #1d4e42; }
+    .callout { margin-top: automatic; padding: 3.2mm 4mm; border: .35mm solid rgba(189, 138, 69, .3); border-radius: 3.2mm; background: rgba(255, 250, 241, .86); color: #64583f; font-size: 9.2pt; line-height: 1.65; }
+    .callout b { color: #7c5b25; }
+    .callout.warn { border-color: rgba(168, 66, 57, .22); background: rgba(252, 240, 236, .86); color: #754038; }
+    .callout.warn b { color: #923930; }
+    .spacer { flex: 1; }
+    .figure-row { display: flex; align-items: flex-start; justify-content: center; gap: 8mm; margin-top: 5mm; }
+    .figure-row figure { margin: 0; }
+    .figure-row img { display: block; border: .35mm solid rgba(109, 93, 67, .16); border-radius: 3mm; box-shadow: 0 1.8mm 5mm rgba(40, 48, 42, .1); height: 112mm; width: auto; max-width: none; }
+    .figure-row figcaption { max-width: 70mm; }
+    .short-steps { margin-top: 4mm; }
+    .short-steps li { margin-bottom: 1.5mm; font-size: 10.2pt; }
+    .cover-tip { margin-top: 5.5mm; padding: 3.2mm 4mm; border: .35mm solid rgba(29, 78, 66, .18); border-radius: 3.2mm; background: rgba(227, 238, 232, .62); color: #4d645c; font-size: 9.2pt; line-height: 1.65; }
+    .cover-tip b { color: #1d4e42; }
+
+    .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3.4mm; margin-top: 5mm; }
+    .card { padding: 4mm 4.2mm; border: .35mm solid rgba(109, 93, 67, .15); border-radius: 3.4mm; background: rgba(255, 253, 248, .84); box-shadow: 0 1.4mm 4mm rgba(44, 53, 47, .05); }
+    .card h3 { color: #1c2b28; font-size: 12pt; font-weight: 800; }
+    .card p { margin-top: 1.4mm; color: #5f6d67; font-size: 9.2pt; line-height: 1.65; }
+    .card .tagline { display: inline-block; margin-bottom: 1.8mm; padding: 1mm 2.4mm; border-radius: 999px; background: #e3eee8; color: #1d4e42; font-size: 7.5pt; font-weight: 700; letter-spacing: .04em; }
+    .section-title { margin-top: 5.5mm; color: #1c2b28; font-size: 12.5pt; font-weight: 800; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 4.5mm; }
+    .two-col h3 { color: #1c2b28; font-size: 11pt; font-weight: 800; }
+    .two-col p, .two-col ul { margin: 1.6mm 0 0; color: #5f6d67; font-size: 9.2pt; line-height: 1.68; }
+    .two-col ul { padding-left: 4.5mm; list-style: disc; }
+    .two-col li { margin-bottom: 1mm; }
+    .contact { margin-top: 4mm; padding: 3mm 4mm; border-radius: 3mm; background: rgba(29, 78, 66, .07); color: #49605a; font-size: 8.8pt; line-height: 1.65; }
+    .contact b { color: #1d4e42; }
+
+    .small-print { color: #87928c; font-size: 7.7pt; line-height: 1.55; }
+    @page { margin: 0; }
+  </style>
+</head>
+<body>
+  <section class="page cover">
+    <div class="cover-head">
+      <img class="logo" src="../homework_board/static/img/app-icon-512.png" alt="">
+      <div>
+        <div class="kicker">教师快速上手</div>
+        <h1>班级作业板</h1>
+        <div class="sub">挂在桌面右侧的便签式作业小窗</div>
+      </div>
+      <div class="os-badge">Windows 10 22H2</div>
+    </div>
+
+    <p class="lead">
+      启动后，桌面右侧会出现一个便签小窗，约 620×740，<strong>不占满整个屏幕</strong>。
+      作业像便利贴一样贴在窗口里，学生可以看到标题、内容、科目、截止日期和附件。
+    </p>
+
+    <div class="quick-row">
+      <div class="quick"><span class="quick-no">1</span><div><b>打开软件</b><small>解压后双击“班级作业板.exe”</small></div></div>
+      <div class="quick"><span class="quick-no">2</span><div><b>写便签</b><small>点底部工具条“写便签”</small></div></div>
+      <div class="quick"><span class="quick-no">3</span><div><b>扫码上传</b><small>手机和电脑连同一个 Wi‑Fi</small></div></div>
+    </div>
+
+    <figure class="board-shot">
+      <img src="screenshots/desktop.png" alt="桌面右侧的班级作业板便签小窗">
+      <figcaption>示意图：便签小窗放在桌面右侧，不占满屏幕；图中桌面背景和任务栏为示意内容。</figcaption>
+    </figure>
+
+    <div class="chips">
+      <span>桌面右侧小窗</span>
+      <span>九个科目</span>
+      <span>数学 / 英语 A、B 层</span>
+      <span>单科 / 全科预设</span>
+      <span>倒计日</span>
+      <span>手机不用装 App</span>
+    </div>
+
+    <div class="cover-tip">
+      <b>第一次使用：</b>如果 Windows 防火墙弹出提示，请允许访问。建议双击一次“创建桌面快捷方式.bat”。
+      如果便签小窗显示异常，可以双击“普通窗口模式.bat”使用完整管理界面；没有 WebView2 时软件会自动用浏览器打开普通窗口。
+    </div>
+
+    <div class="two-col" style="margin-top:4mm">
+      <div>
+        <h3>桌面便签（默认）</h3>
+        <p>透明小窗放在桌面右侧，默认约 620×740，不占满屏幕；作业多时在便签区滚动。</p>
+      </div>
+      <div>
+        <h3>普通窗口</h3>
+        <p>需要按科目筛选、使用更大的窗口或全屏时，在“设置 → 显示与便签 → 显示方式”切换后重新打开。</p>
+      </div>
+    </div>
+
+    <div class="page-foot"><span>作者 BD1BWG · GNU GPL v3.0 或更高版本</span><span>1 / 4</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">01</div>
+      <div>
+        <h2>在电脑上写便签</h2>
+        <p>点底部工具条的“写便签”，保存后立刻贴在桌面小窗里。</p>
+      </div>
+    </div>
+
+    <figure class="shot">
+      <img src="screenshots/desktop-add.png" alt="写便签界面">
+      <figcaption>写便签窗口（宽屏大窗下界面示意）。</figcaption>
+    </figure>
+
+    <ol class="steps">
+      <li>点底部工具条里绿色的 <b>“写便签”</b>。有预设就先点一下，例如“练习册”。</li>
+      <li>选择 <b>单科</b> 或 <b>全科</b>。全科便签会以“全科”形式显示。</li>
+      <li>数学、英语需要选择 <b>A 层</b>、<b>B 层</b> 或 <b>A/B 通用</b>。</li>
+      <li>填写标题和内容，可设置截止日期和发布人；需要时再添加图片或文件。</li>
+      <li>点 <b>“保存作业”</b>。修改旧便签时，点右下角的铅笔；删除点垃圾桶。</li>
+    </ol>
+
+    <div class="spacer"></div>
+    <div class="callout">
+      <b>预设分两类：</b>“练习册”“伴你学”适合设为全科；“背诵单词”适合设为单科（英语）。
+      到“设置 → 预设作业”里可以新增、修改或删除。窗口较窄时可上下滚动查看其余便签；想同时看更多，
+      请到“设置 → 显示与便签”切换“宽屏大窗”。
+    </div>
+    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 4</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">02</div>
+      <div>
+        <h2>用手机扫码上传</h2>
+        <p>不用安装 App：手机扫二维码，直接在浏览器里填写和上传。</p>
+      </div>
+    </div>
+
+    <div class="figure-row">
+      <figure>
+        <img src="screenshots/qr-card.png" alt="手机上传二维码">
+        <figcaption>点便签小窗左下角的二维码纸片，或底部工具条的二维码按钮。</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/upload-mobile.png" alt="手机上传页面">
+        <figcaption>手机上传页面，字段和预设都可以直接点选。</figcaption>
+      </figure>
+    </div>
+
+    <ol class="steps short-steps">
+      <li>确认手机和电脑连接的是 <b>同一个 Wi‑Fi / 局域网</b>。</li>
+      <li>扫码打开手机上传页。</li>
+      <li>在手机上选择单科/全科、科目和层级，点选预设或直接填标题和内容。</li>
+      <li>可以拍照、选择图片或文件，然后点底部的 <b>“发布到白板”</b>。</li>
+      <li>几秒钟后，便签小窗会自动出现这项作业，不需要刷新。</li>
+    </ol>
+
+    <div class="spacer"></div>
+    <div class="callout warn">
+      <b>手机打不开？</b>先确认不是“访客 Wi‑Fi”；再点“设置 → 网络与数据 → 允许手机访问（修复防火墙）”，
+      在 Windows 的权限弹窗里点“是”；如果电脑有多块网卡，换一个“用于扫码的网络地址”再试。
+    </div>
+    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 4</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">03</div>
+      <div>
+        <h2>让便签更顺手</h2>
+        <p>设置入口在底部工具条的“设置”按钮里。</p>
+      </div>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <span class="tagline">看得更清楚</span>
+        <h3>字号</h3>
+        <p>设置 → 显示与便签。80%–160% 可调，直接点“大字 115%”“特大 130%”或“超大 145%”。</p>
+      </div>
+      <div class="card">
+        <span class="tagline">小但好调</span>
+        <h3>窗口大小与位置</h3>
+        <p>默认约 620×740，放在桌面右侧。按住左上角“班级 / 日期 / 时间”纸片，或工具条最左侧的六点拖动柄可以移动窗口。</p>
+      </div>
+      <div class="card">
+        <span class="tagline">不被挡住</span>
+        <h3>始终显示在最前</h3>
+        <p>打开后，便签会浮在其他软件前面，老师操作电脑时也不会被挡住。</p>
+      </div>
+      <div class="card">
+        <span class="tagline">到教室就能用</span>
+        <h3>开机自启</h3>
+        <p>Windows 登录后自动打开，不需要管理员权限。可在设置里随时关闭。</p>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div>
+        <h3>普通窗口模式</h3>
+        <p>需要按科目筛选、使用大窗口或全屏时，在“设置 → 显示与便签 → 显示方式”切换到“普通窗口”，退出后重新打开。</p>
+        <h3 style="margin-top:4mm">作业记录与备份</h3>
+        <p>作业、图片和设置都在软件目录的 <b>data</b> 文件夹里。先退出软件，再复制这个文件夹即可备份；换电脑时一起复制即可。</p>
+      </div>
+      <div>
+        <h3>倒计日</h3>
+        <p>小窗较窄时，右上角只显示最近的一项；点工具条上的倒计日图标可添加、修改和查看全部。</p>
+        <h3 style="margin-top:4mm">常见问题</h3>
+        <ul>
+          <li>为什么只看到几项作业？在便签区上下滚动，或切换“宽屏大窗”。</li>
+          <li>为什么右上角只看到一个倒计日？窗口较窄时会优先显示最近的一项。</li>
+          <li>窗口不见了？看任务栏按钮，或重新双击快捷方式；重新启动后小窗会回到桌面右侧。</li>
+          <li>更多说明见软件目录的 README.md 和 docs/教师使用说明.md。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="spacer"></div>
+    <div class="callout" style="margin-bottom:3.5mm">
+      <b>小提示：</b>从底部工具条最右边的“退出”关闭软件，先退出再复制 data 文件夹备份。
+      桌面便签不占满整个屏幕，也不会提供全屏按钮。
+    </div>
+    <div class="contact">
+      <b>班级作业板</b> · 作者 BD1BWG · 版本 1.0.0<br>
+      本软件以 GNU GPL v3.0 或更高版本开源；内置 Python 运行环境，正常使用不需要安装 Python。
+    </div>
+    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 4</span></div>
+  </section>
+</body>
+</html>

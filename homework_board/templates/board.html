@@ -1,0 +1,666 @@
+{% extends "base.html" %}
+{% block title %}班级作业板{% endblock %}
+{% block body_class %}board-page{% if boot.desktop %} desktop-page{% endif %}{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/board.css') }}?v={{ boot.version }}">
+{% endblock %}
+{% block content %}
+<div class="app-shell" id="appShell">
+  <header class="topbar">
+    <div class="brand-block">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48">
+          <rect width="48" height="48" rx="14" fill="#1d4e42"/>
+          <path d="M14 13h20a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3V16a3 3 0 0 1 3-3Z" fill="#f8f1e5"/>
+          <path d="M17 10v6M31 10v6" stroke="#c99a55" stroke-width="3" stroke-linecap="round"/>
+          <path d="M16 23l3.2 3.2 6-6.2" fill="none" stroke="#1d4e42" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M16 31h13" fill="none" stroke="#b7aa91" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title-row">
+          <h1>班级作业板</h1>
+          <span class="brand-version">v{{ boot.version }}</span>
+        </div>
+        <p class="brand-sub" id="brandSub">作业发布与查看</p>
+      </div>
+    </div>
+
+    <div class="clock" aria-label="当前日期与时间">
+      <span class="clock-date" id="dateText">正在读取日期</span>
+      <span class="clock-time" id="timeText">--:--:--</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-primary btn-add" id="addAssignmentBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
+        <span>添加作业</span>
+      </button>
+      <button class="btn btn-ghost" id="countdownBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>
+        <span class="btn-label">倒计日</span>
+      </button>
+      <button class="btn btn-ghost" id="settingsBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#icon-sliders"></use></svg>
+        <span class="btn-label">设置</span>
+      </button>
+      <button class="icon-btn topbar-icon" id="fullscreenBtn" type="button" aria-label="全屏显示" title="全屏显示">
+        <svg class="icon" id="fullscreenIcon" aria-hidden="true"><use href="#icon-fullscreen"></use></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-heading">
+        <span>科目</span>
+        <span class="sidebar-total" id="totalCountBadge">共 0 项</span>
+      </div>
+      <nav class="subject-nav" id="subjectNav" aria-label="科目筛选"></nav>
+
+      <button class="upload-card" id="uploadCard" type="button" aria-haspopup="dialog" title="放大手机上传二维码">
+        <span class="upload-qr-wrap" id="uploadQrWrap">
+          <img id="sidebarQr" alt="手机扫描上传作业的二维码" width="220" height="220">
+        </span>
+        <span class="upload-card-text">
+          <span class="upload-card-top">
+            <svg class="icon" aria-hidden="true"><use href="#icon-phone"></use></svg>
+            <span>手机扫码上传</span>
+          </span>
+          <span class="upload-offline" id="uploadOffline" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg>
+            未连接局域网
+          </span>
+          <span class="upload-url" id="sidebarUploadUrl">正在获取地址…</span>
+        </span>
+      </button>
+    </aside>
+
+    <main class="content" id="contentMain">
+      <div class="content-inner">
+        <section class="countdown-strip" id="countdownStrip" aria-label="倒计日" hidden></section>
+
+        <section class="content-head">
+          <div class="content-heading">
+            <p class="eyebrow" id="boardEyebrow">作业看板</p>
+            <h2 id="boardTitle">全部作业</h2>
+            <p class="board-sub" id="boardSubtitle">正在读取作业记录…</p>
+          </div>
+          <div class="content-tools">
+            <div class="layer-filter" id="layerFilter" role="group" aria-label="层级筛选" hidden></div>
+          </div>
+        </section>
+
+        <div class="offline-banner" id="offlineBanner" role="status" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg>
+          <span>与本地服务的连接中断，正在重试…</span>
+        </div>
+
+        <section class="assignment-grid" id="assignmentGrid" aria-live="polite" aria-busy="true"></section>
+
+        <section class="empty-state" id="emptyState" hidden>
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 360 220" role="presentation">
+              <ellipse cx="180" cy="201" rx="116" ry="10" fill="#1d4e42" opacity=".07"/>
+              <rect x="95" y="27" width="170" height="155" rx="18" fill="#fffaf0" stroke="#d9ccb6" stroke-width="2"/>
+              <rect x="95" y="27" width="170" height="39" rx="18" fill="#1d4e42"/>
+              <rect x="95" y="49" width="170" height="18" fill="#1d4e42"/>
+              <circle cx="180" cy="46" r="13" fill="#e0b36c"/>
+              <path d="M174 46l4 4 8-9" fill="none" stroke="#173f36" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="122" y="86" width="80" height="10" rx="5" fill="#d8c9b0"/>
+              <rect x="122" y="109" width="116" height="8" rx="4" fill="#ebe1d1"/>
+              <rect x="122" y="127" width="98" height="8" rx="4" fill="#ebe1d1"/>
+              <rect x="122" y="151" width="70" height="18" rx="9" fill="#e6efe9"/>
+              <circle cx="259" cy="168" r="28" fill="#f2dfbd" stroke="#e0b36c" stroke-width="2"/>
+              <path d="M259 154v28M245 168h28" stroke="#9b7737" stroke-width="4" stroke-linecap="round"/>
+              <path d="M68 67c11-9 18-10 29-7M285 76c9 5 13 11 16 20M71 123l14 5M289 133l-13 5" fill="none" stroke="#cdbb9c" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <p class="empty-kicker" id="emptyKicker">开始记录</p>
+          <h3 id="emptyTitle">还没有作业记录</h3>
+          <p id="emptyText">点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。</p>
+          <button class="btn btn-primary btn-lg" id="emptyAddBtn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
+            <span>添加第一项作业</span>
+          </button>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+{% if boot.desktop %}
+<div class="desktop-layer" id="desktopLayer">
+  <div class="desktop-clock pywebview-drag-region" id="desktopClock" data-desktop-keep aria-label="日期与时间" title="按住拖动便签窗口">
+    <img class="desktop-clock-icon" src="{{ url_for('static', filename='img/app-icon-512.png') }}?v={{ boot.version }}" alt="" aria-hidden="true">
+    <div class="desktop-clock-main">
+      <strong class="desktop-class-name" id="desktopClassName">{{ boot.class_name or '班级作业板' }}</strong>
+      <span class="desktop-date" id="desktopDateText">正在读取日期</span>
+    </div>
+    <span class="desktop-time" id="desktopTimeText">--:--:--</span>
+  </div>
+
+  <button class="desktop-qr-card" id="desktopQrCard" type="button" data-desktop-keep aria-haspopup="dialog" title="放大手机上传二维码">
+    <span class="desktop-qr-image" id="desktopQrImage">
+      <img id="desktopQr" alt="手机扫描上传作业的二维码" width="220" height="220">
+    </span>
+    <span class="desktop-qr-copy">
+      <span class="desktop-qr-kicker"><svg class="icon" aria-hidden="true"><use href="#icon-phone"></use></svg>手机扫码上传</span>
+      <span class="desktop-qr-offline" id="desktopQrOffline" hidden>未连接局域网</span>
+      <span class="desktop-qr-url" id="desktopUploadUrl">正在获取地址…</span>
+    </span>
+  </button>
+
+  <nav class="desktop-dock" id="desktopDock" data-desktop-keep aria-label="便签工具">
+    <span class="desktop-drag-grip pywebview-drag-region" title="按住拖动便签窗口" aria-label="拖动便签窗口"></span>
+    <button class="desktop-dock-btn is-primary" id="desktopAddBtn" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
+      <span>写便签</span>
+    </button>
+    <span class="desktop-dock-sep" aria-hidden="true"></span>
+    <button class="desktop-dock-btn" id="desktopQrBtn" type="button" title="显示手机上传二维码">
+      <svg class="icon" aria-hidden="true"><use href="#icon-qr"></use></svg>
+      <span>二维码</span>
+    </button>
+    <button class="desktop-dock-btn" id="desktopCountdownBtn" type="button" title="管理倒计日">
+      <svg class="icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>
+      <span>倒计日</span>
+    </button>
+    <button class="desktop-dock-btn" id="desktopSettingsBtn" type="button" title="打开设置">
+      <svg class="icon" aria-hidden="true"><use href="#icon-sliders"></use></svg>
+      <span>设置</span>
+    </button>
+    <span class="desktop-dock-sep" aria-hidden="true"></span>
+    <button class="desktop-dock-btn is-quit" id="desktopQuitBtn" type="button" title="退出班级作业板">
+      <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      <span>退出</span>
+    </button>
+  </nav>
+</div>
+{% endif %}
+
+<div class="toast-stack" id="toastStack" popover="manual" aria-live="polite" aria-atomic="true"></div>
+
+<!-- 添加 / 编辑作业 -->
+<dialog class="modal" id="assignmentDialog" aria-labelledby="assignmentDialogTitle">
+  <form class="modal-card assignment-form-card" id="assignmentForm" novalidate>
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow" id="assignmentEyebrow">发布作业</p>
+        <h2 id="assignmentDialogTitle">添加作业</h2>
+        <p class="modal-sub" id="assignmentDialogSub">选择预设或直接填写，保存后会立即显示在白板上。</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="assignmentDialog" aria-label="关闭">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+
+    <div class="modal-body assignment-body">
+      <section class="preset-panel" id="assignmentPresetPanel">
+        <div class="section-label-row">
+          <span class="field-label">从预设快速开始</span>
+          <span class="field-note">可在“设置 → 预设作业”中修改</span>
+        </div>
+        <div class="preset-chips" id="assignmentPresets"></div>
+      </section>
+
+      <div class="form-grid form-grid-2">
+        <div class="field">
+          <span class="field-label">发布范围 <span class="req">*</span></span>
+          <div class="segmented" id="assignmentScope" role="group" aria-label="发布范围">
+            <button type="button" data-scope="subject">单科</button>
+            <button type="button" data-scope="all">全科</button>
+          </div>
+          <p class="field-hint" id="scopeHelp">只显示在所选科目；全科作业会出现在每个科目里。</p>
+        </div>
+        <div class="field" id="assignmentLevelField" hidden>
+          <span class="field-label">层级 <span class="req">*</span></span>
+          <div class="segmented" id="assignmentLevel" role="group" aria-label="层级">
+            <button type="button" data-level="A">A 层</button>
+            <button type="button" data-level="B">B 层</button>
+            <button type="button" data-level="AB">A/B 通用</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field" id="assignmentSubjectField">
+        <span class="field-label">科目 <span class="req">*</span></span>
+        <div class="subject-picker" id="assignmentSubjects" role="group" aria-label="科目"></div>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="assignmentTitle">作业标题 <span class="req">*</span></label>
+        <input class="text-input" id="assignmentTitle" type="text" maxlength="80" placeholder="例如：练习册" autocomplete="off">
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="assignmentContent">详细内容</label>
+        <textarea class="text-input" id="assignmentContent" rows="3" maxlength="4000" placeholder="例如：P12 第 1—5 题，明天早读前交"></textarea>
+      </div>
+
+      <div class="form-grid form-grid-2">
+        <div class="field">
+          <label class="field-label" for="assignmentDue">截止日期 <span class="optional">可不填</span></label>
+          <input class="text-input" id="assignmentDue" type="date">
+        </div>
+        <div class="field">
+          <label class="field-label" for="assignmentAuthor">发布人</label>
+          <input class="text-input" id="assignmentAuthor" type="text" maxlength="30" placeholder="老师" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="field-label">图片或文件 <span class="optional">可不传</span></span>
+        <label class="dropzone" for="assignmentFilesInput" id="assignmentDropzone">
+          <span class="dropzone-icon"><svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg></span>
+          <span class="dropzone-text">
+            <strong>选择图片或文件</strong>
+            <small>可一次选择多个；单个文件不超过 40 MB</small>
+          </span>
+        </label>
+        <input type="file" id="assignmentFilesInput" multiple hidden>
+        <div class="attachment-manage" id="assignmentExistingFiles" hidden></div>
+        <div class="attachment-manage" id="assignmentNewFiles"></div>
+        <p class="field-hint">图片会显示为缩略图；其他文件可在白板上用电脑的默认程序打开。</p>
+      </div>
+
+      <p class="form-error" id="formError" role="alert" hidden></p>
+    </div>
+
+    <footer class="modal-foot">
+      <button class="btn btn-ghost" type="button" data-close-dialog="assignmentDialog">取消</button>
+      <button class="btn btn-primary" type="button" id="assignmentSaveBtn">保存作业</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- 手机上传二维码 -->
+<dialog class="modal modal-qr" id="qrDialog" aria-labelledby="qrDialogTitle">
+  <div class="modal-card">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow">手机上传</p>
+        <h2 id="qrDialogTitle">扫码发布作业</h2>
+        <p class="modal-sub">打开手机微信或相机扫描，在手机上填写并上传。</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="qrDialog" aria-label="关闭">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+    <div class="modal-body qr-body">
+      <div class="qr-frame" id="qrFrame">
+        <img id="qrDialogImage" alt="手机扫描上传作业的二维码" width="520" height="520">
+      </div>
+      <div class="qr-offline" id="qrOffline" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg>
+        <strong>还没有连接到局域网</strong>
+        <p>请先让白板连接教室的 Wi-Fi 或网线，然后再打开这个窗口。</p>
+      </div>
+      <div class="qr-link-row" id="qrLinkRow">
+        <code id="qrDialogUrl"></code>
+        <button class="btn btn-soft" id="copyQrUrlBtn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
+          <span>复制链接</span>
+        </button>
+      </div>
+      <ul class="qr-tips">
+        <li>手机和白板需要连接同一个 Wi-Fi 或校园局域网。</li>
+        <li>页面上可以直接选预设、分科目，也可以拍照上传。</li>
+        <li>如果扫码后打不开，请换一个网络地址，或点击“允许手机访问”。</li>
+      </ul>
+      <div class="qr-actions">
+        <button class="btn btn-ghost" id="qrGoNetworkBtn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg>
+          <span>网络与防火墙设置</span>
+        </button>
+      </div>
+    </div>
+    <footer class="modal-foot">
+      <button class="btn btn-primary" type="button" data-close-dialog="qrDialog">我知道了</button>
+    </footer>
+  </div>
+</dialog>
+
+<!-- 倒计日 -->
+<dialog class="modal modal-countdown" id="countdownDialog" aria-labelledby="countdownDialogTitle">
+  <div class="modal-card">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow">倒计日</p>
+        <h2 id="countdownDialogTitle">记下重要的日子</h2>
+        <p class="modal-sub">考试、运动会、放假——把目标放在眼前，也放在心里。</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="countdownDialog" aria-label="关闭">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+    <div class="modal-body">
+      <div class="countdown-form-card">
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label class="field-label" for="countdownTitleInput">名称</label>
+            <input class="text-input" id="countdownTitleInput" type="text" maxlength="40" placeholder="例如：期末考试" autocomplete="off">
+          </div>
+          <div class="field">
+            <label class="field-label" for="countdownDateInput">日期</label>
+            <input class="text-input" id="countdownDateInput" type="date">
+          </div>
+        </div>
+        <div class="inline-actions">
+          <button class="btn btn-primary" id="countdownSaveBtn" type="button">添加倒计日</button>
+          <button class="btn btn-ghost" id="countdownCancelEditBtn" type="button" hidden>取消编辑</button>
+        </div>
+        <p class="form-error" id="countdownError" role="alert" hidden></p>
+      </div>
+      <div class="settings-divider"></div>
+      <div class="countdown-list" id="countdownList"></div>
+    </div>
+    <footer class="modal-foot">
+      <button class="btn btn-ghost" type="button" data-close-dialog="countdownDialog">关闭</button>
+    </footer>
+  </div>
+</dialog>
+
+<!-- 设置 -->
+<dialog class="modal modal-settings" id="settingsDialog" aria-labelledby="settingsDialogTitle">
+  <div class="modal-card settings-card">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow">设置</p>
+        <h2 id="settingsDialogTitle">让便签更顺手</h2>
+        <p class="modal-sub">修改会立即生效并自动保存。</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="settingsDialog" aria-label="关闭">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+
+    <div class="settings-layout">
+      <nav class="settings-tabs" aria-label="设置分类">
+        <button class="settings-tab is-active" type="button" data-settings-tab="display">
+          <svg class="icon" aria-hidden="true"><use href="#icon-machine"></use></svg>
+          <span>显示与便签</span>
+        </button>
+        <button class="settings-tab" type="button" data-settings-tab="presets">
+          <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+          <span>预设作业</span>
+        </button>
+        <button class="settings-tab" type="button" data-settings-tab="network">
+          <svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg>
+          <span>网络与数据</span>
+        </button>
+        <button class="settings-tab" type="button" data-settings-tab="about">
+          <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+          <span>关于</span>
+        </button>
+      </nav>
+
+      <div class="settings-panels">
+        <!-- 显示与窗口 -->
+        <section class="settings-panel" data-settings-panel="display">
+          <h3 class="section-title">显示方式</h3>
+          <p class="section-desc">桌面便签：小窗显示在桌面右侧，作业像便利贴一样浮在桌面上，可拖动、不会铺满整屏；普通窗口：保留完整的管理界面。切换后请退出并重新打开软件。</p>
+          <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
+            <button type="button" data-window-mode="desktop">桌面便签</button>
+            <button type="button" data-window-mode="classic">普通窗口</button>
+          </div>
+          <div class="settings-divider"></div>
+          <h3 class="section-title">字号</h3>
+          <p class="section-desc">把字放大一点，坐在教室后排也能看清。</p>
+          <div class="font-control">
+            <button class="round-btn" id="fontDecreaseBtn" type="button" aria-label="缩小字号">
+              <svg class="icon" aria-hidden="true"><use href="#icon-minus"></use></svg>
+            </button>
+            <div class="font-readout">
+              <strong id="fontScaleReadout">100%</strong>
+              <span>当前字号</span>
+            </div>
+            <button class="round-btn" id="fontIncreaseBtn" type="button" aria-label="放大字号">
+              <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
+            </button>
+          </div>
+          <input class="range-input" id="fontScaleRange" type="range" min="80" max="160" step="5" value="100" aria-label="字号百分比">
+          <div class="font-presets" id="fontPresets" role="group" aria-label="常用字号">
+            <button type="button" data-font-scale="1">标准 100%</button>
+            <button type="button" data-font-scale="1.15">大字 115%</button>
+            <button type="button" data-font-scale="1.3">特大 130%</button>
+            <button type="button" data-font-scale="1.45">超大 145%</button>
+          </div>
+
+          <div class="window-size-section">
+            <div class="settings-divider"></div>
+            <h3 class="section-title">窗口大小</h3>
+            <p class="section-desc">
+              {% if boot.desktop %}点击按钮切换便签窗口大小，关闭后会记住；桌面便签默认约 620×740，不会自动铺满屏幕。
+              {% else %}点击按钮切换窗口大小；默认约 1440×900，关闭后会记住。{% endif %}
+            </p>
+            <div class="chip-actions">
+              <button class="btn btn-soft" id="windowSmallBtn" type="button">适中小窗</button>
+              <button class="btn btn-soft" id="windowLargeBtn" type="button">宽屏大窗</button>
+              <button class="btn btn-soft" id="windowFullscreenBtn" type="button">全屏 / 退出全屏</button>
+            </div>
+            <p class="inline-note" id="browserModeNote" hidden>
+              当前是用浏览器打开的，网页无法调节独立窗口。需要时请直接调整浏览器窗口或按 F11。
+            </p>
+          </div>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">始终显示在最前</h3>
+          <div class="setting-row">
+            <div>
+              <strong>便签始终显示在最前面</strong>
+              <p>老师操作其他软件时，桌面便签也不会被挡住。</p>
+            </div>
+            <button class="switch" id="topmostSwitch" type="button" role="switch" aria-checked="false" aria-label="便签置顶">
+              <span></span>
+            </button>
+          </div>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">开机自启</h3>
+          <div class="setting-row">
+            <div>
+              <strong>开机后自动打开</strong>
+              <p>在 Windows 登录后自动启动，老师到教室时白板已经准备好了。</p>
+            </div>
+            <button class="switch" id="autostartSwitch" type="button" role="switch" aria-checked="false" aria-label="开机自启">
+              <span></span>
+            </button>
+          </div>
+          <p class="inline-note" id="autostartNote" hidden>开机自启目前只支持 Windows。</p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">班级信息</h3>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label class="field-label" for="classNameInput">班级名称</label>
+              <input class="text-input" id="classNameInput" type="text" maxlength="40" placeholder="例如：高二（3）班" autocomplete="off">
+            </div>
+            <div class="field">
+              <label class="field-label" for="uploaderNameInput">默认发布人</label>
+              <input class="text-input" id="uploaderNameInput" type="text" maxlength="30" placeholder="老师" autocomplete="off">
+            </div>
+          </div>
+          <div class="inline-actions">
+            <button class="btn btn-primary" id="saveClassInfoBtn" type="button">保存班级信息</button>
+          </div>
+          <p class="form-error" id="classInfoError" role="alert" hidden></p>
+        </section>
+
+        <!-- 预设作业 -->
+        <section class="settings-panel" data-settings-panel="presets" hidden>
+          <h3 class="section-title">预设作业</h3>
+          <p class="section-desc">
+            预设相当于“快捷作业”。<strong>全科</strong>预设会发布到全部科目；<strong>单科</strong>预设只发布到所选科目。
+            例如“练习册”“伴你学”可以设为全科，“背诵单词”可以设为英语。
+          </p>
+          <div class="preset-form-card">
+            <div class="form-grid form-grid-2">
+              <div class="field">
+                <label class="field-label" for="presetNameInput">预设名称</label>
+                <input class="text-input" id="presetNameInput" type="text" maxlength="30" placeholder="例如：练习册" autocomplete="off">
+              </div>
+              <div class="field">
+                <label class="field-label" for="presetScopeSelect">范围</label>
+                <select class="text-input" id="presetScopeSelect">
+                  <option value="subject">单科</option>
+                  <option value="all">全科</option>
+                </select>
+              </div>
+              <div class="field" id="presetSubjectField">
+                <label class="field-label" for="presetSubjectSelect">科目</label>
+                <select class="text-input" id="presetSubjectSelect"></select>
+              </div>
+              <div class="field" id="presetLevelField" hidden>
+                <label class="field-label" for="presetLevelSelect">默认层级</label>
+                <select class="text-input" id="presetLevelSelect">
+                  <option value="AB">A/B 通用</option>
+                  <option value="A">A 层</option>
+                  <option value="B">B 层</option>
+                </select>
+              </div>
+            </div>
+            <div class="inline-actions">
+              <button class="btn btn-primary" id="presetSaveBtn" type="button">添加预设</button>
+              <button class="btn btn-ghost" id="presetCancelEditBtn" type="button" hidden>取消编辑</button>
+            </div>
+            <p class="form-error" id="presetError" role="alert" hidden></p>
+          </div>
+          <div class="preset-list" id="presetList"></div>
+        </section>
+
+        <!-- 网络与数据 -->
+        <section class="settings-panel" data-settings-panel="network" hidden>
+          <h3 class="section-title">手机上传</h3>
+          <p class="section-desc">手机与白板在同一个局域网内就能上传，不需要连接互联网，也不会上传到云端。</p>
+          <div class="network-summary">
+            <button class="network-qr" id="settingsQrBtn" type="button" title="放大二维码">
+              <img id="settingsQr" alt="手机上传二维码">
+            </button>
+            <div class="network-summary-text">
+              <span class="mini-label">手机打开这个地址</span>
+              <code class="network-url" id="settingsUploadUrl">正在获取…</code>
+              <span class="network-state" id="settingsNetworkState"></span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="lanIpSelect">用于扫码的网络地址</label>
+            <select class="text-input" id="lanIpSelect"></select>
+            <p class="field-hint">如果电脑有多块网卡（如虚拟网卡），扫码打不开时可以换一个地址试试。</p>
+          </div>
+
+          <div class="inline-actions">
+            <button class="btn btn-soft" id="refreshNetworkBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-rotate"></use></svg>
+              <span>刷新地址</span>
+            </button>
+            <button class="btn btn-soft" id="firewallBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+              <span>允许手机访问（修复防火墙）</span>
+            </button>
+          </div>
+          <p class="inline-note">如果手机连不上：先确认在同一个 Wi-Fi；仍不行时点“允许手机访问”，Windows 可能弹出管理员确认，点“是”即可，通常只需设置一次。</p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">数据位置</h3>
+          <p class="section-desc">作业、图片和设置都保存在这个文件夹里。复制它就能备份；换电脑时连同软件一起复制即可。</p>
+          <code class="data-path" id="dataPath">—</code>
+          <div class="inline-actions">
+            <button class="btn btn-soft" id="openDataFolderBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-folder"></use></svg>
+              <span>打开数据文件夹</span>
+            </button>
+            <button class="btn btn-danger-ghost" id="quitBtn" type="button">退出软件</button>
+          </div>
+        </section>
+
+        <!-- 关于 -->
+        <section class="settings-panel" data-settings-panel="about" hidden>
+          <div class="about-hero">
+            <div class="brand-mark brand-mark-large" aria-hidden="true">
+              <svg viewBox="0 0 48 48">
+                <rect width="48" height="48" rx="14" fill="#1d4e42"/>
+                <path d="M14 13h20a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3V16a3 3 0 0 1 3-3Z" fill="#f8f1e5"/>
+                <path d="M17 10v6M31 10v6" stroke="#c99a55" stroke-width="3" stroke-linecap="round"/>
+                <path d="M16 23l3.2 3.2 6-6.2" fill="none" stroke="#1d4e42" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M16 31h13" fill="none" stroke="#b7aa91" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div>
+              <h3>班级作业板</h3>
+              <p class="about-version" id="aboutVersion">版本 {{ boot.version }}</p>
+            </div>
+          </div>
+          <p class="section-desc">
+            为高中教室的电子白板而做：老师可以直接在电脑上添加作业，也可以用手机扫码上传。
+            所有作业记录都保存在本机，重新打开软件后仍然会显示。
+          </p>
+          <div class="about-grid">
+            <div class="about-item">
+              <span class="mini-label">作者</span>
+              <strong>BD1BWG</strong>
+            </div>
+            <div class="about-item">
+              <span class="mini-label">开源许可</span>
+              <strong>GNU GPL v3.0 或更高版本</strong>
+            </div>
+            <div class="about-item">
+              <span class="mini-label">版本</span>
+              <strong id="aboutVersionInline">{{ boot.version }}</strong>
+            </div>
+          </div>
+          <div class="license-box">
+            <strong>自由软件，开放源代码</strong>
+            <p>本软件以 GPLv3 协议开源。你可以自由使用、研究、分享和改进它；如果您分发修改后的版本，请同样以 GPLv3 开源。</p>
+            <a class="text-link" href="/license" target="_blank" rel="noopener">
+              查看完整许可证
+              <svg class="icon" aria-hidden="true"><use href="#icon-external"></use></svg>
+            </a>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 确认 -->
+<dialog class="modal modal-confirm" id="confirmDialog" aria-labelledby="confirmTitle">
+  <div class="modal-card confirm-card">
+    <div class="confirm-icon" id="confirmIcon" aria-hidden="true">
+      <svg class="icon"><use href="#icon-alert"></use></svg>
+    </div>
+    <h2 id="confirmTitle">确认操作？</h2>
+    <p id="confirmMessage"></p>
+    <div class="confirm-actions">
+      <button class="btn btn-ghost" id="confirmCancelBtn" type="button">取消</button>
+      <button class="btn btn-danger" id="confirmOkBtn" type="button">确认</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 图片预览 -->
+<div class="lightbox" id="imageLightbox" hidden role="dialog" aria-modal="true" aria-label="图片预览">
+  <div class="lightbox-backdrop" data-lightbox-close="1"></div>
+  <div class="lightbox-content">
+    <div class="lightbox-bar">
+      <span class="lightbox-name" id="lightboxName"></span>
+      <div class="lightbox-actions">
+        <button class="btn btn-ghost btn-on-dark" id="lightboxOpenBtn" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-external"></use></svg>
+          <span>用电脑程序打开</span>
+        </button>
+        <button class="icon-btn on-dark" type="button" data-lightbox-close="1" aria-label="关闭图片预览">
+          <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div class="lightbox-stage">
+      <img id="lightboxImage" alt="">
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/board.js') }}?v={{ boot.version }}"></script>
+{% endblock %}
