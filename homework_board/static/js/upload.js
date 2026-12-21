@@ -56,7 +56,8 @@
     submitting: false,
     success: false,
     class_name: "",
-    uploader_name: "老师",
+    defaultDueDate: "",
+    defaultDueTime: "07:50",
     allowed: new Set(),
     maxFiles: 8,
     maxFileSize: 40 * 1024 * 1024,
@@ -81,7 +82,7 @@
       title: $("#uploadTitle"),
       content: $("#uploadContent"),
       due: $("#uploadDue"),
-      author: $("#uploadAuthor"),
+      dueTime: $("#uploadDueTime"),
       photoPickBtn: $("#photoPickBtn"),
       filePickBtn: $("#filePickBtn"),
       photoInput: $("#photoInput"),
@@ -169,7 +170,8 @@
       state.levelMap = Object.fromEntries(state.levels.map((item) => [item.key, item]));
       state.presets = data.presets || [];
       state.class_name = data.class_name || "";
-      state.uploader_name = data.uploader_name || "老师";
+      state.defaultDueDate = data.default_due_date || "";
+      state.defaultDueTime = data.default_due_time || "07:50";
       state.allowed = new Set((data.allowed_extensions || []).map((ext) => String(ext).toLowerCase()));
       state.maxFiles = Number(data.max_files) || 8;
       state.maxFileSize = Number(data.max_file_size) || 40 * 1024 * 1024;
@@ -178,10 +180,7 @@
       }
       state.ready = true;
       if (el.className) el.className.textContent = state.class_name || "班级作业板";
-      if (el.author) {
-        el.author.value = state.uploader_name;
-        el.author.placeholder = state.uploader_name;
-      }
+      applyDueDefaults();
       if (!state.subjectMap[state.subject]) {
         state.subject = state.subjects.length ? state.subjects[0].key : "chinese";
       }
@@ -400,6 +399,11 @@
     }
   }
 
+  function applyDueDefaults() {
+    if (el.due) el.due.value = state.defaultDueDate || "";
+    if (el.dueTime) el.dueTime.value = state.defaultDueTime || "07:50";
+  }
+
   function validateForm() {
     if (!state.ready) {
       showError("页面还没有准备好，请刷新后重试。");
@@ -435,7 +439,7 @@
       if (hasLevels(state.subject)) formData.append("level", state.level);
     }
     formData.append("due_date", el.due.value || "");
-    formData.append("author", el.author.value.trim());
+    formData.append("due_time", el.dueTime ? el.dueTime.value || "" : "");
     state.files.forEach((entry) => formData.append("files", entry.file, entry.file.name));
 
     state.submitting = true;
@@ -494,7 +498,7 @@
     resetFiles();
     if (el.title) el.title.value = "";
     if (el.content) el.content.value = "";
-    if (el.due) el.due.value = "";
+    applyDueDefaults();
     renderPresetChips();
   }
 
@@ -504,8 +508,7 @@
     resetFiles();
     if (el.title) el.title.value = "";
     if (el.content) el.content.value = "";
-    if (el.due) el.due.value = "";
-    if (el.author) el.author.value = state.uploader_name;
+    applyDueDefaults();
     hideError();
     renderAll();
     if (el.success) el.success.hidden = true;

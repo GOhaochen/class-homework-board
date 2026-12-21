@@ -1,0 +1,71 @@
+@echo off
+set "PATH=%SystemRoot%\system32;%SystemRoot%;%PATH%"
+chcp 65001 >nul
+setlocal EnableExtensions
+title 班级作业板 便携升级到 1.1.0
+set "SRC=%~dp0payload"
+set "DST=%~1"
+if "%DST%"=="" (
+  echo.
+  echo 本程序用于把旧版“便携版”班级作业板升级到 1.1.0。
+  echo 不会修改、覆盖或删除旧目录里的 data 文件夹。
+  echo.
+  set /p "DST=请输入旧版班级作业板文件夹路径（可把文件夹拖到本窗口后按回车）: "
+)
+set "DST=%DST:"=%"
+if "%DST%"=="" goto :usage
+if not exist "%DST%\" goto :missing
+if not exist "%SRC%\app.pyc" goto :bad_payload
+if not exist "%DST%\data" if not exist "%DST%\app.py" if not exist "%DST%\app.pyc" (
+  goto :not_target
+)
+echo.
+echo 目标目录：%DST%
+rem Remove only program folders/files from the old version. data\ is never listed.
+for %%D in (homework_board runtime assets licenses scripts docs tests __pycache__) do (
+  if exist "%DST%\%%D" rmdir /s /q "%DST%\%%D"
+)
+for %%F in (app.py app.pyc 班级作业板.exe 启动班级作业板.bat 普通窗口模式.bat 创建桌面快捷方式.bat 允许手机访问.bat README.md CHANGELOG.md LICENSE THIRD_PARTY_NOTICES.md requirements.txt requirements-dev.txt pytest.ini .gitignore) do (
+  if exist "%DST%\%%F" del /q "%DST%\%%F"
+)
+echo 正在复制 1.1.0 程序文件（不会复制 data）...
+xcopy "%SRC%\*" "%DST%\" /E /I /Y /Q >nul
+if errorlevel 1 goto :copy_failed
+if not exist "%DST%\app.pyc" goto :copy_failed
+if exist "%DST%\app.py" del /q "%DST%\app.py"
+echo.
+echo [完成] 已升级到 1.1.0，data 数据文件夹未做任何修改。
+echo 现在可以从原快捷方式启动，或双击目标目录里的“启动班级作业板.bat”。
+echo.
+pause
+exit /b 0
+
+:usage
+echo 未输入目标目录。
+pause
+exit /b 2
+
+:missing
+echo 目标目录不存在：%DST%
+pause
+exit /b 2
+
+:bad_payload
+echo 升级包不完整：找不到 payload\app.pyc。
+echo 请重新解压完整升级包。
+pause
+exit /b 2
+
+:not_target
+echo 该目录看起来不是旧版班级作业板目录：%DST%
+echo 请选择包含 data、app.py 或旧版程序文件的文件夹。
+pause
+exit /b 2
+
+:copy_failed
+echo.
+echo [失败] 复制文件失败，可能旧版仍在运行或没有写入权限。
+echo 请先关闭班级作业板，检查目标目录权限后重试。
+echo data 文件夹没有被本脚本删除；如已部分更新，可重新运行本程序。
+pause
+exit /b 1

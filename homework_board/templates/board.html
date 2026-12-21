@@ -26,9 +26,10 @@
       </div>
     </div>
 
-    <div class="clock" aria-label="当前日期与时间">
+    <div class="clock" aria-label="当前日期、时间与天气">
       <span class="clock-date" id="dateText">正在读取日期</span>
       <span class="clock-time" id="timeText">--:--:--</span>
+      <span class="clock-weather" id="clockWeather" hidden></span>
     </div>
 
     <div class="topbar-actions">
@@ -137,7 +138,10 @@
       <strong class="desktop-class-name" id="desktopClassName">{{ boot.class_name or '班级作业板' }}</strong>
       <span class="desktop-date" id="desktopDateText">正在读取日期</span>
     </div>
-    <span class="desktop-time" id="desktopTimeText">--:--:--</span>
+    <div class="desktop-time-wrap">
+      <span class="desktop-time" id="desktopTimeText">--:--:--</span>
+      <span class="desktop-weather" id="desktopWeather" hidden></span>
+    </div>
   </div>
 
   <button class="desktop-qr-card" id="desktopQrCard" type="button" data-desktop-keep aria-haspopup="dialog" title="放大手机上传二维码">
@@ -240,14 +244,15 @@
 
       <div class="form-grid form-grid-2">
         <div class="field">
-          <label class="field-label" for="assignmentDue">截止日期 <span class="optional">可不填</span></label>
-          <input class="text-input" id="assignmentDue" type="date">
+          <label class="field-label" for="assignmentDue" title="默认下一个工作日 07:50；周末与法定节假日自动顺延，按国务院办公厅 2026–2027 年安排（含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
+          <input class="text-input" id="assignmentDue" type="date" title="默认下一个工作日；周末与法定节假日自动顺延">
         </div>
         <div class="field">
-          <label class="field-label" for="assignmentAuthor">发布人</label>
-          <input class="text-input" id="assignmentAuthor" type="text" maxlength="30" placeholder="老师" autocomplete="off">
+          <label class="field-label" for="assignmentDueTime">截止时间 <span class="optional">默认 07:50</span></label>
+          <input class="text-input" id="assignmentDueTime" type="time" step="60">
         </div>
       </div>
+      <p class="inline-note assignment-due-note">截止日期默认取下一个工作日 07:50；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。</p>
 
       <div class="field">
         <span class="field-label">图片或文件 <span class="optional">可不传</span></span>
@@ -393,13 +398,17 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
           <span>关于</span>
         </button>
+        <a class="settings-tab settings-tab-external" href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener" title="在新窗口打开反馈页面">
+          <svg class="icon" aria-hidden="true"><use href="#icon-message"></use></svg>
+          <span>反馈与支持</span>
+        </a>
       </nav>
 
       <div class="settings-panels">
         <!-- 显示与窗口 -->
         <section class="settings-panel" data-settings-panel="display">
           <h3 class="section-title">显示方式</h3>
-          <p class="section-desc">桌面便签：小窗显示在桌面右侧，作业像便利贴一样浮在桌面上，可拖动、不会铺满整屏；普通窗口：保留完整的管理界面。切换后请退出并重新打开软件。</p>
+          <p class="section-desc">桌面便签：小窗显示在桌面右侧，作业像便利贴一样浮在桌面上，可拖动，最多只占半屏；普通窗口：保留完整的管理界面。切换后请退出并重新打开软件。</p>
           <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
             <button type="button" data-window-mode="desktop">桌面便签</button>
             <button type="button" data-window-mode="classic">普通窗口</button>
@@ -431,12 +440,17 @@
             <div class="settings-divider"></div>
             <h3 class="section-title">窗口大小</h3>
             <p class="section-desc">
-              {% if boot.desktop %}点击按钮切换便签窗口大小，关闭后会记住；桌面便签默认约 620×740，不会自动铺满屏幕。
+              {% if boot.desktop %}便签会按屏幕自适应，但<strong>最多只占屏幕可用区域的一半</strong>（高 DPI 大屏约 620×340），不会占满屏幕；关闭后会记住所选大小。窗口较矮时左下角二维码卡片会隐藏，仍可从底部“二维码”按钮打开。
               {% else %}点击按钮切换窗口大小；默认约 1440×900，关闭后会记住。{% endif %}
             </p>
             <div class="chip-actions">
+              {% if boot.desktop %}
+              <button class="btn btn-soft" id="windowSmallBtn" type="button">紧凑小窗</button>
+              <button class="btn btn-soft" id="windowLargeBtn" type="button">较宽便签</button>
+              {% else %}
               <button class="btn btn-soft" id="windowSmallBtn" type="button">适中小窗</button>
               <button class="btn btn-soft" id="windowLargeBtn" type="button">宽屏大窗</button>
+              {% endif %}
               <button class="btn btn-soft" id="windowFullscreenBtn" type="button">全屏 / 退出全屏</button>
             </div>
             <p class="inline-note" id="browserModeNote" hidden>
@@ -477,12 +491,12 @@
               <input class="text-input" id="classNameInput" type="text" maxlength="40" placeholder="例如：高二（3）班" autocomplete="off">
             </div>
             <div class="field">
-              <label class="field-label" for="uploaderNameInput">默认发布人</label>
-              <input class="text-input" id="uploaderNameInput" type="text" maxlength="30" placeholder="老师" autocomplete="off">
+              <label class="field-label" for="weatherCityInput">天气城市</label>
+              <input class="text-input" id="weatherCityInput" type="text" maxlength="40" placeholder="留空自动定位，例如：北京" autocomplete="off">
             </div>
           </div>
           <div class="inline-actions">
-            <button class="btn btn-primary" id="saveClassInfoBtn" type="button">保存班级信息</button>
+            <button class="btn btn-primary" id="saveClassInfoBtn" type="button">保存班级与天气</button>
           </div>
           <p class="form-error" id="classInfoError" role="alert" hidden></p>
         </section>
@@ -596,11 +610,14 @@
             为高中教室的电子白板而做：老师可以直接在电脑上添加作业，也可以用手机扫码上传。
             所有作业记录都保存在本机，重新打开软件后仍然会显示。
           </p>
+          <div class="about-author">
+            <span class="mini-label">版权与作者</span>
+            <a class="about-author-logo" href="https://fire-tnt.cn" target="_blank" rel="noopener" aria-label="BD1BWG，点击访问 fire-tnt.cn" title="点击访问 fire-tnt.cn">
+              <img src="{{ url_for('static', filename='img/bd1bwg-wordmark.svg') }}?v={{ boot.version }}" alt="BD1BWG" width="510" height="175">
+            </a>
+            <span class="about-author-hint">点击字标访问 fire-tnt.cn</span>
+          </div>
           <div class="about-grid">
-            <div class="about-item">
-              <span class="mini-label">作者</span>
-              <strong>BD1BWG</strong>
-            </div>
             <div class="about-item">
               <span class="mini-label">开源许可</span>
               <strong>GNU GPL v3.0 或更高版本</strong>
@@ -609,6 +626,10 @@
               <span class="mini-label">版本</span>
               <strong id="aboutVersionInline">{{ boot.version }}</strong>
             </div>
+            <a class="about-item about-item-link" href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener">
+              <span class="mini-label">反馈与支持</span>
+              <strong>遇到问题 / 提个建议 ↗</strong>
+            </a>
           </div>
           <div class="license-box">
             <strong>自由软件，开放源代码</strong>

@@ -22,38 +22,43 @@ logger = logging.getLogger(__name__)
 
 MIN_WINDOW_WIDTH = 900
 MIN_WINDOW_HEIGHT = 620
-MIN_NOTE_WINDOW_WIDTH = 520
-MIN_NOTE_WINDOW_HEIGHT = 520
+MIN_NOTE_WINDOW_WIDTH = 480
+MIN_NOTE_WINDOW_HEIGHT = 300
 
 
 class NativeApi:
     def __init__(self, store: SettingsStore, paths: DataPaths, mode: str = "classic"):
-        self.store = store
-        self.paths = paths
-        self.mode = "desktop" if mode == "desktop" else "classic"
-        self.window: Any = None
+        # Keep every non-API attribute private.  pywebview's
+        # generate_js_object() recursively enumerates every public attribute
+        # of js_api; a public ``window`` attribute walks into the live
+        # WinForms object (AccessibilityObject.Bounds...) and can hang the UI
+        # thread while it holds the GIL / COM objects.
+        self._store = store
+        self._paths = paths
+        self._mode = "desktop" if mode == "desktop" else "classic"
+        self._window: Any = None
         self._lock = threading.RLock()
         self._is_fullscreen = False
 
     @property
     def _geometry_key(self) -> str:
-        return "note_window" if self.mode == "desktop" else "window"
+        return "note_window" if self._mode == "desktop" else "window"
 
     @property
     def _min_width(self) -> int:
-        return MIN_NOTE_WINDOW_WIDTH if self.mode == "desktop" else MIN_WINDOW_WIDTH
+        return MIN_NOTE_WINDOW_WIDTH if self._mode == "desktop" else MIN_WINDOW_WIDTH
 
     @property
     def _min_height(self) -> int:
-        return MIN_NOTE_WINDOW_HEIGHT if self.mode == "desktop" else MIN_WINDOW_HEIGHT
+        return MIN_NOTE_WINDOW_HEIGHT if self._mode == "desktop" else MIN_WINDOW_HEIGHT
 
     # -- helpers ---------------------------------------------------------
-    def attach(self, window: Any) -> None:
+    def _attach(self, window: Any) -> None:
         with self._lock:
-            self.window = window
+            self._window = window
 
     def _require_window(self) -> Any:
-        window = self.window
+        window = self._window
         if window is None:
             raise RuntimeError("桌面窗口尚未就绪。")
         return window
@@ -63,7 +68,7 @@ class NativeApi:
             return
         if width < self._min_width or height < self._min_height:
             return
-        self.store.update({self._geometry_key: {"width": int(width), "height": int(height)}})
+        self._store.update({self._geometry_key: {"width": int(width), "height": int(height)}})
 
 
     # -- desktop sticky-note hit regions ----------------------------------
@@ -176,7 +181,7 @@ class NativeApi:
             window = self._require_window()
             enabled = bool(enabled)
             window.on_top = enabled
-            self.store.update({"on_top": enabled})
+            self._store.update({"on_top": enabled})
             logger.info("窗口置顶：%s", enabled)
             return {"ok": True, "on_top": enabled}
 
@@ -200,7 +205,7 @@ class NativeApi:
                 if self._is_fullscreen:
                     window.toggle_fullscreen()
                     self._is_fullscreen = False
-                if self.mode == "desktop":
+                if self._mode == "desktop":
                     # The compact note panel is anchored to the right desktop
                     # edge; keep that edge fixed when growing/shrinking.
                     try:
@@ -253,5 +258,5 @@ class NativeApi:
 
     # -- properties used by the launcher --------------------------------
     @property
-    def is_fullscreen(self) -> bool:
+    def _is_fullscreen_now(self) -> bool:
         return self._is_fullscreen

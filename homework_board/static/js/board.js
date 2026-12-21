@@ -15,8 +15,8 @@
   const MAX_WINDOW_HEIGHT = 900;
   const MIN_WINDOW_WIDTH = 900;
   const MIN_WINDOW_HEIGHT = 620;
-  const MIN_NOTE_WINDOW_WIDTH = 520;
-  const MIN_NOTE_WINDOW_HEIGHT = 520;
+  const MIN_NOTE_WINDOW_WIDTH = 480;
+  const MIN_NOTE_WINDOW_HEIGHT = 300;
 
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -134,6 +134,10 @@
     fetchedAt: 0,
     lastFetchDuration: 0,
     fetchInFlight: false,
+    weather: null,
+    weatherRequestId: 0,
+    defaultDueDate: "",
+    defaultDueTime: "07:50",
     native: null,
     nativeDetected: false,
     nativeFullscreen: false,
@@ -174,6 +178,8 @@
       brandSub: $("#brandSub"),
       dateText: $("#dateText"),
       timeText: $("#timeText"),
+      clockWeather: $("#clockWeather"),
+      desktopWeather: $("#desktopWeather"),
       addAssignmentBtn: $("#addAssignmentBtn"),
       countdownBtn: $("#countdownBtn"),
       settingsBtn: $("#settingsBtn"),
@@ -227,7 +233,7 @@
       assignmentTitle: $("#assignmentTitle"),
       assignmentContent: $("#assignmentContent"),
       assignmentDue: $("#assignmentDue"),
-      assignmentAuthor: $("#assignmentAuthor"),
+      assignmentDueTime: $("#assignmentDueTime"),
       assignmentDropzone: $("#assignmentDropzone"),
       assignmentFilesInput: $("#assignmentFilesInput"),
       assignmentExistingFiles: $("#assignmentExistingFiles"),
@@ -250,7 +256,7 @@
       countdownError: $("#countdownError"),
       countdownList: $("#countdownList"),
       settingsDialog: $("#settingsDialog"),
-      settingsTabs: $$(".settings-tab"),
+      settingsTabs: $$(".settings-tab[data-settings-tab]"),
       settingsPanels: $$(".settings-panel"),
       fontDecreaseBtn: $("#fontDecreaseBtn"),
       fontIncreaseBtn: $("#fontIncreaseBtn"),
@@ -265,7 +271,7 @@
       autostartSwitch: $("#autostartSwitch"),
       autostartNote: $("#autostartNote"),
       classNameInput: $("#classNameInput"),
-      uploaderNameInput: $("#uploaderNameInput"),
+      weatherCityInput: $("#weatherCityInput"),
       saveClassInfoBtn: $("#saveClassInfoBtn"),
       classInfoError: $("#classInfoError"),
       presetNameInput: $("#presetNameInput"),
@@ -379,18 +385,36 @@
     }
   }
 
-  function dueInfo(value) {
+  function dueInfo(value, time) {
     if (!value) return null;
     const diff = diffDays(state.dateKey, value);
+    const clock = time ? " " + time : "";
     if (diff < 0) return { text: "已截止", cls: "is-overdue" };
-    if (diff === 0) return { text: "今天截止", cls: "is-today" };
-    if (diff === 1) return { text: "明天截止", cls: "is-soon" };
-    return { text: formatMonthDay(value) + "截止", cls: diff <= 3 ? "is-soon" : "" };
-  }
-
-  function firstChar(value) {
-    const chars = Array.from(String(value || "师").trim());
-    return chars.length ? chars[0] : "师";
+    if (diff === 0) {
+      if (time) {
+        const dueDate = parseDateOnly(value);
+        const parts = String(time).split(":").map(Number);
+        if (dueDate && parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+          const dueAt = new Date(
+            dueDate.getFullYear(),
+            dueDate.getMonth(),
+            dueDate.getDate(),
+            parts[0],
+            parts[1],
+            0
+          );
+          if (new Date().getTime() >= dueAt.getTime()) {
+            return { text: "已截止", cls: "is-overdue" };
+          }
+        }
+      }
+      return { text: "今天" + clock + " 截止", cls: "is-today" };
+    }
+    if (diff === 1) return { text: "明天" + clock + " 截止", cls: "is-soon" };
+    return {
+      text: formatMonthDay(value) + clock + " 截止",
+      cls: diff <= 3 ? "is-soon" : "",
+    };
   }
 
   // ---------------------------------------------------------------------
@@ -578,6 +602,75 @@
     }
   }
 
+  function weatherSummary(data) {
+    if (!data || !data.available || data.temperature == null) return "";
+    const parts = [];
+    if (data.city) parts.push(String(data.city));
+    if (data.condition) parts.push(String(data.condition));
+    const temp = Number(data.temperature);
+    if (Number.isFinite(temp)) parts.push(Math.round(temp) + "°C");
+    return parts.join(" ");
+  }
+
+  function weatherTooltip(data) {
+    if (!data || !data.available) return "";
+    const bits = [];
+    if (data.city) bits.push(data.city);
+    if (data.condition) bits.push(data.condition);
+    if (data.temperature != null) bits.push("当前 " + data.temperature + "°C");
+    if (data.high != null || data.low != null) {
+      bits.push("最高 " + (data.high != null ? data.high : "--") + "°C / 最低 " + (data.low != null ? data.low : "--") + "°C");
+    }
+    if (data.stale) bits.push("缓存数据");
+    return bits.join(" · ");
+  }
+
+  function renderWeather() {
+    const summary = weatherSummary(state.weather);
+    const tip = weatherTooltip(state.weather);
+    if (el.desktopWeather) {
+      el.desktopWeather.hidden = !summary;
+      el.desktopWeather.textContent = summary;
+      el.desktopWeather.title = tip;
+    }
+    if (el.clockWeather) {
+      el.clockWeather.hidden = !summary;
+      el.clockWeather.textContent = summary;
+      el.clockWeather.title = tip;
+    }
+    scheduleDesktopRegion();
+  }
+
+  async function loadWeather(force) {
+    const requestId = ++state.weatherRequestId;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch("/api/weather" + (force ? "?refresh=1" : ""), {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("weather unavailable");
+      const data = await response.json();
+      if (requestId !== state.weatherRequestId) return;
+      if (data && data.available) {
+        state.weather = data;
+        renderWeather();
+      } else {
+        // A successful response without weather means the current city /
+        // network cannot supply it; don't keep showing a previous city.
+        state.weather = null;
+        renderWeather();
+      }
+    } catch (error) {
+      // Weather is optional. Keep the last good value, otherwise stay hidden.
+      if (requestId !== state.weatherRequestId) return;
+      if (!state.weather) renderWeather();
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Board fetch / apply
   // ---------------------------------------------------------------------
@@ -612,6 +705,8 @@
     const previousSignature = state.boardSignature;
     state.app = data.app || state.app || { name: APP_NAME, version: boot.version || "1.0.0" };
     state.settings = data.settings || {};
+    state.defaultDueDate = data.default_due_date || state.defaultDueDate || "";
+    state.defaultDueTime = data.default_due_time || state.defaultDueTime || "07:50";
     state.subjects = data.subjects || [];
     state.levels = data.levels || [];
     state.subjectMap = Object.fromEntries(state.subjects.map((item) => [item.key, item]));
@@ -638,7 +733,6 @@
       files: state.files,
       storagePath: state.storagePath,
       className: state.settings.class_name || "",
-      uploaderName: state.settings.uploader_name || "",
       version: state.app && state.app.version,
     });
     if (signature !== previousSignature) {
@@ -869,10 +963,9 @@
       tags.push('<span class="tag tag-subject">' + esc(assignment.subject_name) + "</span>");
       if (assignment.level_name) tags.push('<span class="tag tag-level">' + esc(assignment.level_name) + "</span>");
     }
-    const due = dueInfo(assignment.due_date);
+    const due = dueInfo(assignment.due_date, assignment.due_time);
     const attachments = (assignment.attachments || []).map(renderAttachment).join("");
     const title = esc(assignment.title);
-    const author = String(assignment.author || "老师");
     const content = assignment.content
       ? '<p class="card-content">' + esc(assignment.content) + "</p>"
       : "";
@@ -894,9 +987,6 @@
       attachmentsHtml +
       '<div class="card-meta">' +
       '<div class="card-byline">' +
-      '<span class="author-avatar" aria-hidden="true">' + esc(firstChar(author)) + "</span>" +
-      '<span class="card-author" title="发布人">' + esc(author) + "</span>" +
-      '<span class="meta-dot"></span>' +
       '<span title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '">' +
       esc(formatRelativeDateTime(assignment.created_at)) + "</span>" +
       "</div>" +
@@ -1072,13 +1162,13 @@
     if (!isEdit) {
       el.assignmentTitle.value = "";
       el.assignmentContent.value = "";
-      el.assignmentDue.value = "";
-      el.assignmentAuthor.value = (state.settings && state.settings.uploader_name) || "老师";
+      el.assignmentDue.value = state.defaultDueDate || "";
+      if (el.assignmentDueTime) el.assignmentDueTime.value = state.defaultDueTime || "07:50";
     } else {
       el.assignmentTitle.value = assignment.title || "";
       el.assignmentContent.value = assignment.content || "";
       el.assignmentDue.value = assignment.due_date || "";
-      el.assignmentAuthor.value = assignment.author || "";
+      if (el.assignmentDueTime) el.assignmentDueTime.value = assignment.due_time || "";
     }
     applyFileInputAccept();
     resetAssignmentFileInput();
@@ -1327,7 +1417,7 @@
       if (subjectHasLevels(current.subject)) form.append("level", current.level);
     }
     form.append("due_date", el.assignmentDue.value || "");
-    form.append("author", el.assignmentAuthor.value.trim());
+    form.append("due_time", el.assignmentDueTime ? el.assignmentDueTime.value || "" : "");
     current.files.forEach((entry) => form.append("files", entry.file, entry.file.name));
     if (current.mode === "edit") {
       form.append("remove_attachment_ids", JSON.stringify(Array.from(current.removed)));
@@ -1784,7 +1874,7 @@
   function syncSettingsForm() {
     if (!el.settingsDialog) return;
     el.classNameInput.value = (state.settings && state.settings.class_name) || "";
-    el.uploaderNameInput.value = (state.settings && state.settings.uploader_name) || "";
+    el.weatherCityInput.value = (state.settings && state.settings.weather_city) || "";
     hideError(el.classInfoError);
     syncFontControls();
     syncWindowModeControl();
@@ -1815,15 +1905,15 @@
   async function saveClassInfo() {
     hideError(el.classInfoError);
     const className = el.classNameInput.value.trim();
-    const uploaderName = el.uploaderNameInput.value.trim();
+    const weatherCity = el.weatherCityInput.value.trim();
     el.saveClassInfoBtn.disabled = true;
     try {
       const saved = await apiRequest("/api/settings", {
         method: "PUT",
-        json: { class_name: className, uploader_name: uploaderName },
+        json: { class_name: className, weather_city: weatherCity },
       });
       if (saved) state.settings = Object.assign({}, state.settings, saved);
-      el.uploaderNameInput.value = state.settings.uploader_name || "";
+      el.weatherCityInput.value = state.settings.weather_city || "";
       el.classNameInput.value = state.settings.class_name || "";
       try {
         await refreshBoard();
@@ -1831,8 +1921,9 @@
         /* ignore */
       }
       renderBranding();
+      if (typeof loadWeather === "function") loadWeather(true);
       syncNetworkPanel();
-      toast("班级信息已保存。");
+      toast("班级与天气设置已保存。");
     } catch (error) {
       showError(el.classInfoError, error.message || "保存失败，请重试。");
     } finally {
@@ -1953,8 +2044,15 @@
     const minHeight = IS_DESKTOP ? MIN_NOTE_WINDOW_HEIGHT : MIN_WINDOW_HEIGHT;
     const availWidth = Number(window.screen.availWidth) || requestedWidth;
     const availHeight = Number(window.screen.availHeight) || requestedHeight;
-    const maxWidth = Math.max(minWidth, availWidth - 60);
-    const maxHeight = Math.max(minHeight, availHeight - 100);
+    // The desktop note is a side note, never a full-screen window: at most
+    // half of the logical screen in each direction (on 4K@300% that is about
+    // 640×340 CSS px). The classic window keeps the ordinary work-area fit.
+    const maxWidth = IS_DESKTOP
+      ? Math.max(minWidth, Math.floor(availWidth * 0.5))
+      : Math.max(minWidth, availWidth - 48);
+    const maxHeight = IS_DESKTOP
+      ? Math.max(minHeight, Math.floor(availHeight * 0.5))
+      : Math.max(minHeight, availHeight - 48);
     return {
       width: Math.max(minWidth, Math.min(requestedWidth, maxWidth)),
       height: Math.max(minHeight, Math.min(requestedHeight, maxHeight)),
@@ -2087,6 +2185,9 @@
       const current = (state.settings && state.settings.lan_ip) || "";
       const saved = await apiRequest("/api/settings", { method: "PUT", json: { lan_ip: current } });
       if (saved) state.settings = Object.assign({}, state.settings, saved);
+      // This endpoint performs the one synchronous full enumeration, so the
+      // normal /api/board polling remains non-blocking.
+      await apiRequest("/api/network/refresh", { method: "POST" });
       try {
         await refreshBoard();
       } catch (error) {
@@ -2553,6 +2654,9 @@
     window.setTimeout(detectNative, 400);
     window.setTimeout(detectNative, 1200);
     scheduleDesktopRegion(true);
+    renderWeather();
+    loadWeather(false);
+    window.setInterval(() => loadWeather(false), 15 * 60 * 1000);
 
     el.assignmentGrid.innerHTML = '<div class="loading-grid">正在读取作业记录…</div>';
     if (!state.pollStarted) {

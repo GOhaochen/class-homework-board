@@ -25,7 +25,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "lan_ip": "",
     "port": 5080,
     "class_name": "",
-    "uploader_name": "老师",
+    "weather_city": "",
     "window": {"width": 1440, "height": 900},
     "note_window": {"width": 620, "height": 740},
 }
@@ -77,7 +77,7 @@ class SettingsStore:
             data["font_scale"] = 1.0
         for key, width_default, height_default, width_floor, height_floor in (
             ("window", 1440, 900, 900, 620),
-            ("note_window", 620, 740, 520, 520),
+            ("note_window", 620, 740, 480, 300),
         ):
             geometry = data.get(key)
             if not isinstance(geometry, dict):
@@ -99,6 +99,13 @@ class SettingsStore:
             data["port"] = 5080
         if data.get("window_mode") not in {"desktop", "classic"}:
             data["window_mode"] = "desktop"
+        weather_city = data.get("weather_city", "")
+        data["weather_city"] = (
+            weather_city.strip()[:40] if isinstance(weather_city, str) else ""
+        )
+        # The uploader/author field was removed from the product; drop stale
+        # values so the settings file reflects the new schema.
+        data.pop("uploader_name", None)
         return data
 
     def _save_locked(self) -> None:

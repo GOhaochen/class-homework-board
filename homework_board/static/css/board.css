@@ -144,6 +144,15 @@
   line-height: 1.1;
 }
 
+.clock-weather {
+  margin-top: .16rem;
+  color: var(--muted);
+  font-size: .64rem;
+  font-weight: 650;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -1406,6 +1415,7 @@
   font-size: .9rem;
   font-weight: 650;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: background-color .16s ease, color .16s ease, border-color .16s ease;
 }
@@ -1728,6 +1738,41 @@
   margin: .9rem 0;
 }
 
+.about-author {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .35rem;
+  margin: .85rem 0 .2rem;
+}
+
+.about-author-logo {
+  display: block;
+  width: min(100%, 10.5rem);
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: rgba(255, 255, 255, .62);
+  transition: transform .16s ease, box-shadow .16s ease, background-color .16s ease;
+}
+
+.about-author-logo:hover {
+  background: #fffdf8;
+  box-shadow: 0 .25rem .75rem rgba(44, 53, 47, .1);
+  transform: translateY(-1px);
+}
+
+.about-author-logo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.about-author-hint {
+  color: var(--muted);
+  font-size: .7rem;
+}
+
 .about-item {
   display: flex;
   flex-direction: column;
@@ -1737,6 +1782,17 @@
   border: 1px solid var(--line);
   border-radius: .8rem;
   background: #fffaf1;
+}
+
+.about-item-link {
+  color: inherit;
+  text-decoration: none;
+  transition: border-color .16s ease, background-color .16s ease;
+}
+
+.about-item-link:hover {
+  border-color: rgba(29, 78, 66, .25);
+  background: #fff;
 }
 
 .about-item strong {
@@ -1826,8 +1882,7 @@
 .lightbox-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(7, 18, 15, .82);
-  backdrop-filter: blur(6px);
+  background: var(--lightbox-mask);
 }
 
 .lightbox-content {
@@ -1958,6 +2013,12 @@
 
   .clock-time {
     font-size: 1.35rem;
+  }
+
+  .clock-weather {
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .sidebar {
@@ -2176,7 +2237,7 @@
 .desktop-page .app-shell {
   height: 100vh;
   height: 100dvh;
-  padding-top: 5.5rem;
+  padding-top: 5.75rem;
   padding-bottom: 11.4rem;
 }
 
@@ -2301,9 +2362,26 @@
   white-space: nowrap;
 }
 
-.desktop-time {
+.desktop-weather {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: .62rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-time-wrap {
+  display: flex;
   flex: 0 0 auto;
-  margin-left: .15rem;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .1rem;
+}
+
+.desktop-time {
   color: var(--ink);
   font-family: var(--font-number);
   font-size: 1.5rem;
@@ -2427,7 +2505,7 @@
 /* Bottom-center tool strip. */
 .desktop-dock {
   left: 50%;
-  bottom: 1.35rem;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: .16rem;
@@ -2890,6 +2968,53 @@
   }
 
   .desktop-page .desktop-qr-url {
+    display: none;
+  }
+}
+
+@media (max-height: 700px) {
+  .desktop-page .app-shell {
+    padding-top: 5.75rem;
+    padding-bottom: 9.8rem;
+  }
+
+  .desktop-page .desktop-qr-card {
+    width: 6.4rem;
+    padding: .45rem .35rem .45rem;
+  }
+
+  .desktop-page .desktop-qr-image {
+    width: 4.25rem;
+    height: 4.25rem;
+  }
+
+  .desktop-page .desktop-qr-kicker {
+    font-size: .6rem;
+  }
+
+  .desktop-page .desktop-dock {
+    padding: .25rem;
+  }
+
+  .desktop-page .desktop-dock-btn,
+  .desktop-page .desktop-dock-btn.is-primary {
+    min-height: 2.55rem;
+    padding-top: .25rem;
+    padding-bottom: .2rem;
+  }
+}
+
+/* The note window is capped to half the screen (about 620×340 CSS px on a
+   3840×2160 display at 300%).  In that short mode the floating QR card would
+   leave almost no room for homework, so it is hidden; the dock's QR button
+   still opens the same dialog. */
+@media (max-height: 420px) {
+  .desktop-page .app-shell {
+    padding-top: 5.25rem;
+    padding-bottom: 4.2rem;
+  }
+
+  .desktop-page .desktop-qr-card {
     display: none;
   }
 }

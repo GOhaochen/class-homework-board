@@ -29,7 +29,6 @@ def create_assignment(client, **overrides):
         "content": "P12 第 1—5 题",
         "scope": "subject",
         "subject": "chinese",
-        "author": "老师",
     }
     payload.update(overrides)
     return client.post("/api/assignments", json=payload, headers=HEADERS)
@@ -64,6 +63,9 @@ def test_pages_health_public_and_license(client):
     assert public["presets"][2]["level"] == "AB"
     assert public["max_files"] == 8
     assert ".pdf" in public["allowed_extensions"]
+    assert public["default_due_time"] == "07:50"
+    assert public["default_due_date"]
+    assert "uploader_name" not in public
 
     license_page = client.get("/license")
     assert license_page.status_code == 200
@@ -81,6 +83,9 @@ def test_board_contains_seeded_network_and_subject_metadata(client):
     assert data["presets"][0]["scope"] == "all"
     assert data["features"]["firewall_setup"] is False
     assert data["files"]["max_file_size"] == 40 * 1024 * 1024
+    assert data["default_due_time"] == "07:50"
+    assert data["default_due_date"]
+    assert "uploader_name" not in data["settings"]
 
 
 def test_write_requires_custom_header_even_locally(client):
@@ -114,7 +119,7 @@ def test_remote_visitor_gets_upload_page_but_not_admin_api(client):
 
     allowed = client.post(
         "/api/assignments",
-        json={"title": "手机上发布的作业", "scope": "all", "author": "张老师"},
+        json={"title": "手机上发布的作业", "scope": "all"},
         headers=HEADERS,
         environ_base=REMOTE,
     )
@@ -184,12 +189,24 @@ def test_assignment_validation_levels_and_scope(client):
     missing_title = create_assignment(client, title="   ")
     assert missing_title.status_code == 400
 
+    bad_due_time = create_assignment(
+        client,
+        title="时间格式错误",
+        subject="math",
+        level="A",
+        due_date="2026-12-20",
+        due_time="25:99",
+    )
+    assert bad_due_time.status_code == 400
+
     math_a = create_assignment(
-        client, title="函数", subject="math", level="A", due_date="2026-12-20"
+        client, title="函数", subject="math", level="A", due_date="2026-12-20",
+        due_time="7:50",
     )
     assert math_a.status_code == 201
     assert math_a.get_json()["level"] == "A"
     assert math_a.get_json()["level_name"] == "A 层"
+    assert math_a.get_json()["due_time"] == "07:50"
 
     english_b = create_assignment(
         client, title="阅读", subject="english", level="B", due_date=""
@@ -236,8 +253,8 @@ def test_assignment_crud_and_update_replaces_fields(client):
         title="原题",
         content="原内容",
         subject="physics",
-        author="周老师",
         due_date="2026-12-21",
+        due_time="07:50",
     ).get_json()
     assignment_id = created["id"]
 
@@ -249,8 +266,8 @@ def test_assignment_crud_and_update_replaces_fields(client):
             "scope": "all",
             "subject": "physics",
             "level": "A",
-            "author": "李老师",
             "due_date": "2026-12-23",
+            "due_time": "08:15",
         },
         headers=HEADERS,
     )
@@ -261,8 +278,9 @@ def test_assignment_crud_and_update_replaces_fields(client):
     assert data["scope"] == "all"
     assert data["subject"] is None
     assert data["level"] is None
-    assert data["author"] == "李老师"
+    assert "author" not in data
     assert data["due_date"] == "2026-12-23"
+    assert data["due_time"] == "08:15"
 
     board = client.get("/api/board").get_json()
     assert board["assignments"][0]["id"] == assignment_id
@@ -283,7 +301,6 @@ def test_attachment_upload_thumbnail_serving_and_delete(app, client):
             "title": "图片作业",
             "content": "图片里是题目",
             "scope": "all",
-            "author": "张老师",
             "files": (make_png(), "题目.png"),
         },
         content_type="multipart/form-data",
@@ -504,7 +521,7 @@ def test_settings_validation_persistence_and_boot_style(app, client):
         json={
             "font_scale": 1.25,
             "class_name": "高二（3）班",
-            "uploader_name": "张老师",
+            "weather_city": "北京",
         },
         headers=HEADERS,
     )
@@ -512,7 +529,8 @@ def test_settings_validation_persistence_and_boot_style(app, client):
     data = updated.get_json()
     assert data["font_scale"] == 1.25
     assert data["class_name"] == "高二（3）班"
-    assert data["uploader_name"] == "张老师"
+    assert data["weather_city"] == "北京"
+    assert "uploader_name" not in data
 
     page = client.get("/").get_data(as_text=True)
     assert "--font-scale: 1.25" in page
@@ -553,7 +571,23 @@ def test_settings_validation_persistence_and_boot_style(app, client):
     assert data["network"]["selected_ip"] == "192.168.10.99"
 
     store = SettingsStore(root / "settings.json")
-    assert store.snapshot()["uploader_name"] == "张老师"
+    assert store.snapshot()["weather_city"] == "北京"
+
+
+def test_default_deadline_is_next_workday_at_0750():
+    from datetime import date
+
+    from homework_board.server import _default_due_date
+
+    assert _default_due_date(date(2026, 12, 17)) == date(2026, 12, 18)
+    # Friday -> Monday; Saturday/Sunday -> Monday.
+    assert _default_due_date(date(2026, 12, 18)) == date(2026, 12, 21)
+    assert _default_due_date(date(2026, 12, 19)) == date(2026, 12, 21)
+    assert _default_due_date(date(2026, 12, 20)) == date(2026, 12, 21)
+    # New Year 2027 holiday -> first official workday Jan 4.
+    assert _default_due_date(date(2026, 12, 31)) == date(2027, 1, 4)
+    # Official makeup Saturday before Spring Festival counts as a workday.
+    assert _default_due_date(date(2026, 2, 13)) == date(2026, 2, 14)
 
 
 def test_qr_uses_configured_network_address(client):
@@ -612,3 +646,46 @@ def test_source_files_do_not_reference_external_cdn():
         text = path.read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, f"{path} references external resource {token}"
+
+
+def test_due_time_migration_and_legacy_uploader_setting_cleanup(tmp_path):
+    import sqlite3
+
+    from homework_board.db import Database
+    from homework_board.paths import resolve_data_dir
+
+    path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL DEFAULT '',
+            scope TEXT NOT NULL,
+            subject TEXT,
+            level TEXT,
+            due_date TEXT,
+            author TEXT NOT NULL DEFAULT '老师',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    database = Database(path)
+    database.initialize()
+    with sqlite3.connect(path) as check:
+        columns = {row[1] for row in check.execute("PRAGMA table_info(assignments)")}
+    assert "due_time" in columns
+
+    paths = resolve_data_dir(tmp_path / "data")
+    paths.settings.write_text(
+        json.dumps({"uploader_name": "旧名字", "class_name": "高二（3）班"}),
+        encoding="utf-8",
+    )
+    store = SettingsStore(paths.settings)
+    assert "uploader_name" not in store.snapshot()
+    assert store.snapshot()["class_name"] == "高二（3）班"

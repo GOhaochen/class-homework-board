@@ -18,10 +18,18 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "ClassHomeworkBoard"
 
 
-def _app_entry() -> Path:
+def _app_entry(root: Path | None = None) -> Path:
+    """Entry point for source checkouts and the source-free classroom build."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve()
-    return Path(__file__).resolve().parent.parent / "app.py"
+    project_root = root or Path(__file__).resolve().parent.parent
+    source = project_root / "app.py"
+    if source.exists():
+        return source
+    compiled = project_root / "app.pyc"
+    if compiled.exists():
+        return compiled
+    return source
 
 
 def current_command() -> str:

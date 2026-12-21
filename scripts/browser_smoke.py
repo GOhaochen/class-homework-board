@@ -164,7 +164,10 @@ def main() -> int:
                 narrow.close()
 
                 # 8) Desktop sticky-note window: compact right-side panel, no chrome.
-                note = browser.new_context(viewport={"width": 620, "height": 740})
+                # 3840×2160 at Windows 300% scaling: logical work area is about
+                # 1280×680. The note is hard-capped to half the screen in each
+                # direction, so it is about 620×340 CSS pixels.
+                note = browser.new_context(viewport={"width": 620, "height": 340})
                 note_page = note.new_page()
                 note_page.set_default_timeout(15000)
                 note_page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -176,12 +179,31 @@ def main() -> int:
                 assert not note_page.locator(".sidebar").is_visible()
                 assert note_page.locator(".desktop-clock").is_visible()
                 assert note_page.locator("#desktopDock").is_visible()
-                assert note_page.locator("#desktopQrCard").is_visible()
+                # The floating QR card is hidden in a half-screen note; the
+                # dock button below still opens the QR dialog.
+                assert not note_page.locator("#desktopQrCard").is_visible()
                 assert note_page.locator(".desktop-drag-grip").count() == 1
                 assert note_page.locator("#desktopQr").get_attribute("src").startswith("/api/qr.svg")
                 assert note_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                # Dock is attached to the bottom edge of the note window.
+                dock_box = note_page.locator("#desktopDock").bounding_box()
+                assert dock_box and abs((dock_box["y"] + dock_box["height"]) - 340) <= 1
+                # The modal mask is a gradient, not a black overlay.
+                mask = note_page.evaluate(
+                    "getComputedStyle(document.documentElement).getPropertyValue('--mask-gradient')"
+                )
+                assert "linear-gradient" in mask
+                assert note_page.locator("#desktopDock").is_visible()
 
                 note_page.locator("#desktopAddBtn").click()
+                dialog_box = note_page.locator("#assignmentDialog").bounding_box()
+                assert dialog_box
+                assert dialog_box["x"] >= 0 and dialog_box["y"] >= 0
+                assert dialog_box["x"] + dialog_box["width"] <= 620
+                assert dialog_box["y"] + dialog_box["height"] <= 340
+                assert note_page.locator("#assignmentAuthor").count() == 0
+                assert note_page.locator("#assignmentDueTime").input_value() == "07:50"
+                assert note_page.locator("#assignmentDue").input_value() != ""
                 note_page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").click()
                 note_page.locator("#assignmentContent").fill("桌面便签测试")
                 note_page.locator("#assignmentSaveBtn").click()
@@ -191,9 +213,18 @@ def main() -> int:
                 assert note_page.locator("#windowModeControl").is_visible()
                 assert note_page.locator(".window-size-section").is_visible()
                 assert not note_page.locator("#windowFullscreenBtn").is_visible()
+                assert note_page.locator("#weatherCityInput").count() == 1
+                feedback = note_page.locator(".settings-tab-external")
+                assert feedback.get_attribute("href") == "https://support.fire-tnt.cn/class"
+                assert feedback.get_attribute("target") == "_blank"
+                note_page.locator('[data-settings-tab="about"]').click()
+                assert note_page.locator(".about-author-logo").get_attribute("href") == "https://fire-tnt.cn"
+                assert note_page.locator(".about-author-logo img").get_attribute("src").startswith(
+                    "/static/img/bd1bwg-wordmark.svg"
+                )
                 note_page.locator("#settingsDialog [data-close-dialog]").first.click()
 
-                note_page.locator("#desktopQrCard").click()
+                note_page.locator("#desktopQrBtn").click()
                 assert note_page.locator("#qrDialog").evaluate("el => el.open")
                 note_page.locator("#qrDialog [data-close-dialog]").first.click()
                 note.close()

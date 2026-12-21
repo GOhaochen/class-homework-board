@@ -57,13 +57,94 @@ class FakeWindow:
         pass
 
 
+def test_js_api_public_surface_never_exposes_the_native_window(tmp_path):
+    from homework_board.bridge import NativeApi
+
+    paths = resolve_data_dir(tmp_path / "data")
+    bridge = NativeApi(SettingsStore(paths.settings), paths)
+    bridge._attach(FakeWindow())
+    public = {name for name in dir(bridge) if not name.startswith("_")}
+    assert public == {
+        "get_window_state",
+        "set_desktop_region",
+        "set_topmost",
+        "window_action",
+    }
+    assert "window" not in public
+
+
 def make_api(tmp_path):
     paths = resolve_data_dir(tmp_path / "data")
     store = SettingsStore(paths.settings)
     bridge = NativeApi(store, paths)
     window = FakeWindow()
-    bridge.attach(window)
+    bridge._attach(window)
     return bridge, window, store
+
+
+def test_dpi_aware_window_fit_against_3840x2160_at_300_percent():
+    from app import _fit_window_to_work_area
+
+    # 3840x2160 at 300% is a logical ~1280x680 work area.  The old code left
+    # 620x740 untouched, producing a 2220px-tall physical window on a 2160px
+    # display.  Fit must clamp to the logical screen.
+    note = _fit_window_to_work_area(
+        620,
+        740,
+        min_width=480,
+        min_height=300,
+        available_width=1280,
+        available_height=680,
+        max_fraction=0.5,
+    )
+    assert note == (620, 340)
+
+    classic = _fit_window_to_work_area(
+        1440,
+        900,
+        min_width=900,
+        min_height=620,
+        available_width=1280,
+        available_height=680,
+    )
+    assert classic == (1232, 632)
+
+    # Normal 1080p screens still keep the compact note default.
+    assert _fit_window_to_work_area(
+        620,
+        740,
+        min_width=480,
+        min_height=300,
+        available_width=1920,
+        available_height=1040,
+        max_fraction=0.5,
+    ) == (620, 520)
+
+
+def test_note_window_half_screen_cap_and_minimums():
+    from app import _fit_window_to_work_area
+
+    # A persisted oversized note (e.g. from 1.0.x or "large" preset) is capped.
+    assert _fit_window_to_work_area(
+        1600,
+        1100,
+        min_width=480,
+        min_height=300,
+        available_width=1920,
+        available_height=1040,
+        max_fraction=0.5,
+    ) == (960, 520)
+    # Tiny screens never drop below the explicit minimum (which can override
+    # the half-screen cap only on screens smaller than the supported target).
+    assert _fit_window_to_work_area(
+        620,
+        740,
+        min_width=480,
+        min_height=300,
+        available_width=800,
+        available_height=560,
+        max_fraction=0.5,
+    ) == (480, 300)
 
 
 def test_window_defaults_stay_compact_and_respect_minimums(tmp_path):
@@ -83,7 +164,7 @@ def test_window_defaults_stay_compact_and_respect_minimums(tmp_path):
     )
     reloaded = SettingsStore(paths.settings)
     assert reloaded.snapshot()["window"] == {"width": 900, "height": 620}
-    assert reloaded.snapshot()["note_window"] == {"width": 520, "height": 520}
+    assert reloaded.snapshot()["note_window"] == {"width": 480, "height": 300}
 
 
 def test_desktop_note_geometry_and_resize_are_mode_specific(tmp_path):
@@ -91,11 +172,11 @@ def test_desktop_note_geometry_and_resize_are_mode_specific(tmp_path):
     store = SettingsStore(paths.settings)
     bridge = NativeApi(store, paths, mode="desktop")
     window = FakeWindow(width=620, height=740)
-    bridge.attach(window)
+    bridge._attach(window)
 
     bridge.window_action("resize", 100, 100)
-    assert window.width >= 520 and window.height >= 520
-    assert store.snapshot()["note_window"] == {"width": 520, "height": 520}
+    assert window.width >= 480 and window.height >= 300
+    assert store.snapshot()["note_window"] == {"width": 480, "height": 300}
     # Classic window geometry is untouched by desktop note resizing.
     assert store.snapshot()["window"] == {"width": 1440, "height": 900}
     assert window.fix_point is not None
@@ -190,3 +271,71 @@ def test_native_api_requires_window(tmp_path):
     bridge = NativeApi(SettingsStore(paths.settings), paths)
     with pytest.raises(RuntimeError):
         bridge.set_topmost(True)
+
+
+def test_lan_detection_never_blocks_a_request_on_slow_enumeration(monkeypatch):
+    import threading
+    import time
+
+    from homework_board import network
+
+    network.clear_cache()
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_detect():
+        started.set()
+        release.wait(3.0)
+        return ["192.168.77.88"]
+
+    monkeypatch.setattr(network, "_default_route_ip", lambda: None)
+    monkeypatch.setattr(network, "detect_lan_ips", slow_detect)
+    begin = time.monotonic()
+    first = network.get_lan_ips()
+    elapsed = time.monotonic() - begin
+    try:
+        assert elapsed < 0.5
+        assert first == []
+        assert started.wait(1.0)
+        # A second call must also return immediately with the previous cache.
+        begin = time.monotonic()
+        assert network.get_lan_ips() == []
+        assert time.monotonic() - begin < 0.5
+        release.set()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and "192.168.77.88" not in network.get_lan_ips():
+            time.sleep(0.02)
+        assert "192.168.77.88" in network.get_lan_ips()
+    finally:
+        release.set()
+        network.wait_for_refresh(2.0)
+        network.clear_cache()
+
+
+def test_autostart_entry_supports_source_and_compiled_builds(tmp_path):
+    from homework_board.autostart import _app_entry
+
+    (tmp_path / "app.py").write_text("# source", encoding="utf-8")
+    assert _app_entry(tmp_path) == tmp_path / "app.py"
+    (tmp_path / "app.py").unlink()
+    (tmp_path / "app.pyc").write_bytes(b"\x00")
+    assert _app_entry(tmp_path) == tmp_path / "app.pyc"
+
+
+def test_official_holiday_calendar_and_makeup_workdays():
+    from datetime import date
+
+    from homework_board.holidays import COVERED_YEARS, is_workday, next_workday
+
+    assert {2026, 2027} <= set(COVERED_YEARS)
+    assert not is_workday(date(2027, 1, 1))
+    assert next_workday(date(2027, 1, 4)) == date(2027, 1, 4)
+    assert next_workday(date(2027, 1, 1)) == date(2027, 1, 4)
+    # 2026 Spring Festival makeup Saturday is a workday; the holiday itself ends
+    # on Feb 23 and the next working day starts Feb 24.
+    assert is_workday(date(2026, 2, 14))
+    assert next_workday(date(2026, 2, 14)) == date(2026, 2, 14)
+    assert next_workday(date(2026, 2, 15)) == date(2026, 2, 24)
+    # 2027 National Day makeup Sunday is a workday; the holiday ends on Oct 7.
+    assert is_workday(date(2027, 9, 26))
+    assert next_workday(date(2027, 10, 1)) == date(2027, 10, 8)

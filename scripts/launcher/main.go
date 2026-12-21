@@ -3,9 +3,10 @@
 //
 //go:build windows
 
-// 班级作业板 launcher: starts the bundled pythonw.exe with app.py, forwarding
-// any arguments. It deliberately exits immediately so the Python app owns the
-// lifetime of the window and the LAN server.
+// 班级作业板 launcher: starts the bundled pythonw.exe with app.py (source
+// checkout) or app.pyc (source-free classroom build), forwarding any arguments.
+// It deliberately exits immediately so the Python app owns the lifetime of the
+// window and the LAN server.
 package main
 
 import (
@@ -44,6 +45,14 @@ func main() {
 	}
 	root := filepath.Dir(executable)
 	appPath := filepath.Join(root, "app.py")
+	// Source checkouts run app.py. The classroom package ships only the
+	// compiled app.pyc, which Python can execute directly as a script.
+	if _, err := os.Stat(appPath); err != nil {
+		compiled := filepath.Join(root, "app.pyc")
+		if _, statErr := os.Stat(compiled); statErr == nil {
+			appPath = compiled
+		}
+	}
 
 	// Prefer the portable runtime; fall back to a source checkout's venv.
 	pythonPath := filepath.Join(root, "runtime", "pythonw.exe")
@@ -55,7 +64,7 @@ func main() {
 		return
 	}
 	if _, err := os.Stat(appPath); err != nil {
-		messageBox("找不到 app.py。\n\n请重新解压完整压缩包。", errorIcon)
+		messageBox("找不到 app.py 或 app.pyc。\n\n请重新解压完整压缩包。", errorIcon)
 		return
 	}
 

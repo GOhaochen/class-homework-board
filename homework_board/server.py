@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from datetime import date
+from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -31,13 +31,14 @@ from flask import (
 
 from . import APP_NAME, AUTHOR, LICENSE_NAME, VERSION
 from . import autostart, firewall, network
+from .weather import WeatherService
 from .config import SettingsStore
 from .constants import (
     ALLOWED_EXTENSIONS,
-    AUTHOR_MAX_LENGTH,
     CLASS_NAME_MAX_LENGTH,
     CONTENT_MAX_LENGTH,
     COUNTDOWN_TITLE_MAX_LENGTH,
+    DEFAULT_DUE_TIME,
     DESCRIPTION,
     FONT_SCALE_MAX,
     FONT_SCALE_MIN,
@@ -53,9 +54,10 @@ from .constants import (
     SUBJECTS,
     THUMBNAIL_IMAGE_EXTENSIONS,
     TITLE_MAX_LENGTH,
-    UPLOADER_NAME_MAX_LENGTH,
+    WEATHER_CITY_MAX_LENGTH,
 )
 from .db import Database, now_iso
+from .holidays import next_workday
 from .paths import DataPaths, resolve_data_dir
 from .qr import qr_svg
 
@@ -136,6 +138,30 @@ def _parse_date(value: Any, label: str, *, required: bool = False) -> date | Non
         return date.fromisoformat(value)
     except ValueError as exc:
         raise ApiError(f"{label}格式不正确。") from exc
+
+
+def _parse_time(value: Any, label: str) -> str | None:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ApiError(f"{label}格式不正确。")
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        parsed = datetime.strptime(value, "%H:%M")
+    except ValueError as exc:
+        raise ApiError(f"{label}格式不正确，应为 HH:MM。") from exc
+    return parsed.strftime("%H:%M")
+
+
+def _default_due_date(today: date | None = None) -> date:
+    """Next official working day after today (weekends/holidays skipped).
+
+    Adjusted weekend workdays in the State Council schedule are respected.
+    """
+    candidate = (today or date.today()) + timedelta(days=1)
+    return next_workday(candidate)
 
 
 def _int_list(value: Any, label: str) -> list[int]:
@@ -249,12 +275,9 @@ def _assignment_fields(
     )
     scope, subject, level = validate_scope(data, existing)
     due = _parse_date(pick("due_date", ""), "截止日期")
-    author = _text(
-        pick("author", ""),
-        "发布人",
-        AUTHOR_MAX_LENGTH,
-        default="老师",
-    ) or "老师"
+    due_time = _parse_time(pick("due_time", ""), "截止时间") if due else None
+    # The uploader / author field was removed from the product.  Keep the
+    # legacy database column populated with a neutral value for old clients.
     return {
         "title": title,
         "content": content,
@@ -262,7 +285,8 @@ def _assignment_fields(
         "subject": subject,
         "level": level,
         "due_date": due.isoformat() if due else None,
-        "author": author,
+        "due_time": due_time,
+        "author": "老师",
     }
 
 
@@ -319,6 +343,7 @@ def create_app(
     database: Database | None = None,
     ips_provider: Callable[[], Iterable[str]] | None = None,
     shutdown_callback: Callable[[], None] | None = None,
+    weather_service: WeatherService | None = None,
 ) -> Flask:
     """Build the Flask app.
 
@@ -333,6 +358,7 @@ def create_app(
     store = settings_store or SettingsStore(paths.settings)
     db = database or Database(paths.db)
     db.initialize()
+    weather_service = weather_service or WeatherService(paths.root / "weather-cache.json")
 
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
@@ -403,7 +429,7 @@ def create_app(
         return {
             "font_scale": settings.get("font_scale", 1.0),
             "class_name": settings.get("class_name", ""),
-            "uploader_name": settings.get("uploader_name", "老师"),
+            "weather_city": settings.get("weather_city", ""),
             "lan_ip": settings.get("lan_ip", ""),
             "on_top": bool(settings.get("on_top", False)),
             "window_mode": settings.get("window_mode", "desktop"),
@@ -454,7 +480,7 @@ def create_app(
             "level": level,
             "level_name": level_name,
             "due_date": assignment.get("due_date"),
-            "author": assignment.get("author") or "老师",
+            "due_time": assignment.get("due_time") or "",
             "created_at": assignment["created_at"],
             "updated_at": assignment["updated_at"],
             "attachments": [
@@ -484,11 +510,12 @@ def create_app(
         settings = store.snapshot()
         return {
             "class_name": settings.get("class_name", ""),
-            "uploader_name": settings.get("uploader_name", "老师"),
             "presets": [preset_public(item) for item in db.list_presets()],
             "subjects": SUBJECTS,
             "levels": LEVELS,
             "today": date.today().isoformat(),
+            "default_due_date": _default_due_date().isoformat(),
+            "default_due_time": DEFAULT_DUE_TIME,
         }
 
     def _load_payload() -> dict[str, Any]:
@@ -751,6 +778,21 @@ def create_app(
             }
         )
 
+    # -- optional weather API -------------------------------------------
+    @app.get("/api/weather")
+    @local_only
+    def api_weather():
+        city = str(store.snapshot().get("weather_city") or "")
+        force = request.args.get("refresh") == "1"
+        try:
+            payload = weather_service.get(city, force=force)
+        except Exception:
+            logger.exception("读取天气失败")
+            payload = {"available": False, "reason": "天气暂时不可用。"}
+        response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
     # -- board API --------------------------------------------------------
     @app.get("/api/board")
     @local_only
@@ -767,6 +809,8 @@ def create_app(
             "countdowns": db.list_countdowns(),
             "network": network_payload(),
             "today": date.today().isoformat(),
+            "default_due_date": _default_due_date().isoformat(),
+            "default_due_time": DEFAULT_DUE_TIME,
             "server_time": now_iso(),
             "platform": sys.platform,
             "storage_path": str(paths.root),
@@ -796,6 +840,16 @@ def create_app(
         response = Response(qr_svg(upload_url), mimetype="image/svg+xml")
         response.headers["Cache-Control"] = "no-store, max-age=0"
         return response
+
+    @app.post("/api/network/refresh")
+    @local_only
+    def api_network_refresh():
+        if ips_provider is None:
+            try:
+                network.refresh_lan_ips_sync()
+            except Exception:
+                logger.exception("刷新局域网地址失败")
+        return jsonify(network_payload())
 
     # -- assignments ------------------------------------------------------
     @app.post("/api/assignments")
@@ -1025,13 +1079,12 @@ def create_app(
                 "班级名称",
                 CLASS_NAME_MAX_LENGTH,
             )
-        if "uploader_name" in payload:
-            name = _text(
-                payload["uploader_name"],
-                "默认发布人",
-                UPLOADER_NAME_MAX_LENGTH,
+        if "weather_city" in payload:
+            updates["weather_city"] = _text(
+                payload["weather_city"],
+                "天气城市",
+                WEATHER_CITY_MAX_LENGTH,
             )
-            updates["uploader_name"] = name or "老师"
         if "lan_ip" in payload:
             raw = payload["lan_ip"]
             if not isinstance(raw, str):

@@ -57,12 +57,14 @@ IS_WINDOWS = sys.platform.startswith("win")
 LOGGER = logging.getLogger("homework_board.launcher")
 MIN_WINDOW_WIDTH = 900
 MIN_WINDOW_HEIGHT = 620
-MIN_NOTE_WINDOW_WIDTH = 520
-MIN_NOTE_WINDOW_HEIGHT = 520
+MIN_NOTE_WINDOW_WIDTH = 480
+MIN_NOTE_WINDOW_HEIGHT = 300
+NOTE_WINDOW_MAX_FRACTION = 0.5
 MUTEX_NAME = "Local\\ClassHomeworkBoard_BD1BWG"
 ERROR_ALREADY_EXISTS = 183
 _mutex_handle: Any = None
 _icon_handles: list[Any] = []
+_dpi_awareness_done = False
 
 
 # ---------------------------------------------------------------------------
@@ -254,13 +256,97 @@ def _activate_existing_window() -> bool:
         return False
 
 
+def _enable_dpi_awareness() -> None:
+    """Make Win32 DPI queries reliable before pywebview creates its window.
+
+    pywebview itself calls SetProcessDPIAware() only inside webview.start(),
+    after the initial window size has already been chosen.  Doing it earlier
+    lets us compare persisted *logical* window sizes with the physical work
+    area.  The teacher's 3840x2160 screen at 300% is logically ~1280x680.
+    """
+    global _dpi_awareness_done
+    if not IS_WINDOWS or _dpi_awareness_done:
+        return
+    _dpi_awareness_done = True
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        LOGGER.debug("设置 DPI 感知失败", exc_info=True)
+
+
+def _system_dpi_scale() -> float:
+    """Current system DPI scale (1.0 = 96 DPI, 3.0 = 300%)."""
+    if not IS_WINDOWS:
+        return 1.0
+    _enable_dpi_awareness()
+    try:
+        dpi = int(ctypes.windll.user32.GetDpiForSystem())
+        if dpi > 0:
+            return max(1.0, dpi / 96.0)
+    except Exception:
+        pass
+    try:
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        hdc = user32.GetDC(0)
+        if hdc:
+            try:
+                dpi = int(gdi32.GetDeviceCaps(hdc, 88))  # LOGPIXELSX
+                if dpi > 0:
+                    return max(1.0, dpi / 96.0)
+            finally:
+                user32.ReleaseDC(0, hdc)
+    except Exception:
+        LOGGER.debug("读取系统 DPI 失败", exc_info=True)
+    return 1.0
+
+
+def _fit_window_to_work_area(
+    width: int,
+    height: int,
+    *,
+    min_width: int,
+    min_height: int,
+    available_width: int,
+    available_height: int,
+    margin: int = 24,
+    max_fraction: float | None = None,
+) -> tuple[int, int]:
+    """Fit persisted logical sizes into a logical screen work area.
+
+    ``max_fraction`` enforces an absolute ceiling on top of the ordinary
+    margin-based fit.  The desktop note uses 0.5 so it may occupy at most half
+    of the screen in each direction, even on very large / high-DPI displays.
+    """
+    width = max(min_width, int(width))
+    height = max(min_height, int(height))
+    usable_width = max(1, int(available_width) - 2 * int(margin))
+    usable_height = max(1, int(available_height) - 2 * int(margin))
+    if max_fraction is not None:
+        fraction = max(0.05, min(1.0, float(max_fraction)))
+        usable_width = min(usable_width, max(1, int(available_width * fraction)))
+        usable_height = min(usable_height, max(1, int(available_height * fraction)))
+    return (
+        max(min_width, min(width, usable_width)),
+        max(min_height, min(height, usable_height)),
+    )
+
+
 def _fit_window_size(
     width: int,
     height: int,
     min_width: int = MIN_WINDOW_WIDTH,
     min_height: int = MIN_WINDOW_HEIGHT,
+    max_fraction: float | None = None,
 ) -> tuple[int, int]:
-    """Keep a remembered window inside the current screen's work area."""
+    """Keep a remembered window inside the current screen's work area.
+
+    SPI_GETWORKAREA is documented to return physical pixels regardless of the
+    caller's DPI awareness.  pywebview expects *logical* widths/heights and
+    multiplies them by the window scale, so convert the physical work area
+    first.  Without this, 620x740 becomes 1860x2220 on a 300% screen, i.e.
+    taller than the 2160-pixel display.
+    """
     width = max(min_width, int(width))
     height = max(min_height, int(height))
     if not IS_WINDOWS:
@@ -268,21 +354,42 @@ def _fit_window_size(
     try:
         from ctypes import wintypes
 
+        _enable_dpi_awareness()
+        scale = _system_dpi_scale()
         rect = wintypes.RECT()
         if ctypes.windll.user32.SystemParametersInfoW(
             0x0030, 0, ctypes.byref(rect), 0
-        ):  # SPI_GETWORKAREA
-            available_width = max(800, rect.right - rect.left)
-            available_height = max(600, rect.bottom - rect.top)
-            width = min(width, max(min_width, available_width - 48))
-            height = min(height, max(min_height, available_height - 96))
+        ):  # SPI_GETWORKAREA (physical pixels)
+            physical_width = max(1, rect.right - rect.left)
+            physical_height = max(1, rect.bottom - rect.top)
+        else:
+            # SPI failure must not leave an oversized note on screen. Fall
+            # back to the primary monitor size (includes the taskbar, so this
+            # is deliberately the more conservative half-screen ceiling).
+            physical_width = max(1, int(ctypes.windll.user32.GetSystemMetrics(0)))
+            physical_height = max(1, int(ctypes.windll.user32.GetSystemMetrics(1)))
+        logical_width = max(1, int(physical_width / scale))
+        logical_height = max(1, int(physical_height / scale))
+        width, height = _fit_window_to_work_area(
+            width,
+            height,
+            min_width=min_width,
+            min_height=min_height,
+            available_width=logical_width,
+            available_height=logical_height,
+            max_fraction=max_fraction,
+        )
     except Exception:
         LOGGER.debug("读取屏幕可用尺寸失败", exc_info=True)
     return width, height
 
 
 def _desktop_geometry(store: SettingsStore) -> tuple[int, int]:
-    """Compact default size for the right-side floating note panel."""
+    """Compact default size for the right-side floating note panel.
+
+    The note is hard-limited to half the logical work area in both directions
+    so it never fills a 4K@300% screen.  The classic window is not capped.
+    """
     geometry = store.snapshot().get("note_window", {})
     try:
         width = int(geometry.get("width", 620))
@@ -294,6 +401,7 @@ def _desktop_geometry(store: SettingsStore) -> tuple[int, int]:
         height,
         MIN_NOTE_WINDOW_WIDTH,
         MIN_NOTE_WINDOW_HEIGHT,
+        max_fraction=NOTE_WINDOW_MAX_FRACTION,
     )
 
 
@@ -347,8 +455,18 @@ def _position_window_at_right(window: Any, margin: int = 24) -> bool:
         if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
             return False
         width = rect.right - rect.left
-        x = info.rcWork.right - width - margin
-        y = info.rcWork.top + margin
+        height = rect.bottom - rect.top
+        if width <= 0 or height <= 0:
+            return False
+        try:
+            user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+            user32.GetDpiForWindow.restype = wintypes.UINT
+            window_scale = max(1.0, int(user32.GetDpiForWindow(hwnd)) / 96.0)
+        except Exception:
+            window_scale = _system_dpi_scale()
+        physical_margin = int(round(margin * window_scale))
+        x = info.rcWork.right - width - physical_margin
+        y = info.rcWork.top + physical_margin
         # NOSIZE | NOZORDER | NOACTIVATE
         ok = user32.SetWindowPos(hwnd, None, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)
         if ok:
@@ -447,7 +565,13 @@ def _wait_for_server(port: int, timeout: float = 8.0) -> bool:
 # Main flows
 # ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
+    _enable_dpi_awareness()
     args = parse_args(argv)
+    # PowerShell enumeration of secondary NICs can take several seconds; never
+    # put that on the board request or window-startup path.
+    network.warm_up()
+    if args.no_window:
+        network.wait_for_refresh(2.0)
     paths = resolve_data_dir(args.data_dir)
     _setup_logging(paths, args.verbose)
     store = SettingsStore(paths.settings)
@@ -647,7 +771,7 @@ def _run_desktop_window(
     )
     if window is None:
         raise RuntimeError("无法创建桌面便签窗口。")
-    bridge.attach(window)
+    bridge._attach(window)
 
     placed = {"done": False}
 
@@ -662,7 +786,7 @@ def _run_desktop_window(
 
     window.events.shown += position_once
     window.events.loaded += after_loaded
-    LOGGER.info("打开桌面便签小窗：%s×%s（右侧、透明、无边框、不占满屏幕）", width, height)
+    LOGGER.info("打开桌面便签小窗：%s×%s（右侧、透明、无边框、最多半屏）", width, height)
     webview.start()
     LOGGER.info("桌面便签窗口已关闭。")
     return 0
@@ -700,11 +824,11 @@ def _run_native_window(
     )
     if window is None:
         raise RuntimeError("无法创建桌面窗口。")
-    bridge.attach(window)
+    bridge._attach(window)
 
     def on_closing() -> None:
         try:
-            if bridge.is_fullscreen:
+            if bridge._is_fullscreen_now:
                 # Keep the last windowed size when the teacher closes the app
                 # straight from fullscreen mode.
                 return

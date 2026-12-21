@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 _CACHE_TTL_SECONDS = 20.0
 _cache_lock = threading.Lock()
 _cache: tuple[float, tuple[str, ...]] | None = None
+_refresh_lock = threading.Lock()
+_refresh_thread: threading.Thread | None = None
+_refresh_throttle_until = 0.0
 
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
@@ -131,27 +134,111 @@ def detect_lan_ips() -> list[str]:
     return _dedupe(candidates)
 
 
-def get_lan_ips(*, use_cache: bool = True) -> list[str]:
+def _store_cache(ips: Iterable[str]) -> None:
     global _cache
-    now = time.monotonic()
+    clean = _dedupe(ips)
+    if not clean:
+        return
     with _cache_lock:
-        if use_cache and _cache is not None and now - _cache[0] < _CACHE_TTL_SECONDS:
-            return list(_cache[1])
-    detected = detect_lan_ips()
-    with _cache_lock:
+        _cache = (time.monotonic(), tuple(clean))
+
+
+def _refresh_worker() -> None:
+    """Enumerate all addresses without blocking a request thread.
+
+    The default-route address is cheap and is published first so the QR card
+    can appear almost immediately; the PowerShell enumeration of other NICs
+    follows and updates the cache for the Settings address picker.
+    """
+    global _refresh_thread
+    try:
+        with _cache_lock:
+            has_cache = _cache is not None
+        if not has_cache:
+            try:
+                route_ip = _default_route_ip()
+            except Exception:
+                route_ip = None
+            if route_ip:
+                _store_cache([route_ip])
+        detected = detect_lan_ips()
         if detected:
-            _cache = (now, tuple(detected))
-        elif _cache is not None:
-            # Keep the last known good addresses during a brief network drop,
-            # but don't refresh the timestamp, so the next request retries.
-            return list(_cache[1])
+            _store_cache(detected)
+    except Exception:
+        logger.debug("后台探测局域网地址失败", exc_info=True)
+    finally:
+        with _refresh_lock:
+            if _refresh_thread is threading.current_thread():
+                _refresh_thread = None
+
+
+def _start_refresh(*, force: bool = False) -> None:
+    global _refresh_thread, _refresh_throttle_until
+    now = time.monotonic()
+    with _refresh_lock:
+        if _refresh_thread is not None and _refresh_thread.is_alive():
+            return
+        # When there is no network at all, avoid spawning a PowerShell process
+        # every 2.5 seconds from the board poller.  Explicit refresh bypasses
+        # this throttle, as does the first startup warm-up.
+        if not force and now < _refresh_throttle_until:
+            return
+        _refresh_throttle_until = now + 10.0
+        thread = threading.Thread(
+            target=_refresh_worker,
+            name="class-homework-board-network",
+            daemon=True,
+        )
+        _refresh_thread = thread
+        thread.start()
+
+
+def warm_up() -> None:
+    """Start a background LAN refresh without waiting for PowerShell."""
+    _start_refresh(force=True)
+
+
+def wait_for_refresh(timeout: float = 1.0) -> None:
+    """Give the route-level bootstrap a brief chance to finish."""
+    with _refresh_lock:
+        thread = _refresh_thread
+    if thread is not None:
+        thread.join(max(0.0, timeout))
+
+
+def refresh_lan_ips_sync() -> list[str]:
+    """Explicit full refresh used by the Settings refresh button."""
+    detected = detect_lan_ips()
+    if detected:
+        _store_cache(detected)
+    else:
+        with _cache_lock:
+            if _cache is not None:
+                return list(_cache[1])
     return detected
 
 
+def get_lan_ips(*, use_cache: bool = True) -> list[str]:
+    """Return LAN addresses without ever waiting for the slow enumeration."""
+    if not use_cache:
+        return refresh_lan_ips_sync()
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _cache
+        fresh = cached is not None and now - cached[0] < _CACHE_TTL_SECONDS
+    if cached is not None and fresh:
+        return list(cached[1])
+    # Start (or keep) the background refresh and serve the last known value.
+    _start_refresh()
+    return list(cached[1]) if cached is not None else []
+
+
 def clear_cache() -> None:
-    global _cache
+    global _cache, _refresh_throttle_until
     with _cache_lock:
         _cache = None
+    with _refresh_lock:
+        _refresh_throttle_until = 0.0
 
 
 def build_upload_url(ip: str, port: int) -> str:

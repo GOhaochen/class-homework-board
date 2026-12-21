@@ -57,6 +57,24 @@
   font-weight: 750;
 }
 
+.license-logo-link {
+  display: inline-block;
+  padding: .18rem .1rem;
+  border-radius: .45rem;
+  transition: transform .15s ease, opacity .15s ease;
+}
+
+.license-logo-link:hover {
+  opacity: .82;
+  transform: translateY(-1px);
+}
+
+.license-logo {
+  display: block;
+  width: min(9.5rem, 44vw);
+  height: auto;
+}
+
 .license-byline {
   color: var(--muted);
   font-size: .74rem;

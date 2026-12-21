@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     subject TEXT,
     level TEXT,
     due_date TEXT,
+    due_time TEXT,
     author TEXT NOT NULL DEFAULT '老师',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -113,7 +114,14 @@ class Database:
                 conn.execute("PRAGMA journal_mode = WAL")
                 conn.execute("PRAGMA synchronous = NORMAL")
                 conn.executescript(SCHEMA)
-                conn.execute("PRAGMA user_version = 1")
+                columns = {
+                    str(row[1])
+                    for row in conn.execute("PRAGMA table_info(assignments)").fetchall()
+                }
+                if "due_time" not in columns:
+                    # Add the deadline time to databases created by 1.0.0.
+                    conn.execute("ALTER TABLE assignments ADD COLUMN due_time TEXT")
+                conn.execute("PRAGMA user_version = 2")
                 seeded = conn.execute(
                     "SELECT value FROM app_meta WHERE key = 'presets_seeded'"
                 ).fetchone()
@@ -208,7 +216,8 @@ class Database:
         subject: str | None,
         level: str | None,
         due_date: str | None,
-        author: str,
+        due_time: str | None = None,
+        author: str = "老师",
     ) -> dict[str, Any]:
         self._ensure_ready()
         timestamp = now_iso()
@@ -216,9 +225,9 @@ class Database:
             cursor = conn.execute(
                 """
                 INSERT INTO assignments
-                    (title, content, scope, subject, level, due_date, author,
+                    (title, content, scope, subject, level, due_date, due_time, author,
                      created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title,
@@ -227,6 +236,7 @@ class Database:
                     subject,
                     level,
                     due_date,
+                    due_time,
                     author,
                     timestamp,
                     timestamp,
@@ -247,7 +257,8 @@ class Database:
         subject: str | None,
         level: str | None,
         due_date: str | None,
-        author: str,
+        due_time: str | None = None,
+        author: str = "老师",
     ) -> dict[str, Any] | None:
         self._ensure_ready()
         with self._connection() as conn:
@@ -255,7 +266,7 @@ class Database:
                 """
                 UPDATE assignments
                 SET title = ?, content = ?, scope = ?, subject = ?, level = ?,
-                    due_date = ?, author = ?, updated_at = ?
+                    due_date = ?, due_time = ?, author = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -265,6 +276,7 @@ class Database:
                     subject,
                     level,
                     due_date,
+                    due_time,
                     author,
                     now_iso(),
                     assignment_id,

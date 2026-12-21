@@ -88,12 +88,12 @@
 
         <div class="form-grid form-grid-2">
           <div class="field">
-            <label class="field-label" for="uploadDue">截止日期 <span class="optional">可不填</span></label>
-            <input class="text-input" id="uploadDue" type="date">
+            <label class="field-label" for="uploadDue" title="默认下一个工作日 07:50；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
+            <input class="text-input" id="uploadDue" type="date" title="默认下一个工作日；周末与法定节假日自动顺延">
           </div>
           <div class="field">
-            <label class="field-label" for="uploadAuthor">发布人</label>
-            <input class="text-input" id="uploadAuthor" type="text" maxlength="30" placeholder="老师" autocomplete="name">
+            <label class="field-label" for="uploadDueTime">截止时间 <span class="optional">默认 07:50</span></label>
+            <input class="text-input" id="uploadDueTime" type="time" step="60">
           </div>
         </div>
       </section>
