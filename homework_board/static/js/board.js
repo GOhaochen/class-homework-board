@@ -964,10 +964,17 @@
       if (assignment.level_name) tags.push('<span class="tag tag-level">' + esc(assignment.level_name) + "</span>");
     }
     const due = dueInfo(assignment.due_date, assignment.due_time);
-    const attachments = (assignment.attachments || []).map(renderAttachment).join("");
+    const attachmentList = assignment.attachments || [];
+    const attachments = attachmentList.map(renderAttachment).join("");
+    if (attachmentList.length) {
+      tags.push(
+        '<span class="tag tag-muted tag-att-count" title="有 ' + attachmentList.length +
+        ' 个附件，可在编辑或普通窗口查看">' + icon("file") + '<span>' + attachmentList.length + "</span></span>"
+      );
+    }
     const title = esc(assignment.title);
     const content = assignment.content
-      ? '<p class="card-content">' + esc(assignment.content) + "</p>"
+      ? '<p class="card-content" title="' + esc(assignment.content) + '">' + esc(assignment.content) + "</p>"
       : "";
     const dueBadge = due
       ? '<span class="due-badge ' + esc(due.cls) + '">' + esc(due.text) + "</span>"
@@ -977,12 +984,13 @@
       : "";
     return (
       '<article class="assignment-card" data-assignment-id="' + assignment.id + '"' +
+      ' title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '"' +
       ' style="--card-soft:' + esc(colors.soft) + ";--card-accent:" + esc(colors.accent) + ";--card-index:" + index + '">' +
       '<div class="card-top">' +
       '<div class="card-tags">' + tags.join("") + "</div>" +
       dueBadge +
       "</div>" +
-      '<h3 class="card-title">' + title + "</h3>" +
+      '<h3 class="card-title" title="' + title + '">' + title + "</h3>" +
       content +
       attachmentsHtml +
       '<div class="card-meta">' +

@@ -14,6 +14,7 @@ and verifies the main teacher/student flows plus responsive rendering.
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -122,6 +123,11 @@ def main() -> int:
                 page.wait_for_timeout(150)
                 assert page.locator("#fontScaleReadout").inner_text() == "110%"
                 assert page.evaluate("getComputedStyle(document.documentElement).fontSize") == "17.6px"
+                # Restore 100% so the note density check uses the standard size.
+                page.locator("#fontDecreaseBtn").click()
+                page.locator("#fontDecreaseBtn").click()
+                page.wait_for_timeout(150)
+                assert page.locator("#fontScaleReadout").inner_text() == "100%"
                 page.locator("#settingsDialog [data-close-dialog]").first.click()
 
                 # 5) QR dialog displays a local upload URL and image.
@@ -152,6 +158,24 @@ def main() -> int:
                 page.locator(".assignment-card").filter(has_text="背诵单词").first.wait_for()
                 assert page.locator(".assignment-card").count() >= 3
 
+                # 6b) Ensure the note density check has at least 8 assignments.
+                for index in range(5):
+                    seed = json.dumps({
+                        "title": "密度测试 " + str(index + 1),
+                        "scope": "all",
+                        "content": "用于验证便签一次完整显示 8 张卡片。",
+                        "due_date": "2026-12-23",
+                        "due_time": "07:50",
+                    }).encode("utf-8")
+                    request = urllib.request.Request(
+                        base + "/api/assignments",
+                        data=seed,
+                        headers={"Content-Type": "application/json", "X-Homework-Board": "1"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        response.read()
+
                 # 7) Narrow desktop viewport must not cause horizontal overflow.
                 desktop.close()
                 narrow = browser.new_context(viewport={"width": 1366, "height": 768})
@@ -179,10 +203,34 @@ def main() -> int:
                 assert not note_page.locator(".sidebar").is_visible()
                 assert note_page.locator(".desktop-clock").is_visible()
                 assert note_page.locator("#desktopDock").is_visible()
-                assert note_page.locator("#desktopQrCard").is_visible()
-                assert note_page.locator(".desktop-drag-grip").count() == 1
+                # The floating QR card is hidden in the dense note; the dock
+                # button remains the way to open it at the screen bottom.
+                assert not note_page.locator("#desktopQrCard").is_visible()
                 assert note_page.locator("#desktopQr").get_attribute("src").startswith("/api/qr.svg")
+                assert note_page.locator(".desktop-drag-grip").count() == 1
                 assert note_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                full_cards = note_page.evaluate(
+                    """() => {
+                        const main = document.querySelector("#contentMain").getBoundingClientRect();
+                        return [...document.querySelectorAll(".assignment-card")].filter((card) => {
+                            const rect = card.getBoundingClientRect();
+                            return rect.top >= main.top - 1 && rect.bottom <= main.bottom + 1;
+                        }).length;
+                    }"""
+                )
+                full_cards = note_page.evaluate(
+                    """() => {
+                        const main = document.querySelector("#contentMain").getBoundingClientRect();
+                        return [...document.querySelectorAll(".assignment-card")].filter((card) => {
+                            const rect = card.getBoundingClientRect();
+                            return rect.top >= main.top - 1 && rect.bottom <= main.bottom + 1;
+                        }).length;
+                    }"""
+                )
+                assert full_cards >= 8, f"便签只完整显示 {full_cards} 张卡片，标准要求至少 8 张"
+                assert note_page.locator(".tag-att-count").count() >= 1
+                assert note_page.locator(".tag-att-count").first.is_visible()
+                assert not note_page.locator(".card-attachments").first.is_visible()
                 # Dock is attached to the bottom edge of the note window.
                 dock_box = note_page.locator("#desktopDock").bounding_box()
                 assert dock_box and abs((dock_box["y"] + dock_box["height"]) - 656) <= 1
@@ -222,7 +270,7 @@ def main() -> int:
                 )
                 note_page.locator("#settingsDialog [data-close-dialog]").first.click()
 
-                note_page.locator("#desktopQrCard").click()
+                note_page.locator("#desktopQrBtn").click()
                 assert note_page.locator("#qrDialog").evaluate("el => el.open")
                 note_page.locator("#qrDialog [data-close-dialog]").first.click()
                 note.close()
