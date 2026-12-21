@@ -915,6 +915,7 @@
     el.assignmentGrid.hidden = false;
     el.assignmentGrid.setAttribute("aria-busy", "false");
     el.assignmentGrid.innerHTML = filtered.map(renderCard).join("");
+    window.requestAnimationFrame(fitNoteTitles);
     scheduleDesktopRegion();
   }
 
@@ -952,6 +953,37 @@
       ? "点下方小工具条里的“写便签”，或者让老师用手机扫码上传，作业会像便签一样出现在桌面上。"
       : "点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。";
     el.emptyAddBtn.querySelector("span").textContent = IS_DESKTOP ? "写第一张便签" : "添加第一项作业";
+  }
+
+  // Note titles must never be ellipsized: shrink the font until the full title
+  // fits on one line; only very long titles fall back to two lines. Classic
+  // mode keeps the normal wrapping title styling.
+  function fitNoteTitles() {
+    if (!IS_DESKTOP) return;
+    const titles = $$(".desktop-page .card-title");
+    titles.forEach((node) => {
+      node.classList.remove("is-title-wrapped");
+      node.style.fontSize = "";
+      const card = node.closest(".assignment-card");
+      if (card) card.classList.remove("is-title-wrapped");
+    });
+    titles.forEach((node) => {
+      const base = parseFloat(window.getComputedStyle(node).fontSize) || 16;
+      const minSize = Math.max(9.5, base * 0.62);
+      let size = base;
+      let guard = 0;
+      while (node.scrollWidth > node.clientWidth + 0.5 && size > minSize && guard < 40) {
+        size = Math.max(minSize, size - 0.5);
+        node.style.fontSize = size.toFixed(2) + "px";
+        guard += 1;
+      }
+      if (node.scrollWidth > node.clientWidth + 0.5) {
+        node.style.fontSize = "";
+        node.classList.add("is-title-wrapped");
+        const card = node.closest(".assignment-card");
+        if (card) card.classList.add("is-title-wrapped");
+      }
+    });
   }
 
   function renderCard(assignment, index) {
@@ -1693,6 +1725,7 @@
     state.fontScale = scale;
     document.documentElement.style.setProperty("--font-scale", String(scale));
     syncFontControls();
+    window.requestAnimationFrame(fitNoteTitles);
     scheduleDesktopRegion();
     if (opts.persist) {
       window.clearTimeout(state.fontSaveTimer);
@@ -2643,7 +2676,10 @@
     if (el.contentMain) {
       el.contentMain.addEventListener("scroll", () => scheduleDesktopRegion(), { passive: true });
     }
-    window.addEventListener("resize", () => scheduleDesktopRegion());
+    window.addEventListener("resize", () => {
+      window.requestAnimationFrame(fitNoteTitles);
+      scheduleDesktopRegion();
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -2664,6 +2700,9 @@
     detectNative();
     window.setTimeout(detectNative, 400);
     window.setTimeout(detectNative, 1200);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => window.requestAnimationFrame(fitNoteTitles)).catch(() => {});
+    }
     scheduleDesktopRegion(true);
     renderWeather();
     loadWeather(false);

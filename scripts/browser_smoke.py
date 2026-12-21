@@ -158,10 +158,18 @@ def main() -> int:
                 page.locator(".assignment-card").filter(has_text="背诵单词").first.wait_for()
                 assert page.locator(".assignment-card").count() >= 3
 
-                # 6b) Ensure the note density check has at least 8 assignments.
-                for index in range(5):
+                # 6b) Ensure the note density check has at least 8 assignments,
+                # including a long title that must auto-shrink instead of ellipsis.
+                seed_titles = [
+                    "寒假阅读清单（推荐书目与读后感要求）",
+                    "密度测试 2",
+                    "密度测试 3",
+                    "密度测试 4",
+                    "密度测试 5",
+                ]
+                for title in seed_titles:
                     seed = json.dumps({
-                        "title": "密度测试 " + str(index + 1),
+                        "title": title,
                         "scope": "all",
                         "content": "用于验证便签一次完整显示 8 张卡片。",
                         "due_date": "2026-12-23",
@@ -218,16 +226,49 @@ def main() -> int:
                         }).length;
                     }"""
                 )
-                full_cards = note_page.evaluate(
+                assert full_cards >= 8, f"便签只完整显示 {full_cards} 张卡片，标准要求至少 8 张"
+                title_fit = note_page.evaluate(
                     """() => {
-                        const main = document.querySelector("#contentMain").getBoundingClientRect();
-                        return [...document.querySelectorAll(".assignment-card")].filter((card) => {
-                            const rect = card.getBoundingClientRect();
-                            return rect.top >= main.top - 1 && rect.bottom <= main.bottom + 1;
-                        }).length;
+                        const node = [...document.querySelectorAll(".card-title")]
+                            .find((item) => item.textContent.includes("寒假阅读清单"));
+                        if (!node) return null;
+                        const style = getComputedStyle(node);
+                        return {
+                            scrollWidth: node.scrollWidth,
+                            clientWidth: node.clientWidth,
+                            fontSize: parseFloat(style.fontSize),
+                            textOverflow: style.textOverflow,
+                            wrapped: node.classList.contains("is-title-wrapped"),
+                        };
                     }"""
                 )
-                assert full_cards >= 8, f"便签只完整显示 {full_cards} 张卡片，标准要求至少 8 张"
+                assert title_fit, "没有找到长标题卡片"
+                assert title_fit["scrollWidth"] <= title_fit["clientWidth"] + 1
+                assert title_fit["fontSize"] < 16
+                assert title_fit["textOverflow"] != "ellipsis"
+                assert not title_fit["wrapped"]
+                top_boxes = note_page.evaluate(
+                    """() => {
+                        const rect = (node) => {
+                            const box = node.getBoundingClientRect();
+                            return {left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width};
+                        };
+                        const cards = [...document.querySelectorAll(".assignment-card")];
+                        return {
+                            clock: rect(document.querySelector("#desktopClock")),
+                            countdown: rect(document.querySelector("#countdownStrip")),
+                            firstCard: rect(cards[0]),
+                            secondCard: rect(cards[1]),
+                            mainTop: document.querySelector("#contentMain").getBoundingClientRect().top,
+                        };
+                    }"""
+                )
+                assert abs(top_boxes["clock"]["width"] - top_boxes["firstCard"]["width"]) <= 1
+                assert abs(top_boxes["countdown"]["width"] - top_boxes["firstCard"]["width"]) <= 1
+                assert abs(top_boxes["clock"]["left"] - top_boxes["firstCard"]["left"]) <= 1
+                assert abs(top_boxes["countdown"]["right"] - top_boxes["secondCard"]["right"]) <= 1
+                assert top_boxes["clock"]["bottom"] < top_boxes["mainTop"]
+                assert top_boxes["countdown"]["bottom"] < top_boxes["mainTop"]
                 assert note_page.locator(".tag-att-count").count() >= 1
                 assert note_page.locator(".tag-att-count").first.is_visible()
                 assert not note_page.locator(".card-attachments").first.is_visible()

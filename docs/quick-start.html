@@ -47,7 +47,7 @@
       font-size: 8.5pt;
       font-weight: 600;
     }
-    .lead { margin-top: 6mm; color: #354641; font-size: 12pt; line-height: 1.7; }
+    .lead { margin-top: 4.5mm; color: #354641; font-size: 11.5pt; line-height: 1.65; }
     .lead strong { color: #1d4e42; }
     .quick-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.2mm; margin-top: 5mm; }
     .quick {
@@ -67,10 +67,10 @@
     }
     .quick b { display: block; color: #1c2b28; font-size: 10.5pt; line-height: 1.35; }
     .quick small { display: block; margin-top: .7mm; color: #6a7872; font-size: 7.8pt; line-height: 1.45; }
-    .board-shot { margin: 4.5mm 0 0; }
+    .board-shot { margin: 3.6mm 0 0; }
     .board-shot img { display: block; width: 100%; height: auto; border: .35mm solid rgba(109, 93, 67, .16); border-radius: 3.4mm; box-shadow: 0 2.2mm 7mm rgba(40, 48, 42, .12); }
     figcaption { margin-top: 2mm; color: #6a7872; font-size: 8pt; line-height: 1.5; text-align: center; }
-    .chips { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 4mm; }
+    .chips { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 3mm; }
     .chips span { padding: 1.4mm 2.8mm; border-radius: 999px; background: rgba(29, 78, 66, .08); color: #1d4e42; font-size: 8.2pt; font-weight: 600; }
     .page-foot {
       margin-top: auto; display: flex; align-items: center; justify-content: space-between;
@@ -119,7 +119,7 @@
     .figure-row figcaption { max-width: 70mm; }
     .short-steps { margin-top: 4mm; }
     .short-steps li { margin-bottom: 1.5mm; font-size: 10.2pt; }
-    .cover-tip { margin-top: 4.5mm; padding: 3.2mm 4mm; border: .35mm solid rgba(29, 78, 66, .18); border-radius: 3.2mm; background: rgba(227, 238, 232, .62); color: #4d645c; font-size: 9.2pt; line-height: 1.65; }
+    .cover-tip { margin-top: 3.2mm; padding: 2.8mm 3.8mm; border: .35mm solid rgba(29, 78, 66, .18); border-radius: 3.2mm; background: rgba(227, 238, 232, .62); color: #4d645c; font-size: 9pt; line-height: 1.6; }
     .cover-tip b { color: #1d4e42; }
 
     .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3.2mm; margin-top: 4.5mm; }
@@ -127,13 +127,13 @@
     .card h3 { color: #1c2b28; font-size: 11.5pt; font-weight: 800; }
     .card p { margin-top: 1.4mm; color: #5f6d67; font-size: 9pt; line-height: 1.62; }
     .card .tagline { display: inline-block; margin-bottom: 1.6mm; padding: 1mm 2.4mm; border-radius: 999px; background: #e3eee8; color: #1d4e42; font-size: 7.5pt; font-weight: 700; letter-spacing: .04em; }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 4mm; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 3mm; }
     .two-col h3 { color: #1c2b28; font-size: 11pt; font-weight: 800; }
     .two-col p, .two-col ul { margin: 1.6mm 0 0; color: #5f6d67; font-size: 9.1pt; line-height: 1.66; }
     .two-col ul { padding-left: 4.5mm; list-style: disc; }
     .two-col li { margin-bottom: .9mm; }
     .contact {
-      margin-top: 3.5mm; padding: 3mm 4mm; border-radius: 3mm;
+      margin-top: 2.8mm; padding: 2.6mm 4mm; border-radius: 3mm;
       background: rgba(29, 78, 66, .07); color: #49605a; font-size: 8.6pt; line-height: 1.62;
       display: flex; align-items: center; gap: 4mm;
     }
@@ -158,8 +158,8 @@
     </div>
 
     <p class="lead">
-      启动后，桌面右侧会出现一个便签小窗，<strong>占右半边屏幕（宽度最多一半、高度贴底）</strong>（4K 300% 大屏约 620×656，1080p 屏幕约 620×1016），
-      <strong>不占满整个屏幕</strong>。作业以<strong>紧凑卡片</strong>贴在窗口里：100% 字号下首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；学生能看到标题、正文摘要（最多 2 行）、科目/层级、截止时间与附件数量；悬停可看全文与发布时间。
+      启动后，桌面右侧会出现一个便签小窗，<strong>占右半边屏幕（宽度最多一半、高度贴底）</strong>（4K 300% 约 620×656，1080p 约 620×1016），
+      <strong>不占满整个屏幕</strong>。顶部日期栏、倒计日栏与下方两列卡片等宽对齐。作业以<strong>紧凑卡片</strong>显示：100% 字号首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；<strong>长标题自动缩小字号完整显示，不用省略号</strong>（极长才回退 2 行、正文收为 1 行）；正文最多 2 行。悬停可看全文与发布时间。
     </p>
 
     <div class="quick-row">
@@ -170,7 +170,7 @@
 
     <figure class="board-shot">
       <img src="screenshots/desktop.png" alt="桌面右侧的班级作业板右半边全高便签小窗">
-      <figcaption>示意图：4K 300% 缩放时，便签小窗约 620×656，位于桌面右侧，占右半边全高；100% 字号下首屏完整显示 8 张紧凑卡片（2 列 × 4 行）；便签内不显示悬浮二维码，工具条贴屏幕底。桌面背景与示例作业为示意内容。</figcaption>
+      <figcaption>示意图：4K 300% 时便签约 620×656，位于右侧、占右半边全高；顶部日期栏/倒计日栏与两列卡片等宽对齐；100% 字号首屏 8 张紧凑卡片，长标题自动缩小完整显示；无悬浮二维码，工具条贴屏幕底。背景与示例作业为示意。</figcaption>
     </figure>
 
     <div class="chips">
@@ -184,17 +184,17 @@
 
     <div class="cover-tip">
       <b>第一次使用：</b>如果 Windows 防火墙弹出提示，请允许访问。安装版可在向导中勾选桌面快捷方式和开机自启；便携版可以双击一次“创建桌面快捷方式.bat”。
-      如果缺少 WebView2，软件会自动用浏览器打开普通窗口，手机上传和记录保存仍然可用。便签模式不再显示左下角悬浮二维码，点工具条“二维码”即可打开（普通窗口左侧仍保留二维码卡片）。
+      缺少 WebView2 时会自动用浏览器打开普通窗口。便签模式不显示悬浮二维码，点工具条“二维码”即可打开（普通窗口左侧保留）。
     </div>
 
     <div class="two-col" style="margin-top:3.5mm">
       <div>
         <h3>桌面便签（默认）</h3>
-        <p>透明小窗放在桌面右侧，宽度最多占逻辑工作区一半，高度贴到工作区底部；4K 300% 约 620×656，1080p 约 620×1016。100% 字号一次完整显示 8 张紧凑卡片（1080p 约 12 张）；115% 约 6 张、130% 约 4 张；作业多时在便签区滚动。</p>
+        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px、高约 59px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。</p>
       </div>
       <div>
         <h3>普通窗口</h3>
-        <p>需要按科目筛选、一次看更多或全屏时，在“设置 → 显示与便签 → 显示方式”切换后重新打开；默认约 1440×900。</p>
+        <p>需要按科目筛选、看完整正文/附件缩略图或全屏时，在“设置 → 显示与便签 → 显示方式”切换后重新打开；默认约 1440×900。</p>
       </div>
     </div>
 
@@ -220,7 +220,7 @@
       <li>选择 <b>单科</b> 或 <b>全科</b>；数学、英语需要选择 <b>A 层</b>、<b>B 层</b> 或 <b>A/B 通用</b>。</li>
       <li>填写标题和内容。<b>截止日期</b>已默认下一个工作日，<b>截止时间</b>默认 <b>07:50</b>，可以按需修改。</li>
       <li>周末和法定节假日会自动顺延；内置 2026–2027 年国务院安排，<b>调休补班的周末也算工作日</b>。</li>
-      <li>需要时添加图片或文件，点 <b>“保存作业”</b>。卡片显示“明天 07:50 截止”等日期+时间；标题单行、正文最多 2 行（悬停看全文；点铅笔或普通窗口看全文与附件）；有附件时左上角显示“文件图标 + 数量”。修改点铅笔，删除点垃圾桶。</li>
+      <li>需要时添加图片或文件，点 <b>“保存作业”</b>。卡片显示“明天 07:50 截止”等日期+时间；<b>长标题自动缩小字号完整显示，不用省略号</b>（极长才回退 2 行小字、正文收为 1 行）；正文最多 2 行（悬停看全文；点铅笔或普通窗口看全文与附件）；有附件时左上角显示“文件图标 + 数量”。修改点铅笔，删除点垃圾桶。</li>
     </ol>
 
     <div class="spacer"></div>
@@ -286,7 +286,7 @@
       <div class="card">
         <span class="tagline">右半边全高</span>
         <h3>窗口大小与位置</h3>
-        <p>占右半边屏幕（宽度最多一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016），最小宽度 480；工具条贴屏幕底。100% 字号一次完整显示 8 张（2 列 × 4 行）；按钮为“紧凑小窗 / 较宽便签”，只调宽度；也可按住左上角纸片或六点拖动柄移动。</p>
+        <p>占右半边（宽最多一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016），最小宽度 480；工具条贴屏幕底。100% 字号完整显示 8 张（2 列 × 4 行）；顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px、高约 59px）；长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行、正文收为 1 行。按钮为“紧凑小窗 / 较宽便签”，只调宽度。</p>
       </div>
       <div class="card">
         <span class="tagline">不被挡住</span>
@@ -303,7 +303,7 @@
     <div class="two-col">
       <div>
         <h3>天气与倒计日</h3>
-        <p>日期时间旁显示天气；留空按 IP 自动定位，也可在“设置 → 显示与便签 → 天气城市”手动填写。断网或失败时天气自动隐藏，不影响使用。倒计日：窗口较窄时右上角只显示最近一项，点工具条图标可管理全部。</p>
+        <p>日期时间旁显示天气；留空按 IP 自动定位，也可填写“天气城市”。断网或失败时自动隐藏。倒计日：顶部倒计日栏与右侧卡片列等宽，默认显示最近一项；点工具条图标管理全部。</p>
         <h3 style="margin-top:3.2mm">作业记录与备份</h3>
         <p>作业、图片和设置都在数据文件夹里（安装版默认在安装目录的 <b>data</b>，便携版在解压目录的 <b>data</b>）。先退出软件，再复制这个文件夹即可备份。</p>
       </div>
@@ -312,9 +312,9 @@
         <p>需要按科目筛选、使用大窗口或全屏时，在“设置 → 显示与便签 → 显示方式”切换到“普通窗口”，退出后重新打开；不受便签宽度上限限制，默认约 1440×900。</p>
         <h3 style="margin-top:3.2mm">常见问题</h3>
         <ul>
-          <li>为什么只看到几项作业？100% 字号下 620×656 完整显示 8 张（2 列 × 4 行，1080p 约 12 张）；115% 约 6 张、130% 约 4 张。在便签区上下滚动，或切到“普通窗口”。</li>
+          <li>为什么只看到几项作业？100% 字号 620×656 显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。在便签区滚动，或切到“普通窗口”。</li>
           <li>二维码纸片不见了？便签模式已收起悬浮二维码；点工具条“二维码”即可打开，普通窗口左侧仍保留。</li>
-          <li>标题/正文被省略、附件只显示数字？紧凑卡片标题单行、正文最多 2 行，悬停可看全文；有附件时左上角显示文件图标 + 数量；点编辑或普通窗口查看全文与附件缩略图。</li>
+          <li>长标题变小/附件只显示数字？长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行小字；正文最多 2 行；附件只显示“文件图标 + 数量”，点编辑或普通窗口看全文与缩略图。</li>
           <li>更新/卸载会删作业吗？不会，安装、更新、卸载和便携升级都会保留 data。</li>
           <li>更多说明见软件目录 README.md 和 docs/教师使用说明.md；反馈入口：<a href="https://support.fire-tnt.cn/class">support.fire-tnt.cn/class</a>。</li>
         </ul>
