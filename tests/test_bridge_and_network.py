@@ -83,21 +83,13 @@ def make_api(tmp_path):
 
 
 def test_dpi_aware_window_fit_against_3840x2160_at_300_percent():
-    from app import _fit_window_to_work_area
+    from app import _fit_note_window_to_work_area, _fit_window_to_work_area
 
-    # 3840x2160 at 300% is a logical ~1280x680 work area.  The old code left
-    # 620x740 untouched, producing a 2220px-tall physical window on a 2160px
-    # display.  Fit must clamp to the logical screen.
-    note = _fit_window_to_work_area(
-        620,
-        740,
-        min_width=480,
-        min_height=300,
-        available_width=1280,
-        available_height=680,
-        max_fraction=0.5,
-    )
-    assert note == (620, 340)
+    # 3840x2160 at 300% is a logical ~1280x680 work area.  The note is a
+    # full-height strip on the right: at most half the width, and the bottom
+    # edge reaches the work-area bottom (24px top margin only), so 620x656.
+    note = _fit_note_window_to_work_area(620, 1280, 680)
+    assert note == (620, 656)
 
     classic = _fit_window_to_work_area(
         1440,
@@ -109,42 +101,33 @@ def test_dpi_aware_window_fit_against_3840x2160_at_300_percent():
     )
     assert classic == (1232, 632)
 
-    # Normal 1080p screens still keep the compact note default.
-    assert _fit_window_to_work_area(
-        620,
-        740,
-        min_width=480,
-        min_height=300,
+    # The classic window keeps the ordinary work-area fit.
+    classic_1080 = _fit_window_to_work_area(
+        1440,
+        900,
+        min_width=900,
+        min_height=620,
         available_width=1920,
         available_height=1040,
-        max_fraction=0.5,
-    ) == (620, 520)
+    )
+    assert classic_1080 == (1440, 900)
+
+    # 1080p: full-height note = 1040 - 24 = 1016; width stays compact.
+    assert _fit_note_window_to_work_area(620, 1920, 1040) == (620, 1016)
 
 
-def test_note_window_half_screen_cap_and_minimums():
-    from app import _fit_window_to_work_area
+def test_note_window_half_width_and_full_height():
+    from app import _fit_note_window_to_work_area
 
-    # A persisted oversized note (e.g. from 1.0.x or "large" preset) is capped.
-    assert _fit_window_to_work_area(
-        1600,
-        1100,
-        min_width=480,
-        min_height=300,
-        available_width=1920,
-        available_height=1040,
-        max_fraction=0.5,
-    ) == (960, 520)
-    # Tiny screens never drop below the explicit minimum (which can override
-    # the half-screen cap only on screens smaller than the supported target).
-    assert _fit_window_to_work_area(
-        620,
-        740,
-        min_width=480,
-        min_height=300,
-        available_width=800,
-        available_height=560,
-        max_fraction=0.5,
-    ) == (480, 300)
+    # A persisted oversized width (e.g. "wide" preset) is capped at half the
+    # work area; height always reaches the bottom (24px top margin only).
+    assert _fit_note_window_to_work_area(1600, 1920, 1040) == (960, 1016)
+    assert _fit_note_window_to_work_area(800, 1280, 680) == (640, 656)
+    # Tiny screens never drop below the explicit width minimum.
+    assert _fit_note_window_to_work_area(620, 800, 560) == (480, 536)
+    # A persisted half-height value from an earlier layout is ignored so the
+    # dock cannot be lifted back into the middle of the screen.
+    assert _fit_note_window_to_work_area(620, 1280, 680) == (620, 656)
 
 
 def test_window_defaults_stay_compact_and_respect_minimums(tmp_path):

@@ -2044,18 +2044,21 @@
     const minHeight = IS_DESKTOP ? MIN_NOTE_WINDOW_HEIGHT : MIN_WINDOW_HEIGHT;
     const availWidth = Number(window.screen.availWidth) || requestedWidth;
     const availHeight = Number(window.screen.availHeight) || requestedHeight;
-    // The desktop note is a side note, never a full-screen window: at most
-    // half of the logical screen in each direction (on 4K@300% that is about
-    // 640×340 CSS px). The classic window keeps the ordinary work-area fit.
-    const maxWidth = IS_DESKTOP
-      ? Math.max(minWidth, Math.floor(availWidth * 0.5))
-      : Math.max(minWidth, availWidth - 48);
-    const maxHeight = IS_DESKTOP
-      ? Math.max(minHeight, Math.floor(availHeight * 0.5))
-      : Math.max(minHeight, availHeight - 48);
+    // The desktop note is a full-height strip on the right side: its width is
+    // capped at half the screen, but its height always reaches the bottom edge
+    // of the work area so the dock stays at the screen bottom (4K@300%:
+    // about 620×656 CSS px).  The classic window keeps ordinary resizing.
+    if (IS_DESKTOP) {
+      const maxWidth = Math.max(minWidth, Math.floor(availWidth * 0.5));
+      const fullHeight = Math.max(minHeight, availHeight - 24);
+      return {
+        width: Math.max(minWidth, Math.min(requestedWidth, maxWidth)),
+        height: fullHeight,
+      };
+    }
     return {
-      width: Math.max(minWidth, Math.min(requestedWidth, maxWidth)),
-      height: Math.max(minHeight, Math.min(requestedHeight, maxHeight)),
+      width: Math.max(minWidth, Math.min(requestedWidth, availWidth - 48)),
+      height: Math.max(minHeight, Math.min(requestedHeight, availHeight - 48)),
     };
   }
 

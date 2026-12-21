@@ -165,9 +165,9 @@ def main() -> int:
 
                 # 8) Desktop sticky-note window: compact right-side panel, no chrome.
                 # 3840×2160 at Windows 300% scaling: logical work area is about
-                # 1280×680. The note is hard-capped to half the screen in each
-                # direction, so it is about 620×340 CSS pixels.
-                note = browser.new_context(viewport={"width": 620, "height": 340})
+                # 1280×680. The note is a full-height right strip: at most half
+                # the width (620) and 656 tall (24px top margin, bottom flush).
+                note = browser.new_context(viewport={"width": 620, "height": 656})
                 note_page = note.new_page()
                 note_page.set_default_timeout(15000)
                 note_page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -179,15 +179,13 @@ def main() -> int:
                 assert not note_page.locator(".sidebar").is_visible()
                 assert note_page.locator(".desktop-clock").is_visible()
                 assert note_page.locator("#desktopDock").is_visible()
-                # The floating QR card is hidden in a half-screen note; the
-                # dock button below still opens the QR dialog.
-                assert not note_page.locator("#desktopQrCard").is_visible()
+                assert note_page.locator("#desktopQrCard").is_visible()
                 assert note_page.locator(".desktop-drag-grip").count() == 1
                 assert note_page.locator("#desktopQr").get_attribute("src").startswith("/api/qr.svg")
                 assert note_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 # Dock is attached to the bottom edge of the note window.
                 dock_box = note_page.locator("#desktopDock").bounding_box()
-                assert dock_box and abs((dock_box["y"] + dock_box["height"]) - 340) <= 1
+                assert dock_box and abs((dock_box["y"] + dock_box["height"]) - 656) <= 1
                 # The modal mask is a gradient, not a black overlay.
                 mask = note_page.evaluate(
                     "getComputedStyle(document.documentElement).getPropertyValue('--mask-gradient')"
@@ -200,7 +198,7 @@ def main() -> int:
                 assert dialog_box
                 assert dialog_box["x"] >= 0 and dialog_box["y"] >= 0
                 assert dialog_box["x"] + dialog_box["width"] <= 620
-                assert dialog_box["y"] + dialog_box["height"] <= 340
+                assert dialog_box["y"] + dialog_box["height"] <= 656
                 assert note_page.locator("#assignmentAuthor").count() == 0
                 assert note_page.locator("#assignmentDueTime").input_value() == "07:50"
                 assert note_page.locator("#assignmentDue").input_value() != ""
@@ -224,7 +222,7 @@ def main() -> int:
                 )
                 note_page.locator("#settingsDialog [data-close-dialog]").first.click()
 
-                note_page.locator("#desktopQrBtn").click()
+                note_page.locator("#desktopQrCard").click()
                 assert note_page.locator("#qrDialog").evaluate("el => el.open")
                 note_page.locator("#qrDialog [data-close-dialog]").first.click()
                 note.close()

@@ -408,7 +408,7 @@
         <!-- 显示与窗口 -->
         <section class="settings-panel" data-settings-panel="display">
           <h3 class="section-title">显示方式</h3>
-          <p class="section-desc">桌面便签：小窗显示在桌面右侧，作业像便利贴一样浮在桌面上，可拖动，最多只占半屏；普通窗口：保留完整的管理界面。切换后请退出并重新打开软件。</p>
+          <p class="section-desc">桌面便签：小窗贴在屏幕右侧，宽度最多占半屏，高度一直贴到屏幕底部，作业像便利贴一样浮在桌面上，可拖动；普通窗口：保留完整的管理界面。切换后请退出并重新打开软件。</p>
           <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
             <button type="button" data-window-mode="desktop">桌面便签</button>
             <button type="button" data-window-mode="classic">普通窗口</button>
@@ -440,7 +440,7 @@
             <div class="settings-divider"></div>
             <h3 class="section-title">窗口大小</h3>
             <p class="section-desc">
-              {% if boot.desktop %}便签会按屏幕自适应，但<strong>最多只占屏幕可用区域的一半</strong>（高 DPI 大屏约 620×340），不会占满屏幕；关闭后会记住所选大小。窗口较矮时左下角二维码卡片会隐藏，仍可从底部“二维码”按钮打开。
+              {% if boot.desktop %}便签只占<strong>右半边屏幕</strong>：宽度最多为屏幕一半，高度始终贴到屏幕底部（顶部留 24px），不会占用左半边；关闭后会记住宽度。4K 300% 大屏约 620×656，1080p 约 620×1016。工具条固定在屏幕底部。
               {% else %}点击按钮切换窗口大小；默认约 1440×900，关闭后会记住。{% endif %}
             </p>
             <div class="chip-actions">

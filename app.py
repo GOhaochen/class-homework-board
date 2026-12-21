@@ -59,7 +59,8 @@ MIN_WINDOW_WIDTH = 900
 MIN_WINDOW_HEIGHT = 620
 MIN_NOTE_WINDOW_WIDTH = 480
 MIN_NOTE_WINDOW_HEIGHT = 300
-NOTE_WINDOW_MAX_FRACTION = 0.5
+NOTE_WINDOW_MAX_WIDTH_FRACTION = 0.5
+NOTE_WINDOW_TOP_MARGIN = 24
 MUTEX_NAME = "Local\\ClassHomeworkBoard_BD1BWG"
 ERROR_ALREADY_EXISTS = 183
 _mutex_handle: Any = None
@@ -332,12 +333,36 @@ def _fit_window_to_work_area(
     )
 
 
+def _fit_note_window_to_work_area(
+    width: int,
+    available_width: int,
+    available_height: int,
+    *,
+    min_width: int = MIN_NOTE_WINDOW_WIDTH,
+    min_height: int = MIN_NOTE_WINDOW_HEIGHT,
+    top_margin: int = NOTE_WINDOW_TOP_MARGIN,
+) -> tuple[int, int]:
+    """Size the right-side note as a full-height strip, at most half as wide.
+
+    The window is positioned with a 24 px top margin; docking at the bottom of
+    the work area means the height itself must consume the *rest* of the
+    screen.  Persisted heights are therefore ignored for the note: shrinking
+    the window would lift the dock away from the bottom again.
+    """
+    width = max(min_width, int(width))
+    max_width = max(min_width, int(int(available_width) * NOTE_WINDOW_MAX_WIDTH_FRACTION))
+    width = min(width, max_width)
+    height = max(min_height, int(available_height) - max(0, int(top_margin)))
+    return width, height
+
+
 def _fit_window_size(
     width: int,
     height: int,
     min_width: int = MIN_WINDOW_WIDTH,
     min_height: int = MIN_WINDOW_HEIGHT,
     max_fraction: float | None = None,
+    note: bool = False,
 ) -> tuple[int, int]:
     """Keep a remembered window inside the current screen's work area.
 
@@ -370,15 +395,24 @@ def _fit_window_size(
             physical_height = max(1, int(ctypes.windll.user32.GetSystemMetrics(1)))
         logical_width = max(1, int(physical_width / scale))
         logical_height = max(1, int(physical_height / scale))
-        width, height = _fit_window_to_work_area(
-            width,
-            height,
-            min_width=min_width,
-            min_height=min_height,
-            available_width=logical_width,
-            available_height=logical_height,
-            max_fraction=max_fraction,
-        )
+        if note:
+            width, height = _fit_note_window_to_work_area(
+                width,
+                logical_width,
+                logical_height,
+                min_width=min_width,
+                min_height=min_height,
+            )
+        else:
+            width, height = _fit_window_to_work_area(
+                width,
+                height,
+                min_width=min_width,
+                min_height=min_height,
+                available_width=logical_width,
+                available_height=logical_height,
+                max_fraction=max_fraction,
+            )
     except Exception:
         LOGGER.debug("读取屏幕可用尺寸失败", exc_info=True)
     return width, height
@@ -387,8 +421,9 @@ def _fit_window_size(
 def _desktop_geometry(store: SettingsStore) -> tuple[int, int]:
     """Compact default size for the right-side floating note panel.
 
-    The note is hard-limited to half the logical work area in both directions
-    so it never fills a 4K@300% screen.  The classic window is not capped.
+    The note is a full-height right-side strip, at most half as wide as the
+    logical work area.  Its bottom edge reaches the bottom of the work area so
+    the dock sits at the screen bottom.
     """
     geometry = store.snapshot().get("note_window", {})
     try:
@@ -401,7 +436,7 @@ def _desktop_geometry(store: SettingsStore) -> tuple[int, int]:
         height,
         MIN_NOTE_WINDOW_WIDTH,
         MIN_NOTE_WINDOW_HEIGHT,
-        max_fraction=NOTE_WINDOW_MAX_FRACTION,
+        note=True,
     )
 
 
@@ -786,7 +821,7 @@ def _run_desktop_window(
 
     window.events.shown += position_once
     window.events.loaded += after_loaded
-    LOGGER.info("打开桌面便签小窗：%s×%s（右侧、透明、无边框、最多半屏）", width, height)
+    LOGGER.info("打开桌面便签小窗：%s×%s（右侧半屏宽、高度贴底、透明、无边框）", width, height)
     webview.start()
     LOGGER.info("桌面便签窗口已关闭。")
     return 0

@@ -3004,10 +3004,9 @@
   }
 }
 
-/* The note window is capped to half the screen (about 620×340 CSS px on a
-   3840×2160 display at 300%).  In that short mode the floating QR card would
-   leave almost no room for homework, so it is hidden; the dock's QR button
-   still opens the same dialog. */
+/* Guard for extremely short windows (not the normal 620×656 right-side
+   strip).  In that edge case the floating QR card would leave almost no room
+   for homework, so it is hidden; the dock's QR button still opens the dialog. */
 @media (max-height: 420px) {
   .desktop-page .app-shell {
     padding-top: 5.25rem;
