@@ -47,7 +47,7 @@
       font-size: 8.5pt;
       font-weight: 600;
     }
-    .lead { margin-top: 4.5mm; color: #354641; font-size: 11.5pt; line-height: 1.65; }
+    .lead { margin-top: 3.4mm; color: #354641; font-size: 11pt; line-height: 1.58; }
     .lead strong { color: #1d4e42; }
     .quick-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.2mm; margin-top: 5mm; }
     .quick {
@@ -67,10 +67,10 @@
     }
     .quick b { display: block; color: #1c2b28; font-size: 10.5pt; line-height: 1.35; }
     .quick small { display: block; margin-top: .7mm; color: #6a7872; font-size: 7.8pt; line-height: 1.45; }
-    .board-shot { margin: 3.6mm 0 0; }
+    .board-shot { margin: 2.8mm 0 0; }
     .board-shot img { display: block; width: 100%; height: auto; border: .35mm solid rgba(109, 93, 67, .16); border-radius: 3.4mm; box-shadow: 0 2.2mm 7mm rgba(40, 48, 42, .12); }
     figcaption { margin-top: 2mm; color: #6a7872; font-size: 8pt; line-height: 1.5; text-align: center; }
-    .chips { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 3mm; }
+    .chips { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 2.2mm; }
     .chips span { padding: 1.4mm 2.8mm; border-radius: 999px; background: rgba(29, 78, 66, .08); color: #1d4e42; font-size: 8.2pt; font-weight: 600; }
     .page-foot {
       margin-top: auto; display: flex; align-items: center; justify-content: space-between;
@@ -119,17 +119,17 @@
     .figure-row figcaption { max-width: 70mm; }
     .short-steps { margin-top: 4mm; }
     .short-steps li { margin-bottom: 1.5mm; font-size: 10.2pt; }
-    .cover-tip { margin-top: 3.2mm; padding: 2.8mm 3.8mm; border: .35mm solid rgba(29, 78, 66, .18); border-radius: 3.2mm; background: rgba(227, 238, 232, .62); color: #4d645c; font-size: 9pt; line-height: 1.6; }
+    .cover-tip { margin-top: 2.4mm; padding: 2.2mm 3.6mm; border: .35mm solid rgba(29, 78, 66, .18); border-radius: 3.2mm; background: rgba(227, 238, 232, .62); color: #4d645c; font-size: 9pt; line-height: 1.6; }
     .cover-tip b { color: #1d4e42; }
 
-    .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3.2mm; margin-top: 4.5mm; }
-    .card { padding: 3.6mm 4mm; border: .35mm solid rgba(109, 93, 67, .15); border-radius: 3.4mm; background: rgba(255, 253, 248, .84); }
+    .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2.2mm; margin-top: 3mm; }
+    .card { padding: 2.9mm 3.6mm; border: .35mm solid rgba(109, 93, 67, .15); border-radius: 3.4mm; background: rgba(255, 253, 248, .84); }
     .card h3 { color: #1c2b28; font-size: 11.5pt; font-weight: 800; }
-    .card p { margin-top: 1.4mm; color: #5f6d67; font-size: 9pt; line-height: 1.62; }
+    .card p { margin-top: 1.1mm; color: #5f6d67; font-size: 8.8pt; line-height: 1.55; }
     .card .tagline { display: inline-block; margin-bottom: 1.6mm; padding: 1mm 2.4mm; border-radius: 999px; background: #e3eee8; color: #1d4e42; font-size: 7.5pt; font-weight: 700; letter-spacing: .04em; }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 3mm; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 2mm; }
     .two-col h3 { color: #1c2b28; font-size: 11pt; font-weight: 800; }
-    .two-col p, .two-col ul { margin: 1.6mm 0 0; color: #5f6d67; font-size: 9.1pt; line-height: 1.66; }
+    .two-col p, .two-col ul { margin: 1.2mm 0 0; color: #5f6d67; font-size: 8.8pt; line-height: 1.56; }
     .two-col ul { padding-left: 4.5mm; list-style: disc; }
     .two-col li { margin-bottom: .9mm; }
     .guide-figs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.5mm; margin-top: 4mm; }
@@ -163,7 +163,7 @@
 
     <p class="lead">
       启动后，桌面右侧会出现一个便签小窗，<strong>占右半边屏幕（宽度最多一半、高度贴底）</strong>（4K 300% 约 620×656，1080p 约 620×1016），
-      <strong>不占满整个屏幕</strong>。顶部日期栏（class+时间一行、日期+天气一行）与倒计日栏和下方两列卡片等宽对齐；界面<strong>扁平化、无阴影</strong>。作业以<strong>紧凑卡片</strong>显示：100% 字号首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；<strong>长标题自动缩小字号完整显示，不用省略号</strong>（极长才回退 2 行、正文收为 1 行）；正文最多 2 行。首次启动自动弹出 4 步<strong>新手引导</strong>。
+      <strong>不占满整个屏幕</strong>。顶部日期栏（class+时间一行、日期+天气一行）与倒计日栏和下方两列卡片等宽对齐；界面<strong>扁平化、无阴影</strong>。作业以<strong>紧凑卡片</strong>显示：100% 字号首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；<strong>长标题自动缩小字号完整显示，不用省略号</strong>；正文最多 2 行。首次启动自动弹出 4 步<strong>新手引导</strong>。
     </p>
 
     <div class="quick-row">
@@ -194,7 +194,7 @@
     <div class="two-col" style="margin-top:3.5mm">
       <div>
         <h3>桌面便签（默认）</h3>
-        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px；日期栏约 62px 高、倒计日栏约 59px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张、90% 更多。</p>
+        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px；日期栏约 62px、倒计日栏约 59px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。</p>
       </div>
       <div>
         <h3>普通窗口</h3>
@@ -316,14 +316,13 @@
         <p>需要按科目筛选、使用大窗口或全屏时，在“设置 → 显示与便签 → 显示方式”切换到“普通窗口”，退出后重新打开；不受便签宽度上限限制，默认约 1440×900。</p>
         <h3 style="margin-top:3.2mm">常见问题</h3>
         <ul>
-          <li>为什么只看到几项作业？100% 字号 620×656 显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。在便签区滚动，或切到“普通窗口”。</li>
+          <li>为什么只看到几项作业？100% 字号 620×656 显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张；滚动或切“普通窗口”。</li>
           <li>二维码纸片不见了？便签模式已收起悬浮二维码；点工具条“二维码”即可打开，普通窗口左侧仍保留。</li>
-          <li>长标题变小/附件只显示数字？长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行小字；正文最多 2 行；附件只显示“文件图标 + 数量”，点编辑或普通窗口看全文与缩略图。</li>
-          <li>怎么编辑/删除/锁定？便签里点卡片直接编辑；右下角锁按钮锁定后不可编辑/删除；删除在编辑窗口左下角“删除作业”。普通窗口保留编辑/删除按钮和锁按钮。</li>
-          <li>全科通用预设会把作业发到所有科目吗？不会；它只表示各科都能点选，不改变发布范围；只有发布范围选“全科”才发到所有科目。</li>
-          <li>第一次打开的引导是什么？4 步新手引导，关闭后不再自动出现；空状态可点“新手引导”重开。切换宽度时窗口自动重启属正常（约 1–3 秒）。</li>
-          <li>更新/卸载会删作业吗？不会，安装、更新、卸载和便携升级都会保留 data。</li>
-          <li>更多说明见软件目录 README.md 和 docs/教师使用说明.md；反馈入口：<a href="https://support.fire-tnt.cn/class">support.fire-tnt.cn/class</a>。</li>
+          <li>长标题变小/附件只显示数字？标题自动缩小完整显示（不用省略号），极长回退 2 行；附件只显示“文件图标 + 数量”，点卡片看详情。</li>
+          <li>怎么编辑/删除/锁定？点卡片编辑；右下角锁按钮锁定后不可编辑/删除；删除在编辑窗左下角“删除作业”；普通窗口也有锁和编辑/删除。</li>
+          <li>全科通用预设会发到所有科目吗？不会；它只让各科都能点选，不改变发布范围；选“全科”才发全部科目。</li>
+          <li>更新/卸载会删作业吗？不会，安装、更新、卸载和便携升级都保留 data。切换宽度自动重启（约 1–3 秒）属正常。</li>
+          <li>更多见 README.md 与 docs/教师使用说明.md；反馈入口：<a href="https://support.fire-tnt.cn/class">support.fire-tnt.cn/class</a>。</li>
         </ul>
       </div>
     </div>
