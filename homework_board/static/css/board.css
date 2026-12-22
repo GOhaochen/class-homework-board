@@ -2212,6 +2212,223 @@
   }
 }
 
+
+/* Card lock + empty-state actions ------------------------------------- */
+.card-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .22rem;
+  min-height: 1.7rem;
+  padding: .18rem .42rem;
+  border: 1px solid rgba(109, 93, 67, .16);
+  border-radius: .42rem;
+  background: rgba(255, 255, 255, .42);
+  color: var(--muted);
+  font-size: .67rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.card-lock:hover {
+  border-color: rgba(29, 78, 66, .28);
+  background: rgba(255, 255, 255, .78);
+  color: var(--brand);
+}
+
+.card-lock.is-locked {
+  border-color: rgba(29, 78, 66, .34);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.card-lock .icon {
+  width: .82rem;
+  height: .82rem;
+}
+
+.card-action:disabled {
+  opacity: .38;
+  cursor: not-allowed;
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  margin-top: 1.15rem;
+}
+
+.empty-state .empty-actions .btn {
+  margin-top: 0;
+}
+
+/* Onboarding guide ---------------------------------------------------- */
+.modal-guide .guide-card {
+  width: min(43rem, 94vw);
+}
+
+.guide-body {
+  padding-bottom: .9rem;
+}
+
+.guide-step {
+  display: none;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.guide-step.is-active {
+  display: flex;
+}
+
+.guide-step-badge {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: .85rem;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.guide-step-badge .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.guide-step-copy {
+  min-width: 0;
+}
+
+.guide-step-copy h3 {
+  color: var(--ink);
+  font-size: 1.18rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.guide-step-copy p {
+  margin-top: .45rem;
+  color: var(--ink-soft);
+  font-size: .93rem;
+  line-height: 1.72;
+}
+
+.guide-step-copy ul {
+  display: grid;
+  gap: .35rem;
+  margin-top: .65rem;
+  padding-left: 1.1rem;
+  list-style: disc;
+  color: var(--muted);
+  font-size: .86rem;
+  line-height: 1.65;
+}
+
+.guide-step-copy li::marker {
+  color: var(--gold);
+}
+
+.guide-dots {
+  display: flex;
+  justify-content: center;
+  gap: .38rem;
+  margin-top: 1rem;
+}
+
+.guide-dot {
+  width: .42rem;
+  height: .42rem;
+  border-radius: 999px;
+  background: rgba(29, 78, 66, .18);
+  transition: width .16s ease, background-color .16s ease;
+}
+
+.guide-dot.is-active {
+  width: 1.15rem;
+  background: var(--brand);
+}
+
+.guide-foot {
+  justify-content: flex-start;
+  gap: .55rem;
+}
+
+.guide-progress {
+  color: var(--muted);
+  font-size: .76rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  min-width: 2.6rem;
+}
+
+.guide-foot-spacer {
+  flex: 1 1 auto;
+}
+
+.assignment-delete-btn {
+  margin-right: auto;
+}
+
+/* Flat surfaces: remove decorative shadows (user feedback: blurry/heavy
+   shadows on the transparent note window). Focus rings stay via outline and
+   input box-shadow. */
+.brand-mark,
+.btn,
+.btn-primary,
+.btn-soft,
+.btn-danger,
+.icon-btn,
+.card-action,
+.assignment-card,
+.assignment-card:hover,
+.countdown-card,
+.countdown-card:hover,
+.upload-card,
+.topbar,
+.modal-card,
+.empty-state,
+.preset-row,
+.preset-form-card,
+.countdown-form-card,
+.network-summary,
+.toast,
+.image-lightbox-panel,
+.lightbox-panel,
+.lightbox-backdrop + * {
+  box-shadow: none !important;
+}
+
+.desktop-page .desktop-clock,
+.desktop-page .desktop-clock::before,
+.desktop-page .desktop-clock-icon,
+.desktop-page .desktop-qr-card,
+.desktop-page .desktop-dock,
+.desktop-page .desktop-dock-btn,
+.desktop-page .empty-state,
+.desktop-page .empty-state::before,
+.desktop-page .assignment-card,
+.desktop-page .assignment-card::before,
+.desktop-page .assignment-card:hover,
+.desktop-page .countdown-card,
+.desktop-page .countdown-card:hover,
+.desktop-page .countdown-icon,
+.desktop-page .modal-card,
+.desktop-page .toast,
+.desktop-page .loading-grid,
+.desktop-page .offline-banner,
+.desktop-page .card-action,
+.desktop-page .card-lock {
+  box-shadow: none !important;
+}
+
 /* =====================================================================
    Desktop sticky-note layer (the default Windows mode)
    ===================================================================== */
@@ -2367,12 +2584,23 @@
 
 .desktop-clock-main {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
-  gap: .08rem;
+  gap: .06rem;
+}
+
+.desktop-clock-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .45rem;
+  min-width: 0;
 }
 
 .desktop-class-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--ink-soft);
   font-size: .86rem;
@@ -2382,7 +2610,16 @@
   white-space: nowrap;
 }
 
+.desktop-date-row {
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
 .desktop-date {
+  flex: 0 0 auto;
   color: var(--muted);
   font-size: .74rem;
   font-weight: 600;
@@ -2391,6 +2628,8 @@
 }
 
 .desktop-weather {
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   color: var(--ink-soft);
@@ -2794,8 +3033,39 @@
 }
 
 .desktop-page .card-actions {
-  gap: 0;
-  margin: 0;
+  display: none;
+}
+
+.desktop-page .card-lock {
+  min-height: 1.35rem;
+  padding: .08rem .34rem;
+  border-radius: .38rem;
+  background: rgba(255, 255, 255, .55);
+  font-size: .62rem;
+}
+
+.desktop-page .card-lock span {
+  display: none;
+}
+
+.desktop-page .card-lock .icon {
+  width: .84rem;
+  height: .84rem;
+}
+
+.desktop-page .card-lock.is-locked {
+  border-color: rgba(29, 78, 66, .3);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.desktop-page .assignment-card {
+  cursor: pointer;
+}
+
+.desktop-page .assignment-card.is-locked {
+  cursor: default;
+  border-color: rgba(29, 78, 66, .34);
 }
 
 .desktop-page .card-action {
@@ -2906,6 +3176,37 @@
 
 .desktop-page .empty-state .btn {
   margin-top: 1.2rem;
+}
+
+.desktop-page .empty-state .empty-actions {
+  margin-top: 1.2rem;
+}
+
+.desktop-page .empty-state .empty-actions .btn {
+  margin-top: 0;
+}
+
+.desktop-page .modal-guide .guide-card {
+  max-height: 92vh;
+}
+
+.desktop-page .guide-step-badge {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.desktop-page .guide-step-copy h3 {
+  font-size: 1.06rem;
+}
+
+.desktop-page .guide-step-copy p {
+  font-size: .86rem;
+  line-height: 1.62;
+}
+
+.desktop-page .guide-step-copy ul {
+  font-size: .8rem;
+  line-height: 1.55;
 }
 
 .desktop-page .loading-grid {

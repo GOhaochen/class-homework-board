@@ -26,6 +26,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "port": 5080,
     "class_name": "",
     "weather_city": "",
+    "onboarding_seen": False,
     "window": {"width": 1440, "height": 900},
     "note_window": {"width": 620, "height": 740},
 }
@@ -99,6 +100,8 @@ class SettingsStore:
             data["port"] = 5080
         if data.get("window_mode") not in {"desktop", "classic"}:
             data["window_mode"] = "desktop"
+        if not isinstance(data.get("onboarding_seen"), bool):
+            data["onboarding_seen"] = False
         weather_city = data.get("weather_city", "")
         data["weather_city"] = (
             weather_city.strip()[:40] if isinstance(weather_city, str) else ""

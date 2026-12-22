@@ -35,7 +35,7 @@
     <div class="topbar-actions">
       <button class="btn btn-primary btn-add" id="addAssignmentBtn" type="button">
         <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
-        <span>添加作业</span>
+        <span>记作业</span>
       </button>
       <button class="btn btn-ghost" id="countdownBtn" type="button">
         <svg class="icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>
@@ -119,11 +119,17 @@
           </div>
           <p class="empty-kicker" id="emptyKicker">开始记录</p>
           <h3 id="emptyTitle">还没有作业记录</h3>
-          <p id="emptyText">点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。</p>
-          <button class="btn btn-primary btn-lg" id="emptyAddBtn" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
-            <span>添加第一项作业</span>
-          </button>
+          <p id="emptyText">点击“记作业”，或看一遍“新手引导”；也可以让老师用手机扫码上传，作业会立刻出现在屏幕上。</p>
+          <div class="empty-actions">
+            <button class="btn btn-primary btn-lg" id="emptyAddBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
+              <span>记第一条作业</span>
+            </button>
+            <button class="btn btn-soft btn-lg" id="emptyGuideBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+              <span>新手引导</span>
+            </button>
+          </div>
         </section>
       </div>
     </main>
@@ -135,12 +141,14 @@
   <div class="desktop-clock pywebview-drag-region" id="desktopClock" data-desktop-keep aria-label="日期与时间" title="按住拖动便签窗口">
     <img class="desktop-clock-icon" src="{{ url_for('static', filename='img/app-icon-512.png') }}?v={{ boot.version }}" alt="" aria-hidden="true">
     <div class="desktop-clock-main">
-      <strong class="desktop-class-name" id="desktopClassName">{{ boot.class_name or '班级作业板' }}</strong>
-      <span class="desktop-date" id="desktopDateText">正在读取日期</span>
-    </div>
-    <div class="desktop-time-wrap">
-      <span class="desktop-time" id="desktopTimeText">--:--:--</span>
-      <span class="desktop-weather" id="desktopWeather" hidden></span>
+      <div class="desktop-clock-head">
+        <strong class="desktop-class-name" id="desktopClassName">{{ boot.class_name or '班级作业板' }}</strong>
+        <span class="desktop-time" id="desktopTimeText">--:--:--</span>
+      </div>
+      <div class="desktop-date-row">
+        <span class="desktop-date" id="desktopDateText">正在读取日期</span>
+        <span class="desktop-weather" id="desktopWeather" hidden></span>
+      </div>
     </div>
   </div>
 
@@ -159,7 +167,7 @@
     <span class="desktop-drag-grip pywebview-drag-region" title="按住拖动便签窗口" aria-label="拖动便签窗口"></span>
     <button class="desktop-dock-btn is-primary" id="desktopAddBtn" type="button">
       <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
-      <span>写便签</span>
+      <span>记作业</span>
     </button>
     <span class="desktop-dock-sep" aria-hidden="true"></span>
     <button class="desktop-dock-btn" id="desktopQrBtn" type="button" title="显示手机上传二维码">
@@ -190,8 +198,8 @@
   <form class="modal-card assignment-form-card" id="assignmentForm" novalidate>
     <header class="modal-head">
       <div>
-        <p class="eyebrow" id="assignmentEyebrow">发布作业</p>
-        <h2 id="assignmentDialogTitle">添加作业</h2>
+        <p class="eyebrow" id="assignmentEyebrow">新建</p>
+        <h2 id="assignmentDialogTitle">记作业</h2>
         <p class="modal-sub" id="assignmentDialogSub">选择预设或直接填写，保存后会立即显示在白板上。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="assignmentDialog" aria-label="关闭">
@@ -203,7 +211,7 @@
       <section class="preset-panel" id="assignmentPresetPanel">
         <div class="section-label-row">
           <span class="field-label">从预设快速开始</span>
-          <span class="field-note">可在“设置 → 预设作业”中修改</span>
+          <span class="field-note">全科通用预设不改变发布范围</span>
         </div>
         <div class="preset-chips" id="assignmentPresets"></div>
       </section>
@@ -215,7 +223,7 @@
             <button type="button" data-scope="subject">单科</button>
             <button type="button" data-scope="all">全科</button>
           </div>
-          <p class="field-hint" id="scopeHelp">只显示在所选科目；全科作业会出现在每个科目里。</p>
+          <p class="field-hint" id="scopeHelp">单科只显示在所选科目；全科作业会出现在每个科目里。预设的“全科通用”只是各科都能选用，不会改变这里的选择。</p>
         </div>
         <div class="field" id="assignmentLevelField" hidden>
           <span class="field-label">层级 <span class="req">*</span></span>
@@ -273,6 +281,7 @@
     </div>
 
     <footer class="modal-foot">
+      <button class="btn btn-danger-ghost assignment-delete-btn" type="button" id="assignmentDeleteBtn" hidden>删除作业</button>
       <button class="btn btn-ghost" type="button" data-close-dialog="assignmentDialog">取消</button>
       <button class="btn btn-primary" type="button" id="assignmentSaveBtn">保存作业</button>
     </footer>
@@ -366,6 +375,82 @@
   </div>
 </dialog>
 
+<!-- 新手引导 -->
+<dialog class="modal modal-guide" id="guideDialog" aria-labelledby="guideDialogTitle">
+  <div class="modal-card guide-card">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow">新手引导</p>
+        <h2 id="guideDialogTitle">三分钟用好班级作业板</h2>
+        <p class="modal-sub">第一次使用先看一遍；以后在“还没有作业”页面点“新手引导”可重新打开。</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="guideDialog" aria-label="关闭引导">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+    <div class="modal-body guide-body">
+      <section class="guide-step is-active" data-guide-step="0">
+        <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-plus"></use></svg></div>
+        <div class="guide-step-copy">
+          <h3>先“记作业”</h3>
+          <p>点底部工具条的 <strong>记作业</strong>（普通窗口是右上角），填标题、发布范围和截止日期。截止默认是下一个工作日 07:50，可随时改。</p>
+          <ul>
+            <li>“<strong>全科通用</strong>”预设任何科目都能点，<strong>不会改变发布范围</strong>；只有“发布范围”选“全科”才发到所有科目。</li>
+            <li>“单科”预设会顺便选好科目和层级。</li>
+          </ul>
+        </div>
+      </section>
+      <section class="guide-step" data-guide-step="1">
+        <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-pencil"></use></svg></div>
+        <div class="guide-step-copy">
+          <h3>卡片点一下就能改</h3>
+          <p>在桌面便签里，<strong>直接点卡片</strong>打开编辑；右下角的<strong>锁</strong>可以锁定这张卡片。</p>
+          <ul>
+            <li>锁定后，卡片不能编辑、不能删除；再点一下锁图标即可解锁。</li>
+            <li>删除在编辑窗口左下角的“删除作业”。</li>
+            <li>正文最多显示两行，有附件时显示“文件图标 + 数量”，看全文/缩略图请点卡片编辑。</li>
+          </ul>
+        </div>
+      </section>
+      <section class="guide-step" data-guide-step="2">
+        <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-qr"></use></svg></div>
+        <div class="guide-step-copy">
+          <h3>手机扫码上传</h3>
+          <p>点底部工具条或设置里的 <strong>二维码</strong>，手机连同一个 Wi‑Fi 扫码，就能在浏览器里填写、拍照并发布；学生不用安装 App。</p>
+          <ul>
+            <li>手机连不上时，先在设置 → 网络与数据里点“允许手机访问”。</li>
+            <li>作业保存后会立刻出现在桌面便签里。</li>
+          </ul>
+        </div>
+      </section>
+      <section class="guide-step" data-guide-step="3">
+        <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-sliders"></use></svg></div>
+        <div class="guide-step-copy">
+          <h3>工具栏与个性化</h3>
+          <ul>
+            <li>按住顶部日期纸片或工具条最左侧的六点拖动柄，可以移动便签窗口。</li>
+            <li>底部工具条从左到右：记作业、二维码、倒计日、设置、退出。工具条固定在屏幕底部。</li>
+            <li>设置里可调字号（90% / 100% / 115% / 130%）、便签宽度、天气城市、预设、倒计日、开机自启等；反馈与支持在设置左侧最下方。</li>
+          </ul>
+        </div>
+      </section>
+      <div class="guide-dots" id="guideDots" aria-hidden="true">
+        <span class="guide-dot is-active"></span>
+        <span class="guide-dot"></span>
+        <span class="guide-dot"></span>
+        <span class="guide-dot"></span>
+      </div>
+    </div>
+    <footer class="modal-foot guide-foot">
+      <span class="guide-progress" id="guideProgress">1 / 4</span>
+      <button class="btn btn-ghost" id="guidePrevBtn" type="button">上一步</button>
+      <span class="guide-foot-spacer"></span>
+      <button class="btn btn-primary" id="guideNextBtn" type="button">下一步</button>
+      <button class="btn btn-primary" id="guideDoneBtn" type="button" hidden>开始使用</button>
+    </footer>
+  </div>
+</dialog>
+
 <!-- 设置 -->
 <dialog class="modal modal-settings" id="settingsDialog" aria-labelledby="settingsDialogTitle">
   <div class="modal-card settings-card">
@@ -430,10 +515,10 @@
           </div>
           <input class="range-input" id="fontScaleRange" type="range" min="80" max="160" step="5" value="100" aria-label="字号百分比">
           <div class="font-presets" id="fontPresets" role="group" aria-label="常用字号">
+            <button type="button" data-font-scale="0.9">小字 90%</button>
             <button type="button" data-font-scale="1">标准 100%</button>
             <button type="button" data-font-scale="1.15">大字 115%</button>
             <button type="button" data-font-scale="1.3">特大 130%</button>
-            <button type="button" data-font-scale="1.45">超大 145%</button>
           </div>
 
           <div class="window-size-section">
@@ -505,8 +590,8 @@
         <section class="settings-panel" data-settings-panel="presets" hidden>
           <h3 class="section-title">预设作业</h3>
           <p class="section-desc">
-            预设相当于“快捷作业”。<strong>全科</strong>预设会发布到全部科目；<strong>单科</strong>预设只发布到所选科目。
-            例如“练习册”“伴你学”可以设为全科，“背诵单词”可以设为英语。
+            预设相当于“快捷作业”。“<strong>全科通用</strong>”表示这个预设在任何科目录入时都能点选，<strong>不会改变本次发布范围</strong>；“<strong>单科</strong>”预设会同时选定科目和层级。
+            例如“练习册”“伴你学”可以设为全科通用，“背诵单词”可以设为英语。
           </p>
           <div class="preset-form-card">
             <div class="form-grid form-grid-2">
@@ -518,7 +603,7 @@
                 <label class="field-label" for="presetScopeSelect">范围</label>
                 <select class="text-input" id="presetScopeSelect">
                   <option value="subject">单科</option>
-                  <option value="all">全科</option>
+                  <option value="all">全科通用（各科都可选用）</option>
                 </select>
               </div>
               <div class="field" id="presetSubjectField">
@@ -607,7 +692,7 @@
             </div>
           </div>
           <p class="section-desc">
-            为高中教室的电子白板而做：老师可以直接在电脑上添加作业，也可以用手机扫码上传。
+            为高中教室的电子白板而做：老师可以直接在电脑上记作业，也可以用手机扫码上传。
             所有作业记录都保存在本机，重新打开软件后仍然会显示。
           </p>
           <div class="about-author">
@@ -626,10 +711,6 @@
               <span class="mini-label">版本</span>
               <strong id="aboutVersionInline">{{ boot.version }}</strong>
             </div>
-            <a class="about-item about-item-link" href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener">
-              <span class="mini-label">反馈与支持</span>
-              <strong>遇到问题 / 提个建议 ↗</strong>
-            </a>
           </div>
           <div class="license-box">
             <strong>自由软件，开放源代码</strong>

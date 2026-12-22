@@ -74,7 +74,7 @@ def main() -> int:
             base = f"http://127.0.0.1:{port}"
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
-                desktop = browser.new_context(viewport={"width": 1920, "height": 1080})
+                desktop = browser.new_context(viewport={"width": 1920, "height": 1080}, reduced_motion="reduce")
                 page = desktop.new_page()
                 page.set_default_timeout(15000)
                 errors: list[str] = []
@@ -82,18 +82,49 @@ def main() -> int:
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
 
                 page.goto(base + "/", wait_until="networkidle")
-                page.wait_for_timeout(500)
+                # First run: onboarding opens automatically.
+                page.wait_for_function("document.querySelector('#guideDialog')?.open === true")
+                assert page.locator(".guide-step.is-active").count() == 1
+                assert page.locator("#guideProgress").inner_text() == "1 / 4"
+                page.locator("#guideNextBtn").click()
+                page.wait_for_timeout(120)
+                assert page.locator("#guideProgress").inner_text() == "2 / 4"
+                page.locator("#guideNextBtn").click()
+                page.locator("#guideNextBtn").click()
+                page.wait_for_timeout(120)
+                assert page.locator("#guideProgress").inner_text() == "4 / 4"
+                assert page.locator("#guideDoneBtn").is_visible()
+                page.locator("#guideDoneBtn").click()
+                page.wait_for_timeout(600)
+                assert not page.locator("#guideDialog").evaluate("el => el.open")
+
                 assert page.locator(".nav-item").count() == 10
                 assert page.locator(".empty-state").is_visible()
+                assert page.locator("#emptyGuideBtn").is_visible()
+                page.locator("#emptyGuideBtn").click()
+                page.wait_for_timeout(250)
+                assert page.locator("#guideDialog").evaluate("el => el.open")
+                page.locator("#guideDialog [data-close-dialog]").click()
+                page.wait_for_timeout(350)
+                assert not page.locator("#guideDialog").evaluate("el => el.open")
 
                 # 1) Add an all-subject homework with an image attachment.
                 page.locator("#addAssignmentBtn").click()
+                # A 全科通用 preset must be usable for any subject and must not
+                # switch the publish scope; only the scope control does that.
                 page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").first.click()
+                assert page.locator("#assignmentScope .is-active").inner_text() == "单科"
+                assert page.locator("#assignmentTitle").input_value() == "练习册"
+                page.locator("#assignmentScope [data-scope='all']").click()
+                page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").first.click()
+                assert page.locator("#assignmentScope .is-active").inner_text() == "全科"
                 page.locator("#assignmentContent").fill("P12 第 1—5 题")
                 page.locator("#assignmentFilesInput").set_input_files(str(ROOT / "assets" / "app-icon.png"))
                 page.locator("#assignmentSaveBtn").click()
                 page.locator(".assignment-card").filter(has_text="练习册").first.wait_for()
-                assert page.locator(".assignment-card").filter(has_text="练习册").first.locator(".att-thumb").count() == 1
+                attachment_card = page.locator(".assignment-card").filter(has_text="练习册").first
+                attachment_card.locator(".att-thumb").wait_for()
+                assert attachment_card.locator(".att-thumb").count() == 1
 
                 # 2) Add a math A-level homework and verify the A/B filter.
                 page.locator("#addAssignmentBtn").click()
@@ -116,8 +147,17 @@ def main() -> int:
                 page.locator(".countdown-card").filter(has_text="期末考试").first.wait_for()
                 page.locator("#countdownDialog [data-close-dialog]").first.click()
 
-                # 4) Settings: change font size and verify it takes effect.
+                # 4) Settings: recommended font presets (90/100/115/130, no 145).
                 page.locator("#settingsBtn").click()
+                assert page.locator("#fontPresets button").all_inner_texts() == [
+                    "小字 90%", "标准 100%", "大字 115%", "特大 130%"
+                ]
+                page.locator('#fontPresets [data-font-scale="0.9"]').click()
+                page.wait_for_timeout(120)
+                assert page.locator("#fontScaleReadout").inner_text() == "90%"
+                page.locator('#fontPresets [data-font-scale="1"]').click()
+                page.wait_for_timeout(120)
+                assert page.locator("#fontScaleReadout").inner_text() == "100%"
                 page.locator("#fontIncreaseBtn").click()
                 page.locator("#fontIncreaseBtn").click()
                 page.wait_for_timeout(150)
@@ -143,6 +183,7 @@ def main() -> int:
                     device_scale_factor=2,
                     is_mobile=True,
                     has_touch=True,
+                    reduced_motion="reduce",
                 )
                 phone_page = phone.new_page()
                 phone_page.set_default_timeout(15000)
@@ -186,7 +227,7 @@ def main() -> int:
 
                 # 7) Narrow desktop viewport must not cause horizontal overflow.
                 desktop.close()
-                narrow = browser.new_context(viewport={"width": 1366, "height": 768})
+                narrow = browser.new_context(viewport={"width": 1366, "height": 768}, reduced_motion="reduce")
                 narrow_page = narrow.new_page()
                 narrow_page.goto(base + "/", wait_until="networkidle")
                 narrow_page.wait_for_timeout(400)
@@ -199,7 +240,7 @@ def main() -> int:
                 # 3840×2160 at Windows 300% scaling: logical work area is about
                 # 1280×680. The note is a full-height right strip: at most half
                 # the width (620) and 656 tall (24px top margin, bottom flush).
-                note = browser.new_context(viewport={"width": 620, "height": 656})
+                note = browser.new_context(viewport={"width": 620, "height": 656}, reduced_motion="reduce")
                 note_page = note.new_page()
                 note_page.set_default_timeout(15000)
                 note_page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -207,6 +248,7 @@ def main() -> int:
                 note_page.goto(base + "/desktop", wait_until="networkidle")
                 note_page.wait_for_timeout(400)
                 assert note_page.locator(".desktop-page").count() == 1
+                assert not note_page.locator("#guideDialog").evaluate("el => el.open")
                 assert not note_page.locator(".topbar").is_visible()
                 assert not note_page.locator(".sidebar").is_visible()
                 assert note_page.locator(".desktop-clock").is_visible()
@@ -272,6 +314,46 @@ def main() -> int:
                 assert note_page.locator(".tag-att-count").count() >= 1
                 assert note_page.locator(".tag-att-count").first.is_visible()
                 assert not note_page.locator(".card-attachments").first.is_visible()
+                date_row = note_page.evaluate(
+                    """() => {
+                        const date = document.querySelector("#desktopDateText");
+                        const weather = document.querySelector("#desktopWeather");
+                        return {
+                            sameParent: date.parentElement === weather.parentElement,
+                            rowClass: date.parentElement.className,
+                            dateTop: date.getBoundingClientRect().top,
+                            weatherTop: weather.getBoundingClientRect().top,
+                            weatherHidden: weather.hidden,
+                        };
+                    }"""
+                )
+                assert date_row["sameParent"] and "desktop-date-row" in date_row["rowClass"]
+                if not date_row["weatherHidden"]:
+                    assert abs(date_row["dateTop"] - date_row["weatherTop"]) <= 8
+                # Note cards: no edit/delete buttons; click edits; lock prevents it.
+                first_card = note_page.locator(".assignment-card").first
+                assert first_card.locator(".card-actions").is_hidden()
+                assert first_card.locator(".card-lock").is_visible()
+                first_card.locator(".card-content").click()
+                assert note_page.locator("#assignmentDialog").evaluate("el => el.open")
+                assert note_page.locator("#assignmentDeleteBtn").is_visible()
+                note_page.locator("#assignmentDialog [data-close-dialog]").first.click()
+                note_page.wait_for_timeout(200)
+                first_card.locator(".card-lock").click()
+                note_page.locator(".assignment-card.is-locked").wait_for()
+                locked_card = note_page.locator(".assignment-card.is-locked").first
+                assert locked_card.get_attribute("data-locked") == "1"
+                locked_card.locator(".card-content").click()
+                note_page.wait_for_timeout(300)
+                assert not note_page.locator("#assignmentDialog").evaluate("el => el.open")
+                assert "已锁定" in note_page.locator("#toastStack").inner_text()
+                locked_card.locator(".card-lock").click()
+                note_page.wait_for_function("() => !document.querySelector('.assignment-card.is-locked')")
+                note_page.wait_for_timeout(250)
+                note_page.locator(".assignment-card").first.locator(".card-content").click()
+                assert note_page.locator("#assignmentDialog").evaluate("el => el.open")
+                note_page.locator("#assignmentDialog [data-close-dialog]").first.click()
+                note_page.wait_for_timeout(200)
                 # Dock is attached to the bottom edge of the note window.
                 dock_box = note_page.locator("#desktopDock").bounding_box()
                 assert dock_box and abs((dock_box["y"] + dock_box["height"]) - 656) <= 1
@@ -295,6 +377,12 @@ def main() -> int:
                 note_page.locator("#assignmentContent").fill("桌面便签测试")
                 note_page.locator("#assignmentSaveBtn").click()
                 note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.wait_for()
+                # Delete is available inside the edit dialog (no trash button on the note).
+                note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.locator(".card-content").click()
+                note_page.locator("#assignmentDeleteBtn").click()
+                assert note_page.locator("#confirmDialog").evaluate("el => el.open")
+                note_page.locator("#confirmOkBtn").click()
+                note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.wait_for(state="detached")
 
                 note_page.locator("#desktopSettingsBtn").click()
                 assert note_page.locator("#windowModeControl").is_visible()
@@ -305,6 +393,7 @@ def main() -> int:
                 assert feedback.get_attribute("href") == "https://support.fire-tnt.cn/class"
                 assert feedback.get_attribute("target") == "_blank"
                 note_page.locator('[data-settings-tab="about"]').click()
+                assert note_page.locator('.about-item[href*="support"]').count() == 0
                 assert note_page.locator(".about-author-logo").get_attribute("href") == "https://fire-tnt.cn"
                 assert note_page.locator(".about-author-logo img").get_attribute("src").startswith(
                     "/static/img/bd1bwg-wordmark.svg"

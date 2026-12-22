@@ -13,7 +13,7 @@ import ctypes
 import logging
 import sys
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from .config import SettingsStore
 from .paths import DataPaths
@@ -24,10 +24,18 @@ MIN_WINDOW_WIDTH = 900
 MIN_WINDOW_HEIGHT = 620
 MIN_NOTE_WINDOW_WIDTH = 480
 MIN_NOTE_WINDOW_HEIGHT = 300
+RESTART_DELAY_SECONDS = 1.0
 
 
 class NativeApi:
-    def __init__(self, store: SettingsStore, paths: DataPaths, mode: str = "classic"):
+    def __init__(
+        self,
+        store: SettingsStore,
+        paths: DataPaths,
+        mode: str = "classic",
+        on_restart: Callable[[], None] | None = None,
+        restart_delay: float | None = None,
+    ):
         # Keep every non-API attribute private.  pywebview's
         # generate_js_object() recursively enumerates every public attribute
         # of js_api; a public ``window`` attribute walks into the live
@@ -39,6 +47,12 @@ class NativeApi:
         self._window: Any = None
         self._lock = threading.RLock()
         self._is_fullscreen = False
+        self._on_restart = on_restart
+        self._restart_delay = max(
+            0.0,
+            float(RESTART_DELAY_SECONDS if restart_delay is None else restart_delay),
+        )
+        self._restart_pending = False
 
     @property
     def _geometry_key(self) -> str:
@@ -69,6 +83,36 @@ class NativeApi:
         if width < self._min_width or height < self._min_height:
             return
         self._store.update({self._geometry_key: {"width": int(width), "height": int(height)}})
+
+    def _schedule_restart(self) -> None:
+        """Ask the launcher to rebuild the transparent window in a fresh process.
+
+        pywebview 6.2.1 creates transparent WinForms/WebView2 windows with a
+        Show/Hide hack.  Resizing such a window at runtime breaks the
+        transparent composition and leaves the black ``background_color``
+        showing as thick borders until the process is restarted.  Recreating
+        the process is the only reliable way to re-run the startup hack.
+        """
+        with self._lock:
+            if self._on_restart is None or self._restart_pending:
+                return
+            self._restart_pending = True
+            delay = self._restart_delay
+        timer = threading.Timer(delay, self._run_restart)
+        timer.daemon = True
+        timer.start()
+
+    def _run_restart(self) -> None:
+        with self._lock:
+            callback = self._on_restart
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            with self._lock:
+                self._restart_pending = False
+            logger.exception("请求重启应用失败")
 
 
     # -- desktop sticky-note hit regions ----------------------------------
@@ -206,6 +250,36 @@ class NativeApi:
                     window.toggle_fullscreen()
                     self._is_fullscreen = False
                 if self._mode == "desktop":
+                    # The transparent note layer cannot survive SetWindowPos
+                    # without losing its transparency (black borders until
+                    # restart).  Persist the requested width and let the
+                    # launcher rebuild the window in a fresh process.
+                    if self._on_restart is not None:
+                        try:
+                            current_width = int(window.width)
+                        except Exception:
+                            current_width = None
+                        if current_width is not None and abs(current_width - new_width) < 1:
+                            self._remember_size(new_width, new_height)
+                            return {
+                                "ok": True,
+                                "width": current_width,
+                                "height": new_height,
+                                "restarting": False,
+                            }
+                        self._remember_size(new_width, new_height)
+                        self._schedule_restart()
+                        logger.info(
+                            "便签宽度切换为 %s（原 %s），将自动重启以重建透明窗口",
+                            new_width,
+                            current_width,
+                        )
+                        return {
+                            "ok": True,
+                            "width": new_width,
+                            "height": new_height,
+                            "restarting": True,
+                        }
                     # The compact note panel is anchored to the right desktop
                     # edge; keep that edge fixed when growing/shrinking.
                     try:

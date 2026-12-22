@@ -124,6 +124,13 @@ def _bool(value: Any, label: str) -> bool:
     raise ApiError(f"{label}格式不正确。")
 
 
+def _strict_bool(value: Any, label: str) -> bool:
+    """Accept only real JSON booleans (no truthy strings or numbers)."""
+    if not isinstance(value, bool):
+        raise ApiError(f"{label}格式不正确。")
+    return value
+
+
 def _parse_date(value: Any, label: str, *, required: bool = False) -> date | None:
     if value is None:
         value = ""
@@ -433,6 +440,7 @@ def create_app(
             "lan_ip": settings.get("lan_ip", ""),
             "on_top": bool(settings.get("on_top", False)),
             "window_mode": settings.get("window_mode", "desktop"),
+            "onboarding_seen": bool(settings.get("onboarding_seen", False)),
             "autostart": bool(auto.get("enabled", False)),
             "autostart_supported": bool(auto.get("supported", False)),
             "window": settings.get("window", {"width": 1440, "height": 900}),
@@ -481,6 +489,7 @@ def create_app(
             "level_name": level_name,
             "due_date": assignment.get("due_date"),
             "due_time": assignment.get("due_time") or "",
+            "locked": bool(assignment.get("locked", False)),
             "created_at": assignment["created_at"],
             "updated_at": assignment["updated_at"],
             "attachments": [
@@ -884,6 +893,8 @@ def create_app(
         existing = db.get_assignment(assignment_id)
         if existing is None:
             raise ApiError("这项作业不存在或已被删除。", 404)
+        if existing.get("locked"):
+            raise ApiError("该作业已锁定，请先解锁后再修改/删除。", 409)
         payload = _load_payload()
         selected_files = _selected_files()
         remove_ids = _int_list(payload.get("remove_attachment_ids"), "要删除的附件")
@@ -912,12 +923,31 @@ def create_app(
     @app.delete("/api/assignments/<int:assignment_id>")
     @local_only
     def api_delete_assignment(assignment_id: int):
+        existing = db.get_assignment(assignment_id)
+        if existing is None:
+            raise ApiError("这项作业不存在或已被删除。", 404)
+        if existing.get("locked"):
+            raise ApiError("该作业已锁定，请先解锁后再修改/删除。", 409)
         removed = db.delete_assignment(assignment_id)
         if removed is None:
             raise ApiError("这项作业不存在或已被删除。", 404)
         _unlink_refs(removed)
         logger.info("删除作业 #%s", assignment_id)
         return jsonify({"ok": True})
+
+    @app.post("/api/assignments/<int:assignment_id>/lock")
+    @local_only
+    def api_set_assignment_lock(assignment_id: int):
+        existing = db.get_assignment(assignment_id)
+        if existing is None:
+            raise ApiError("这项作业不存在或已被删除。", 404)
+        payload = _load_payload()
+        locked = _strict_bool(payload.get("locked"), "锁定状态")
+        updated = db.set_assignment_locked(assignment_id, locked)
+        if updated is None:
+            raise ApiError("这项作业不存在或已被删除。", 404)
+        logger.info("%s作业 #%s", "锁定" if locked else "解锁", assignment_id)
+        return jsonify(assignment_public(updated))
 
     # -- attachments ------------------------------------------------------
     @app.get("/api/attachments/<int:attachment_id>")
@@ -1055,6 +1085,11 @@ def create_app(
         return jsonify({"ok": True})
 
     # -- settings ---------------------------------------------------------
+    @app.get("/api/settings")
+    @local_only
+    def api_get_settings():
+        return jsonify(settings_payload())
+
     @app.put("/api/settings")
     @local_only
     def api_update_settings():
@@ -1106,6 +1141,10 @@ def create_app(
             if autostart.IS_WINDOWS:
                 enabled = autostart.set_enabled(enabled)
             updates["autostart"] = enabled
+        if "onboarding_seen" in payload:
+            updates["onboarding_seen"] = _strict_bool(
+                payload["onboarding_seen"], "新手引导状态"
+            )
         if updates:
             store.update(updates)
         return jsonify(settings_payload())
@@ -1211,5 +1250,3 @@ def create_app(
         return response
 
     return app
-
-

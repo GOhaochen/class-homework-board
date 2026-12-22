@@ -123,7 +123,7 @@
     .cover-tip b { color: #1d4e42; }
 
     .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3.2mm; margin-top: 4.5mm; }
-    .card { padding: 3.6mm 4mm; border: .35mm solid rgba(109, 93, 67, .15); border-radius: 3.4mm; background: rgba(255, 253, 248, .84); box-shadow: 0 1.4mm 4mm rgba(44, 53, 47, .05); }
+    .card { padding: 3.6mm 4mm; border: .35mm solid rgba(109, 93, 67, .15); border-radius: 3.4mm; background: rgba(255, 253, 248, .84); }
     .card h3 { color: #1c2b28; font-size: 11.5pt; font-weight: 800; }
     .card p { margin-top: 1.4mm; color: #5f6d67; font-size: 9pt; line-height: 1.62; }
     .card .tagline { display: inline-block; margin-bottom: 1.6mm; padding: 1mm 2.4mm; border-radius: 999px; background: #e3eee8; color: #1d4e42; font-size: 7.5pt; font-weight: 700; letter-spacing: .04em; }
@@ -132,6 +132,10 @@
     .two-col p, .two-col ul { margin: 1.6mm 0 0; color: #5f6d67; font-size: 9.1pt; line-height: 1.66; }
     .two-col ul { padding-left: 4.5mm; list-style: disc; }
     .two-col li { margin-bottom: .9mm; }
+    .guide-figs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.5mm; margin-top: 4mm; }
+    .guide-figs figure { margin: 0; }
+    .guide-figs img { display: block; width: 100%; height: auto; border: .35mm solid rgba(109, 93, 67, .18); border-radius: 2.5mm; }
+    .guide-figs figcaption { text-align: left; }
     .contact {
       margin-top: 2.8mm; padding: 2.6mm 4mm; border-radius: 3mm;
       background: rgba(29, 78, 66, .07); color: #49605a; font-size: 8.6pt; line-height: 1.62;
@@ -159,12 +163,12 @@
 
     <p class="lead">
       启动后，桌面右侧会出现一个便签小窗，<strong>占右半边屏幕（宽度最多一半、高度贴底）</strong>（4K 300% 约 620×656，1080p 约 620×1016），
-      <strong>不占满整个屏幕</strong>。顶部日期栏、倒计日栏与下方两列卡片等宽对齐。作业以<strong>紧凑卡片</strong>显示：100% 字号首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；<strong>长标题自动缩小字号完整显示，不用省略号</strong>（极长才回退 2 行、正文收为 1 行）；正文最多 2 行。悬停可看全文与发布时间。
+      <strong>不占满整个屏幕</strong>。顶部日期栏（class+时间一行、日期+天气一行）与倒计日栏和下方两列卡片等宽对齐；界面<strong>扁平化、无阴影</strong>。作业以<strong>紧凑卡片</strong>显示：100% 字号首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；<strong>长标题自动缩小字号完整显示，不用省略号</strong>（极长才回退 2 行、正文收为 1 行）；正文最多 2 行。首次启动自动弹出 4 步<strong>新手引导</strong>。
     </p>
 
     <div class="quick-row">
       <div class="quick"><span class="quick-no">1</span><div><b>打开软件</b><small>安装版按向导安装；便携版解压后双击“班级作业板.exe”</small></div></div>
-      <div class="quick"><span class="quick-no">2</span><div><b>写便签</b><small>点底部工具条“写便签”；截止默认下一工作日 07:50</small></div></div>
+      <div class="quick"><span class="quick-no">2</span><div><b>记作业</b><small>点底部工具条“记作业”；截止默认下一工作日 07:50</small></div></div>
       <div class="quick"><span class="quick-no">3</span><div><b>扫码上传</b><small>手机和电脑连同一个 Wi‑Fi</small></div></div>
     </div>
 
@@ -177,20 +181,20 @@
       <span>右半边全高</span>
       <span>8 张紧凑卡片</span>
       <span>数学 / 英语 A、B 层</span>
-      <span>单科 / 全科预设</span>
+      <span>全科通用预设不改范围</span>
       <span>默认下一工作日 07:50</span>
       <span>天气与倒计日</span>
     </div>
 
     <div class="cover-tip">
       <b>第一次使用：</b>如果 Windows 防火墙弹出提示，请允许访问。安装版可在向导中勾选桌面快捷方式和开机自启；便携版可以双击一次“创建桌面快捷方式.bat”。
-      缺少 WebView2 时会自动用浏览器打开普通窗口。便签模式不显示悬浮二维码，点工具条“二维码”即可打开（普通窗口左侧保留）。
+      缺少 WebView2 时会自动用浏览器打开普通窗口。首次启动自动弹出 4 步新手引导；空状态可点“记第一条作业”或“新手引导”。便签模式不显示悬浮二维码，点工具条“二维码”即可打开（普通窗口左侧保留）。
     </div>
 
     <div class="two-col" style="margin-top:3.5mm">
       <div>
         <h3>桌面便签（默认）</h3>
-        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px、高约 59px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。</p>
+        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px；日期栏约 62px 高、倒计日栏约 59px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张、90% 更多。</p>
       </div>
       <div>
         <h3>普通窗口</h3>
@@ -198,38 +202,38 @@
       </div>
     </div>
 
-    <div class="page-foot"><span class="foot-brand"><a href="https://fire-tnt.cn" target="_blank" rel="noopener"><img class="foot-logo" src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a> · GNU GPL v3.0 或更高版本</span><span>1 / 4</span></div>
+    <div class="page-foot"><span class="foot-brand"><a href="https://fire-tnt.cn" target="_blank" rel="noopener"><img class="foot-logo" src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a> · GNU GPL v3.0 或更高版本</span><span>1 / 5</span></div>
   </section>
 
   <section class="page">
     <div class="page-head">
       <div class="page-no">01</div>
       <div>
-        <h2>在电脑上写便签</h2>
-        <p>点底部工具条的“写便签”，保存后立刻贴在桌面小窗里。</p>
+        <h2>在电脑上记作业</h2>
+        <p>点底部工具条的“记作业”，保存后立刻贴在桌面小窗里。</p>
       </div>
     </div>
 
     <figure class="shot">
-      <img src="screenshots/desktop-add.png" alt="写便签界面">
-      <figcaption>写便签窗口（宽屏桌面便签 960×1016 示意）；620×656 便签中为同一表单，弹窗内可上下滚动。表单已无“发布人”。</figcaption>
+      <img src="screenshots/desktop-add.png" alt="记作业界面">
+      <figcaption>记作业窗口（宽屏桌面便签 960×1016 示意）；620×656 便签中为同一表单，弹窗内可上下滚动。表单已无“发布人”。</figcaption>
     </figure>
 
     <ol class="steps">
-      <li>点底部工具条里绿色的 <b>“写便签”</b>。有预设就先点一下，例如“练习册”。</li>
+      <li>点底部工具条里绿色的 <b>“记作业”</b>。有预设就先点一下，例如“练习册”；<b>“全科通用”预设任何科都能点，但不会改变发布范围/科目/层级</b>，只有发布范围选“全科”才发到所有科目。</li>
       <li>选择 <b>单科</b> 或 <b>全科</b>；数学、英语需要选择 <b>A 层</b>、<b>B 层</b> 或 <b>A/B 通用</b>。</li>
       <li>填写标题和内容。<b>截止日期</b>已默认下一个工作日，<b>截止时间</b>默认 <b>07:50</b>，可以按需修改。</li>
       <li>周末和法定节假日会自动顺延；内置 2026–2027 年国务院安排，<b>调休补班的周末也算工作日</b>。</li>
-      <li>需要时添加图片或文件，点 <b>“保存作业”</b>。卡片显示“明天 07:50 截止”等日期+时间；<b>长标题自动缩小字号完整显示，不用省略号</b>（极长才回退 2 行小字、正文收为 1 行）；正文最多 2 行（悬停看全文；点铅笔或普通窗口看全文与附件）；有附件时左上角显示“文件图标 + 数量”。修改点铅笔，删除点垃圾桶。</li>
+      <li>需要时添加图片或文件，点 <b>“保存作业”</b>。卡片显示“明天 07:50 截止”等日期+时间；<b>长标题自动缩小字号完整显示，不用省略号</b>（极长才回退 2 行小字、正文收为 1 行）；正文最多 2 行；有附件时左上角显示“文件图标 + 数量”。<b>点卡片直接编辑</b>；右下角<b>锁按钮</b>可锁定；<b>删除在编辑窗口左下角“删除作业”</b>。</li>
     </ol>
 
     <div class="spacer"></div>
     <div class="callout">
-      <b>预设分两类：</b>“练习册”“伴你学”适合设为全科；“背诵单词”适合设为单科（英语）。
+      <b>预设分两类：</b>“练习册”“伴你学”适合设为全科通用（只表示各科都能点选，<b>不改变发布范围</b>）；“背诵单词”设为单科（英语，会选好科目和层级）。
       到“设置 → 预设作业”里可以新增、修改或删除。便签占右半边全高、使用紧凑卡片：100% 字号下 620×656 一次完整显示 8 张（2 列 × 4 行，1080p 约 12 张）；115% 约 6 张、130% 约 4 张；作业更多时在便签区滚动。
       想看完整正文/附件缩略图、按科目筛选或一次看更多，请切换到“普通窗口”。便签模式不显示悬浮二维码，点工具条“二维码”即可打开。
     </div>
-    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 4</span></div>
+    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 5</span></div>
   </section>
 
   <section class="page">
@@ -265,7 +269,7 @@
       <b>手机打不开？</b>先确认不是“访客 Wi‑Fi”；再到“设置 → 网络与数据”点“刷新地址”，或换一个“用于扫码的网络地址”；
       仍不行时点“允许手机访问（修复防火墙）”，在 Windows 的权限弹窗里点“是”。
     </div>
-    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 4</span></div>
+    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 5</span></div>
   </section>
 
   <section class="page">
@@ -281,12 +285,12 @@
       <div class="card">
         <span class="tagline">看得更清楚</span>
         <h3>字号</h3>
-        <p>设置 → 显示与便签。80%–160% 可调；100% 时 620×656 显示 8 张（1080p 约 12 张），115% 约 6 张、130% 约 4 张。建议大屏保持 100%。</p>
+        <p>设置 → 显示与便签。80%–160% 可调；档位为小字 90% / 标准 100% / 大字 115% / 特大 130%（无 145%）。100% 时 620×656 显示 8 张（1080p 约 12 张），115% 约 6 张、130% 约 4 张、90% 更多；建议大屏保持 100%。</p>
       </div>
       <div class="card">
         <span class="tagline">右半边全高</span>
         <h3>窗口大小与位置</h3>
-        <p>占右半边（宽最多一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016），最小宽度 480；工具条贴屏幕底。100% 字号完整显示 8 张（2 列 × 4 行）；顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px、高约 59px）；长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行、正文收为 1 行。按钮为“紧凑小窗 / 较宽便签”，只调宽度。</p>
+        <p>占右半边（宽最多一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016），最小宽度 480；工具条贴屏幕底。100% 字号完整显示 8 张（2 列 × 4 行）；顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px；日期栏约 62px、倒计日栏约 59px）；长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行、正文收为 1 行；扁平化、无阴影。按钮“紧凑小窗 / 较宽便签”只调宽度；<b>切换宽度会保存新宽度并自动重启便签（约 1–3 秒，设置弹窗关闭并提示“正在重启便签以应用新宽度…”）</b>，同宽不重启、连点合并；普通窗口仍原地缩放。</p>
       </div>
       <div class="card">
         <span class="tagline">不被挡住</span>
@@ -303,7 +307,7 @@
     <div class="two-col">
       <div>
         <h3>天气与倒计日</h3>
-        <p>日期时间旁显示天气；留空按 IP 自动定位，也可填写“天气城市”。断网或失败时自动隐藏。倒计日：顶部倒计日栏与右侧卡片列等宽，默认显示最近一项；点工具条图标管理全部。</p>
+        <p>日期与天气同一行显示（如“2026年12月23日 星期三 北京 晴 -6°C”）；留空按 IP 自动定位，也可填写“天气城市”；断网或失败时自动隐藏。倒计日：顶部倒计日栏与右侧卡片列等宽，默认显示最近一项；点工具条图标管理全部。</p>
         <h3 style="margin-top:3.2mm">作业记录与备份</h3>
         <p>作业、图片和设置都在数据文件夹里（安装版默认在安装目录的 <b>data</b>，便携版在解压目录的 <b>data</b>）。先退出软件，再复制这个文件夹即可备份。</p>
       </div>
@@ -315,6 +319,9 @@
           <li>为什么只看到几项作业？100% 字号 620×656 显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。在便签区滚动，或切到“普通窗口”。</li>
           <li>二维码纸片不见了？便签模式已收起悬浮二维码；点工具条“二维码”即可打开，普通窗口左侧仍保留。</li>
           <li>长标题变小/附件只显示数字？长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行小字；正文最多 2 行；附件只显示“文件图标 + 数量”，点编辑或普通窗口看全文与缩略图。</li>
+          <li>怎么编辑/删除/锁定？便签里点卡片直接编辑；右下角锁按钮锁定后不可编辑/删除；删除在编辑窗口左下角“删除作业”。普通窗口保留编辑/删除按钮和锁按钮。</li>
+          <li>全科通用预设会把作业发到所有科目吗？不会；它只表示各科都能点选，不改变发布范围；只有发布范围选“全科”才发到所有科目。</li>
+          <li>第一次打开的引导是什么？4 步新手引导，关闭后不再自动出现；空状态可点“新手引导”重开。切换宽度时窗口自动重启属正常（约 1–3 秒）。</li>
           <li>更新/卸载会删作业吗？不会，安装、更新、卸载和便携升级都会保留 data。</li>
           <li>更多说明见软件目录 README.md 和 docs/教师使用说明.md；反馈入口：<a href="https://support.fire-tnt.cn/class">support.fire-tnt.cn/class</a>。</li>
         </ul>
@@ -324,16 +331,68 @@
     <div class="spacer"></div>
     <div class="callout" style="margin-bottom:3mm">
       <b>小提示：</b>便签只占右半边屏幕，不会自动全屏；退出请点底部工具条最右边的“退出”，先退出再复制 data 文件夹备份。
-      入口：<b>设置 → 关于</b> 可查看版本、BD1BWG 字标（点击访问 fire-tnt.cn）和反馈入口。
+      入口：<b>设置 → 关于</b> 可查看版本、BD1BWG 字标（点击访问 fire-tnt.cn）；反馈在设置左侧栏“反馈与支持”（关于页无反馈项）。
     </div>
+    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 5</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">04</div>
+      <div>
+        <h2>新手引导与卡片锁定</h2>
+        <p>第一次启动自动弹出引导；便签卡片点一下编辑，锁住后不怕误改。</p>
+      </div>
+    </div>
+
+    <div class="guide-figs">
+      <figure>
+        <img src="screenshots/guide.png" alt="新手引导弹窗">
+        <figcaption>首次启动自动弹出 4 步引导（记作业/预设、点卡片编辑与锁定、扫码上传、工具条）；关掉后空状态可重开。</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/desktop-locked.png" alt="锁定卡片">
+        <figcaption>点击卡片直接编辑；右下角锁按钮可锁定/解锁。锁定后闭锁高亮，不能编辑或删除（后端返回 409）。</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/empty-guide.png" alt="空状态">
+        <figcaption>还没有作业时：主按钮“记第一条作业”，旁边“新手引导”可重开；日期栏已是“日期 + 天气”同一行。</figcaption>
+      </figure>
+    </div>
+
+    <div class="two-col" style="margin-top:4mm">
+      <div>
+        <h3>卡片操作速记</h3>
+        <ul>
+          <li><b>编辑</b>：便签里点卡片；普通窗口点“编辑”按钮。</li>
+          <li><b>锁定</b>：点卡片右下角锁按钮。锁定后不能编辑、删除、改附件；点锁解锁。普通窗口的编辑/删除按钮在锁定时禁用。</li>
+          <li><b>删除</b>：编辑窗口左下角“删除作业”（先解锁）。删除不可恢复。</li>
+          <li><b>看全文/附件</b>：点卡片进入编辑窗口，或切到普通窗口；便签卡片只显示“文件图标 + 数量”。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>预设与常用设置</h3>
+        <ul>
+          <li><b>全科通用预设</b>：任何科目都能点，只填标题，<b>不改变发布范围</b>；只有发布范围选“全科”才发到所有科目。</li>
+          <li><b>单科预设</b>：会同时选好科目和层级。</li>
+          <li><b>字号档位</b>：小字 90% / 标准 100% / 大字 115% / 特大 130%（无 145%）；90% 显示更多，130% 约 4 张。</li>
+          <li><b>反馈与关于</b>：关于页只有开源许可、版本与字标；反馈入口在设置左侧栏“反馈与支持”。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout" style="margin-top:4mm">
+      <b>切宽度会重启：</b>便签点“紧凑小窗 / 较宽便签”会保存新宽度并自动重启进程（约 1–3 秒，设置弹窗关闭并提示“正在重启便签以应用新宽度…”）；同宽不重启、连点合并；普通窗口仍原地缩放；数据与端口不变。界面为扁平化、无装饰性阴影。
+    </div>
+
     <div class="contact">
       <a class="contact-logo" href="https://fire-tnt.cn" target="_blank" rel="noopener" aria-label="BD1BWG，访问 fire-tnt.cn"><img src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a>
       <div>
-        <b>班级作业板</b> · 版本 1.1.0 · 作者 BD1BWG · GNU GPL v3.0 或更高版本<br>
+        <b>班级作业板</b> · 版本 1.1.0（2026-12-23 修订）· 作者 BD1BWG · GNU GPL v3.0 或更高版本<br>
         反馈与支持：<a href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener">https://support.fire-tnt.cn/class</a>（外部站点）· 内置 Python 运行环境，正常使用不需要安装 Python
       </div>
     </div>
-    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 4</span></div>
+    <div class="page-foot"><span>新手引导、锁定与删除入口，一页看懂</span><span>5 / 5</span></div>
   </section>
 </body>
 </html>

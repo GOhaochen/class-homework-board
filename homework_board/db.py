@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     level TEXT,
     due_date TEXT,
     due_time TEXT,
+    locked INTEGER NOT NULL DEFAULT 0,
     author TEXT NOT NULL DEFAULT '老师',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -121,7 +122,13 @@ class Database:
                 if "due_time" not in columns:
                     # Add the deadline time to databases created by 1.0.0.
                     conn.execute("ALTER TABLE assignments ADD COLUMN due_time TEXT")
-                conn.execute("PRAGMA user_version = 2")
+                if "locked" not in columns:
+                    # Add the lock flag to databases created before 1.1.1.
+                    conn.execute(
+                        "ALTER TABLE assignments "
+                        "ADD COLUMN locked INTEGER NOT NULL DEFAULT 0"
+                    )
+                conn.execute("PRAGMA user_version = 3")
                 seeded = conn.execute(
                     "SELECT value FROM app_meta WHERE key = 'presets_seeded'"
                 ).fetchone()
@@ -181,6 +188,7 @@ class Database:
         row: sqlite3.Row, attachments: list[dict[str, Any]]
     ) -> dict[str, Any]:
         data = dict(row)
+        data["locked"] = bool(data.get("locked", 0))
         data["attachments"] = attachments
         return data
 
@@ -225,9 +233,9 @@ class Database:
             cursor = conn.execute(
                 """
                 INSERT INTO assignments
-                    (title, content, scope, subject, level, due_date, due_time, author,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (title, content, scope, subject, level, due_date, due_time, locked,
+                     author, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title,
@@ -237,6 +245,7 @@ class Database:
                     level,
                     due_date,
                     due_time,
+                    0,
                     author,
                     timestamp,
                     timestamp,
@@ -281,6 +290,20 @@ class Database:
                     now_iso(),
                     assignment_id,
                 ),
+            )
+            if cursor.rowcount == 0:
+                return None
+        return self.get_assignment(assignment_id)
+
+    def set_assignment_locked(
+        self, assignment_id: int, locked: bool
+    ) -> dict[str, Any] | None:
+        """Lock or unlock an assignment without touching its content fields."""
+        self._ensure_ready()
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "UPDATE assignments SET locked = ? WHERE id = ?",
+                (1 if locked else 0, assignment_id),
             )
             if cursor.rowcount == 0:
                 return None

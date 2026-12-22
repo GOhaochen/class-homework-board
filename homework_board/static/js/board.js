@@ -161,6 +161,8 @@
     },
     confirmResolver: null,
     lightboxAttachmentId: null,
+    onboardingChecked: false,
+    guideStep: 0,
     pollStarted: false,
     desktopRegionSignature: "",
     desktopRegionScheduled: false,
@@ -186,6 +188,7 @@
       fullscreenBtn: $("#fullscreenBtn"),
       fullscreenIcon: $("#fullscreenIcon"),
       emptyAddBtn: $("#emptyAddBtn"),
+      emptyGuideBtn: $("#emptyGuideBtn"),
       emptyState: $("#emptyState"),
       emptyKicker: $("#emptyKicker"),
       emptyTitle: $("#emptyTitle"),
@@ -240,6 +243,13 @@
       assignmentNewFiles: $("#assignmentNewFiles"),
       formError: $("#formError"),
       assignmentSaveBtn: $("#assignmentSaveBtn"),
+      assignmentDeleteBtn: $("#assignmentDeleteBtn"),
+      guideDialog: $("#guideDialog"),
+      guideDots: $$("#guideDots .guide-dot"),
+      guideProgress: $("#guideProgress"),
+      guidePrevBtn: $("#guidePrevBtn"),
+      guideNextBtn: $("#guideNextBtn"),
+      guideDoneBtn: $("#guideDoneBtn"),
       qrDialog: $("#qrDialog"),
       qrFrame: $("#qrFrame"),
       qrDialogImage: $("#qrDialogImage"),
@@ -741,6 +751,7 @@
     } else {
       setOffline(false);
     }
+    scheduleOnboarding();
   }
 
   async function pollBoard() {
@@ -925,11 +936,11 @@
     const total = state.assignments.length;
     if (!total) {
       el.emptyKicker.textContent = "开始记录";
-      el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有便签" : "还没有作业记录";
+      el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有作业" : "还没有作业记录";
       el.emptyText.textContent = IS_DESKTOP
-        ? "点下方小工具条里的“写便签”，或者让老师用手机扫码上传，作业会像便签一样出现在桌面上。"
-        : "点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。";
-      el.emptyAddBtn.querySelector("span").textContent = IS_DESKTOP ? "写第一张便签" : "添加第一项作业";
+        ? "点下方工具条的“记作业”，或看一遍“新手引导”；也可以让老师用手机扫码上传。"
+        : "点击“记作业”，或看一遍“新手引导”；也可以让老师在手机上扫码上传。";
+      el.emptyAddBtn.querySelector("span").textContent = "记第一条作业";
       return;
     }
     const meta = subject !== "all" ? state.subjectMap[subject] : null;
@@ -937,22 +948,22 @@
       el.emptyKicker.textContent = "换个层级看看";
       el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "还没有作业";
       el.emptyText.textContent = "可以切换到“全部层级”查看，或者为这个层级添加一项作业。";
-      el.emptyAddBtn.querySelector("span").textContent = "添加" + meta.name + "作业";
+      el.emptyAddBtn.querySelector("span").textContent = "记一项" + meta.name + "作业";
       return;
     }
     if (meta) {
       el.emptyKicker.textContent = "这个科目";
       el.emptyTitle.textContent = meta.name + "还没有作业";
-      el.emptyText.textContent = "点击下方按钮，为" + meta.name + "添加一项作业。";
-      el.emptyAddBtn.querySelector("span").textContent = "添加" + meta.name + "作业";
+      el.emptyText.textContent = "点击下方按钮，记一项" + meta.name + "作业。";
+      el.emptyAddBtn.querySelector("span").textContent = "记一项" + meta.name + "作业";
       return;
     }
     el.emptyKicker.textContent = "开始记录";
-    el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有便签" : "还没有作业记录";
+    el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有作业" : "还没有作业记录";
     el.emptyText.textContent = IS_DESKTOP
-      ? "点下方小工具条里的“写便签”，或者让老师用手机扫码上传，作业会像便签一样出现在桌面上。"
-      : "点击右上角的“添加作业”，或者让老师在手机上扫码上传，作业会立刻出现在白板上。";
-    el.emptyAddBtn.querySelector("span").textContent = IS_DESKTOP ? "写第一张便签" : "添加第一项作业";
+      ? "点下方工具条的“记作业”，或看一遍“新手引导”；也可以让老师用手机扫码上传。"
+      : "点击“记作业”，或看一遍“新手引导”；也可以让老师在手机上扫码上传。";
+    el.emptyAddBtn.querySelector("span").textContent = "记第一条作业";
   }
 
   // Note titles must never be ellipsized: shrink the font until the full title
@@ -986,6 +997,25 @@
     });
   }
 
+  async function toggleAssignmentLock(assignment) {
+    if (!assignment) return;
+    const nextLocked = !assignment.locked;
+    try {
+      await apiRequest("/api/assignments/" + assignment.id + "/lock", {
+        method: "POST",
+        json: { locked: nextLocked },
+      });
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* Polling will eventually refresh. */
+      }
+      toast(nextLocked ? "已锁定，这张便签不会被误改。" : "已解锁，可以编辑了。");
+    } catch (error) {
+      toast(error.message || "锁定状态没有保存成功，请重试。", { error: true });
+    }
+  }
+
   function renderCard(assignment, index) {
     const colors = cardColors(assignment);
     const tags = [];
@@ -1004,6 +1034,7 @@
         ' 个附件，可在编辑或普通窗口查看">' + icon("file") + '<span>' + attachmentList.length + "</span></span>"
       );
     }
+    const locked = Boolean(assignment.locked);
     const title = esc(assignment.title);
     const content = assignment.content
       ? '<p class="card-content" title="' + esc(assignment.content) + '">' + esc(assignment.content) + "</p>"
@@ -1014,9 +1045,14 @@
     const attachmentsHtml = attachments
       ? '<div class="card-attachments">' + attachments + "</div>"
       : "";
+    const cardTitle = IS_DESKTOP
+      ? (locked ? "已锁定 · 点击右下角锁图标解锁 · 发布于 " : "点击卡片编辑 · 发布于 ")
+      : "发布于 ";
+    const disabledAttr = locked ? " disabled" : "";
     return (
-      '<article class="assignment-card" data-assignment-id="' + assignment.id + '"' +
-      ' title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '"' +
+      '<article class="assignment-card' + (locked ? " is-locked" : "") + '" data-assignment-id="' + assignment.id + '"' +
+      ' data-locked="' + (locked ? "1" : "0") + '"' +
+      ' title="' + esc(cardTitle + formatDateTime(assignment.created_at)) + '"' +
       ' style="--card-soft:' + esc(colors.soft) + ";--card-accent:" + esc(colors.accent) + ";--card-index:" + index + '">' +
       '<div class="card-top">' +
       '<div class="card-tags">' + tags.join("") + "</div>" +
@@ -1030,10 +1066,14 @@
       '<span title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '">' +
       esc(formatRelativeDateTime(assignment.created_at)) + "</span>" +
       "</div>" +
+      '<button class="card-lock' + (locked ? " is-locked" : "") + '" type="button" data-action="toggle-lock" data-assignment-id="' + assignment.id + '"' +
+      ' aria-pressed="' + (locked ? "true" : "false") + '" aria-label="' + (locked ? "解锁这项作业" : "锁定这项作业") + '"' +
+      ' title="' + (locked ? "已锁定，点击解锁" : "锁定后不允许修改和删除") + '">' +
+      icon(locked ? "lock" : "unlock") + "<span>" + (locked ? "已锁定" : "锁定") + "</span></button>" +
       '<div class="card-actions">' +
-      '<button class="card-action" type="button" data-action="edit" data-assignment-id="' + assignment.id + '"' +
+      '<button class="card-action" type="button" data-action="edit" data-assignment-id="' + assignment.id + '"' + disabledAttr +
       ' aria-label="编辑 ' + title + '">' + icon("pencil") + "<span>编辑</span></button>" +
-      '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' +
+      '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' + disabledAttr +
       ' aria-label="删除 ' + title + '">' + icon("trash") + "<span>删除</span></button>" +
       "</div>" +
       "</div>" +
@@ -1183,6 +1223,10 @@
   }
 
   function openAssignmentDialog(mode, assignment) {
+    if (mode === "edit" && assignment && assignment.locked) {
+      toast("这张便签已锁定，先点右下角锁图标解锁。");
+      return;
+    }
     const isEdit = mode === "edit" && assignment;
     const contextSubject = state.filter.subject !== "all" ? state.filter.subject : "chinese";
     const contextLevel = state.filter.layer !== "all" && subjectHasLevels(state.filter.subject)
@@ -1214,12 +1258,13 @@
     resetAssignmentFileInput();
     cleanupAssignmentFiles();
     hideError(el.formError);
-    el.assignmentEyebrow.textContent = isEdit ? "修改作业" : "发布作业";
-    el.assignmentDialogTitle.textContent = isEdit ? "编辑作业" : "添加作业";
+    el.assignmentEyebrow.textContent = isEdit ? "修改作业" : "新建";
+    el.assignmentDialogTitle.textContent = isEdit ? "编辑作业" : "记作业";
     el.assignmentDialogSub.textContent = isEdit
       ? "修改后会立即更新白板上的内容。"
       : "选择预设或直接填写，保存后会立即显示在白板上。";
     el.assignmentSaveBtn.textContent = isEdit ? "保存修改" : "保存作业";
+    if (el.assignmentDeleteBtn) el.assignmentDeleteBtn.hidden = !isEdit;
     el.assignmentPresetPanel.hidden = Boolean(isEdit);
     el.assignmentExistingFiles.hidden = !isEdit;
     renderAssignmentPickers();
@@ -1275,7 +1320,7 @@
     }
     el.assignmentPresets.innerHTML = state.presets.map((preset) => {
       const active = state.assignment.presetId === preset.id;
-      let scope = "全科";
+      let scope = "全科通用";
       if (preset.scope === "subject") {
         scope = preset.subject_name || "单科";
         if (preset.level_name) scope += " · " + preset.level_name;
@@ -1292,11 +1337,14 @@
   function applyPresetToForm(preset) {
     const current = state.assignment;
     current.presetId = preset.id;
-    current.scope = preset.scope;
     if (preset.scope === "subject") {
+      current.scope = "subject";
       current.subject = preset.subject;
       current.level = preset.level || "AB";
     }
+    // A "全科通用" preset is merely reusable for any subject; it must NOT
+    // switch the assignment's publish scope to all subjects. Keep whatever
+    // scope/subject/level the teacher already selected.
     el.assignmentTitle.value = preset.name;
     renderAssignmentPickers();
     renderAssignmentPresets();
@@ -1801,7 +1849,7 @@
     el.presetList.innerHTML = state.presets.map((preset) => {
       let badge;
       if (preset.scope === "all") {
-        badge = '<span class="tag tag-all">全科</span>';
+        badge = '<span class="tag tag-all">全科通用</span>';
       } else {
         const meta = state.subjectMap[preset.subject] || {};
         badge = '<span class="tag tag-subject" style="--card-soft:' + esc(meta.soft || "#f3e6ce") +
@@ -1896,6 +1944,49 @@
       el.topmostSwitch.title = available ? "切换窗口置顶" : "浏览器模式不支持独立窗口置顶";
     }
     syncAutostartControl();
+  }
+
+  function renderGuideStep() {
+    if (!el.guideDialog) return;
+    const steps = $$(".guide-step", el.guideDialog);
+    const total = steps.length || 4;
+    state.guideStep = Math.max(0, Math.min(total - 1, state.guideStep));
+    steps.forEach((step, index) => step.classList.toggle("is-active", index === state.guideStep));
+    el.guideDots.forEach((dot, index) => dot.classList.toggle("is-active", index === state.guideStep));
+    if (el.guideProgress) el.guideProgress.textContent = (state.guideStep + 1) + " / " + total;
+    if (el.guidePrevBtn) el.guidePrevBtn.disabled = state.guideStep === 0;
+    if (el.guideNextBtn) el.guideNextBtn.hidden = state.guideStep >= total - 1;
+    if (el.guideDoneBtn) el.guideDoneBtn.hidden = state.guideStep < total - 1;
+  }
+
+  function openGuide() {
+    if (!el.guideDialog) return;
+    state.guideStep = 0;
+    renderGuideStep();
+    if (!el.guideDialog.open) el.guideDialog.showModal();
+    scheduleDesktopRegion(true);
+  }
+
+  async function markOnboardingSeen() {
+    if (state.settings && state.settings.onboarding_seen === true) return;
+    state.settings = Object.assign({}, state.settings, { onboarding_seen: true });
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { onboarding_seen: true } });
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+    } catch (error) {
+      /* 新手引导标记失败不阻塞使用 */
+    }
+  }
+
+  function scheduleOnboarding() {
+    if (state.onboardingChecked || !state.loaded) return;
+    state.onboardingChecked = true;
+    if (state.settings && state.settings.onboarding_seen === true) return;
+    window.setTimeout(() => {
+      if (state.settings && state.settings.onboarding_seen === true) return;
+      if (document.querySelector("dialog[open]")) return;
+      openGuide();
+    }, 650);
   }
 
   function openSettings(tab) {
@@ -2117,6 +2208,12 @@
           height: (result && result.height) || size.height,
         },
       });
+      if (result && result.restarting) {
+        if (el.windowSmallBtn) el.windowSmallBtn.disabled = true;
+        if (el.windowLargeBtn) el.windowLargeBtn.disabled = true;
+        toast("正在重启便签以应用新宽度…");
+        return;
+      }
       toast("窗口已调整为 " + size.width + " × " + size.height + "。");
     } catch (error) {
       toast("调整窗口失败：" + (error.message || "请稍后重试。"), { error: true });
@@ -2379,6 +2476,36 @@
   function wireEvents() {
     el.addAssignmentBtn.addEventListener("click", () => openAssignmentDialog("create"));
     el.emptyAddBtn.addEventListener("click", () => openAssignmentDialog("create"));
+    if (el.emptyGuideBtn) el.emptyGuideBtn.addEventListener("click", openGuide);
+    if (el.assignmentDeleteBtn) {
+      el.assignmentDeleteBtn.addEventListener("click", () => {
+        const current = state.assignment;
+        if (!current || current.mode !== "edit" || current.id == null) return;
+        const assignment = findAssignment(Number(current.id));
+        if (!assignment) return;
+        if (assignment.locked) {
+          toast("这张便签已锁定，先解锁再删除。");
+          return;
+        }
+        if (el.assignmentDialog.open) el.assignmentDialog.close();
+        deleteAssignment(assignment);
+      });
+    }
+    if (el.guideDialog) {
+      el.guideDialog.addEventListener("close", markOnboardingSeen);
+      if (el.guidePrevBtn) el.guidePrevBtn.addEventListener("click", () => {
+        state.guideStep = Math.max(0, state.guideStep - 1);
+        renderGuideStep();
+      });
+      if (el.guideNextBtn) el.guideNextBtn.addEventListener("click", () => {
+        state.guideStep = Math.min(3, state.guideStep + 1);
+        renderGuideStep();
+      });
+      if (el.guideDoneBtn) el.guideDoneBtn.addEventListener("click", () => {
+        markOnboardingSeen();
+        if (el.guideDialog.open) el.guideDialog.close();
+      });
+    }
     el.settingsBtn.addEventListener("click", () => openSettings("display"));
     el.countdownBtn.addEventListener("click", openCountdownDialog);
     el.fullscreenBtn.addEventListener("click", toggleFullscreen);
@@ -2421,19 +2548,34 @@
 
     el.assignmentGrid.addEventListener("click", (event) => {
       const trigger = event.target.closest("[data-action]");
-      if (!trigger) return;
-      const action = trigger.dataset.action;
-      if (action === "edit") {
-        const assignment = findAssignment(Number(trigger.dataset.assignmentId));
-        if (assignment) openAssignmentDialog("edit", assignment);
-      } else if (action === "delete") {
-        const assignment = findAssignment(Number(trigger.dataset.assignmentId));
-        if (assignment) deleteAssignment(assignment);
-      } else if (action === "preview") {
-        openLightbox(Number(trigger.dataset.attachmentId));
-      } else if (action === "open-attachment") {
-        openAttachmentWithSystem(Number(trigger.dataset.attachmentId));
+      if (trigger) {
+        const action = trigger.dataset.action;
+        if (action === "edit") {
+          const assignment = findAssignment(Number(trigger.dataset.assignmentId));
+          if (assignment) openAssignmentDialog("edit", assignment);
+        } else if (action === "delete") {
+          const assignment = findAssignment(Number(trigger.dataset.assignmentId));
+          if (assignment) deleteAssignment(assignment);
+        } else if (action === "toggle-lock") {
+          const assignment = findAssignment(Number(trigger.dataset.assignmentId));
+          if (assignment) toggleAssignmentLock(assignment);
+        } else if (action === "preview") {
+          openLightbox(Number(trigger.dataset.attachmentId));
+        } else if (action === "open-attachment") {
+          openAttachmentWithSystem(Number(trigger.dataset.attachmentId));
+        }
+        return;
       }
+      if (!IS_DESKTOP) return;
+      const card = event.target.closest(".assignment-card");
+      if (!card) return;
+      const assignment = findAssignment(Number(card.dataset.assignmentId));
+      if (!assignment) return;
+      if (assignment.locked) {
+        toast("这张便签已锁定，先点右下角锁图标解锁。");
+        return;
+      }
+      openAssignmentDialog("edit", assignment);
     });
 
     // Assignment dialog controls

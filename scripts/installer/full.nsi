@@ -120,6 +120,16 @@ ShowInstDetails show
 ShowUninstDetails show
 SetCompressor /SOLID lzma
 
+; High-DPI: at 200%/300% scaling the installer must not be bitmap-stretched by
+; DWM. ManifestDPIAwareness is supported by NSIS 3.11+ (tested with 3.11-1 and
+; 3.13-1) even though it is not listed in the CHM index. Resulting manifest:
+;   <dpiAware>true</dpiAware>
+;   <dpiAwareness>PerMonitorV2</dpiAwareness>
+;   <supportedOS Win10/11 GUID>
+ManifestDPIAware true
+ManifestDPIAwareness PerMonitorV2
+ManifestSupportedOS Win10
+
 VIProductVersion "1.1.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 安装程序"

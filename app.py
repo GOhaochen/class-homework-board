@@ -17,6 +17,7 @@ import argparse
 import ctypes
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ import urllib.request
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 APP_ROOT = Path(__file__).resolve().parent
 if str(APP_ROOT) not in sys.path:
@@ -66,6 +67,10 @@ ERROR_ALREADY_EXISTS = 183
 _mutex_handle: Any = None
 _icon_handles: list[Any] = []
 _dpi_awareness_done = False
+_dpi_awareness_mode = ""
+_RESTART_ENV_FLAG = "HOMEWORK_BOARD_RESTARTED"
+_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+_PROCESS_PER_MONITOR_DPI_AWARE = 2
 
 
 # ---------------------------------------------------------------------------
@@ -257,22 +262,186 @@ def _activate_existing_window() -> bool:
         return False
 
 
-def _enable_dpi_awareness() -> None:
-    """Make Win32 DPI queries reliable before pywebview creates its window.
-
-    pywebview itself calls SetProcessDPIAware() only inside webview.start(),
-    after the initial window size has already been chosen.  Doing it earlier
-    lets us compare persisted *logical* window sizes with the physical work
-    area.  The teacher's 3840x2160 screen at 300% is logically ~1280x680.
-    """
-    global _dpi_awareness_done
-    if not IS_WINDOWS or _dpi_awareness_done:
+def _release_single_instance() -> None:
+    """Release the named mutex so a replacement process can start immediately."""
+    global _mutex_handle
+    handle = _mutex_handle
+    _mutex_handle = None
+    if not IS_WINDOWS or not handle:
         return
-    _dpi_awareness_done = True
     try:
-        ctypes.windll.user32.SetProcessDPIAware()
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle(handle)
     except Exception:
-        LOGGER.debug("设置 DPI 感知失败", exc_info=True)
+        LOGGER.debug("释放单实例互斥体失败", exc_info=True)
+
+
+def _query_dpi_awareness() -> str:
+    """Return the current thread/process DPI awareness as a readable label."""
+    if not IS_WINDOWS:
+        return "non-windows"
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        get_ctx = getattr(user32, "GetThreadDpiAwarenessContext", None)
+        get_awareness = getattr(user32, "GetAwarenessFromDpiAwarenessContext", None)
+        are_equal = getattr(user32, "AreDpiAwarenessContextsEqual", None)
+        if get_ctx is not None and get_awareness is not None:
+            get_ctx.argtypes = []
+            get_ctx.restype = ctypes.c_void_p
+            get_awareness.argtypes = [ctypes.c_void_p]
+            get_awareness.restype = ctypes.c_int
+            context = get_ctx()
+            if context:
+                if are_equal is not None:
+                    are_equal.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                    are_equal.restype = wintypes.BOOL
+                    for label, raw in (
+                        ("per-monitor-v2", -4),
+                        ("per-monitor", -3),
+                        ("system", -2),
+                        ("unaware", -1),
+                    ):
+                        if are_equal(context, ctypes.c_void_p(raw)):
+                            return label
+                awareness = int(get_awareness(context))
+                return {0: "unaware", 1: "system", 2: "per-monitor"}.get(
+                    awareness, "unknown"
+                )
+    except Exception:
+        LOGGER.debug("读取线程 DPI 感知上下文失败", exc_info=True)
+    try:
+        shcore = ctypes.WinDLL("shcore")
+        getter = getattr(shcore, "GetProcessDpiAwareness", None)
+        if getter is not None:
+            getter.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+            getter.restype = ctypes.c_long
+            value = ctypes.c_int(-1)
+            if int(getter(None, ctypes.byref(value))) == 0:
+                return {0: "unaware", 1: "system", 2: "per-monitor"}.get(
+                    int(value.value), "unknown"
+                )
+    except Exception:
+        LOGGER.debug("读取进程 DPI 感知失败", exc_info=True)
+    return "unknown"
+
+
+def _set_per_monitor_v2_awareness() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        setter = getattr(user32, "SetProcessDpiAwarenessContext", None)
+        if setter is None:
+            return False
+        setter.argtypes = [wintypes.HANDLE]
+        setter.restype = wintypes.BOOL
+        return bool(
+            setter(wintypes.HANDLE(_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        )
+    except Exception:
+        LOGGER.debug("设置 PerMonitorV2 DPI 感知失败", exc_info=True)
+        return False
+
+
+def _set_per_monitor_v1_awareness() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        shcore = ctypes.WinDLL("shcore")
+        setter = getattr(shcore, "SetProcessDpiAwareness", None)
+        if setter is None:
+            return False
+        setter.argtypes = [ctypes.c_int]
+        setter.restype = ctypes.c_long
+        return int(setter(_PROCESS_PER_MONITOR_DPI_AWARE)) == 0
+    except Exception:
+        LOGGER.debug("设置 Per-Monitor DPI 感知失败", exc_info=True)
+        return False
+
+
+def _set_system_dpi_awareness() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        setter = getattr(user32, "SetProcessDPIAware", None)
+        if setter is None:
+            return False
+        setter.argtypes = []
+        setter.restype = wintypes.BOOL
+        return bool(setter())
+    except Exception:
+        LOGGER.debug("设置系统级 DPI 感知失败", exc_info=True)
+        return False
+
+
+def _enable_dpi_awareness() -> str:
+    """Enable PerMonitorV2 DPI awareness before any Win32 window is created.
+
+    A system-DPI-aware (or unaware) process is bitmap-stretched by Windows on
+    displays whose effective DPI differs from the system DPI, which makes both
+    text and images blurry on 4K/300% screens and mixed-DPI setups.  pywebview
+    6.2.1 only calls ``SetProcessDPIAware()`` inside ``webview.start()``, so the
+    app switches to PerMonitorV2 itself, falling back to Per-Monitor and then
+    system DPI awareness on older/restricted systems.  Returns the label of
+    the awareness actually in effect.
+    """
+    global _dpi_awareness_done, _dpi_awareness_mode
+    if not IS_WINDOWS:
+        _dpi_awareness_mode = "non-windows"
+        return _dpi_awareness_mode
+    if _dpi_awareness_done:
+        return _dpi_awareness_mode
+    _dpi_awareness_done = True
+    current = _query_dpi_awareness()
+    mode = current
+    if current not in {"per-monitor-v2", "per-monitor"}:
+        if _set_per_monitor_v2_awareness():
+            mode = "per-monitor-v2"
+        elif current in {"unaware", "unknown"}:
+            if _set_per_monitor_v1_awareness():
+                mode = "per-monitor"
+            elif _set_system_dpi_awareness():
+                mode = "system"
+            else:
+                mode = current
+        else:
+            # e.g. an AppCompat shim locks the process to system DPI awareness;
+            # Windows does not allow upgrading once awareness has been fixed.
+            mode = current
+    actual = _query_dpi_awareness()
+    if actual == "per-monitor-v2":
+        mode = "per-monitor-v2"
+    elif actual == "per-monitor" and mode != "per-monitor-v2":
+        mode = actual
+    elif actual in {"system", "unaware"}:
+        mode = actual
+    _dpi_awareness_mode = mode
+    if mode == "per-monitor-v2":
+        LOGGER.info("DPI 感知模式：PerMonitorV2")
+    elif mode == "per-monitor":
+        LOGGER.warning("DPI 感知模式：仅 Per-Monitor（非 V2）；高缩放或混合 DPI 屏幕可能模糊")
+    elif mode == "system":
+        LOGGER.warning(
+            "DPI 感知模式：仅系统级（非 PerMonitorV2）；300% 等缩放或混合 DPI 屏幕可能模糊"
+        )
+    elif mode == "unaware":
+        LOGGER.warning(
+            "DPI 感知模式：未感知；界面会被系统拉伸变模糊（请检查应用兼容性/缩放覆盖设置）"
+        )
+    else:
+        LOGGER.warning("DPI 感知模式未知：%s", mode)
+    return mode
 
 
 def _system_dpi_scale() -> float:
@@ -281,11 +450,18 @@ def _system_dpi_scale() -> float:
         return 1.0
     _enable_dpi_awareness()
     try:
-        dpi = int(ctypes.windll.user32.GetDpiForSystem())
-        if dpi > 0:
-            return max(1.0, dpi / 96.0)
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        getter = getattr(user32, "GetDpiForSystem", None)
+        if getter is not None:
+            getter.argtypes = []
+            getter.restype = wintypes.UINT
+            dpi = int(getter())
+            if dpi > 0:
+                return max(1.0, dpi / 96.0)
     except Exception:
-        pass
+        LOGGER.debug("GetDpiForSystem 失败", exc_info=True)
     try:
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
@@ -300,6 +476,101 @@ def _system_dpi_scale() -> float:
     except Exception:
         LOGGER.debug("读取系统 DPI 失败", exc_info=True)
     return 1.0
+
+
+def _monitor_dpi(monitor: Any) -> int:
+    """Effective DPI of an HMONITOR (falling back to the system/GDI DPI)."""
+    if not IS_WINDOWS:
+        return 96
+    try:
+        shcore = ctypes.WinDLL("shcore")
+        getter = getattr(shcore, "GetDpiForMonitor", None)
+        if getter is not None and monitor:
+            getter.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_uint),
+                ctypes.POINTER(ctypes.c_uint),
+            ]
+            getter.restype = ctypes.c_long
+            dpi_x = ctypes.c_uint(0)
+            dpi_y = ctypes.c_uint(0)
+            if (
+                int(getter(monitor, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y))) == 0
+                and dpi_x.value > 0
+            ):
+                return int(dpi_x.value)
+    except Exception:
+        LOGGER.debug("GetDpiForMonitor 失败", exc_info=True)
+    return max(96, int(round(_system_dpi_scale() * 96.0)))
+
+
+def _primary_monitor_metrics() -> tuple[int, int, int] | None:
+    """Return ``(work_width, work_height, dpi)`` for the primary monitor.
+
+    Width/height are physical pixels from ``GetMonitorInfoW`` (reliable after
+    PerMonitorV2 is enabled), and DPI comes from the monitor itself so window
+    sizes stay correct even when the system DPI differs from the display DPI.
+    """
+    if not IS_WINDOWS:
+        return None
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        user32.MonitorFromPoint.argtypes = [POINT, wintypes.DWORD]
+        user32.MonitorFromPoint.restype = ctypes.c_void_p
+        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.GetMonitorInfoW.restype = wintypes.BOOL
+        monitor = user32.MonitorFromPoint(POINT(0, 0), 1)  # MONITOR_DEFAULTTOPRIMARY
+        if monitor:
+            info = MONITORINFO()
+            info.cbSize = ctypes.sizeof(MONITORINFO)
+            if user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                width = int(info.rcWork.right - info.rcWork.left)
+                height = int(info.rcWork.bottom - info.rcWork.top)
+                if width > 0 and height > 0:
+                    dpi = _monitor_dpi(monitor)
+                    if dpi > 0:
+                        return width, height, dpi
+    except Exception:
+        LOGGER.debug("读取主显示器 DPI/工作区失败", exc_info=True)
+    return None
+
+
+def _fallback_work_area_physical() -> tuple[int, int] | None:
+    """Fallback physical screen area when GetMonitorInfoW is unavailable."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        rect = wintypes.RECT()
+        if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+            width = int(rect.right - rect.left)
+            height = int(rect.bottom - rect.top)
+            if width > 0 and height > 0:
+                return width, height
+        width = int(user32.GetSystemMetrics(0))
+        height = int(user32.GetSystemMetrics(1))
+        if width > 0 and height > 0:
+            return width, height
+    except Exception:
+        LOGGER.debug("读取屏幕工作区失败", exc_info=True)
+    return None
 
 
 def _fit_window_to_work_area(
@@ -366,35 +637,30 @@ def _fit_window_size(
 ) -> tuple[int, int]:
     """Keep a remembered window inside the current screen's work area.
 
-    SPI_GETWORKAREA is documented to return physical pixels regardless of the
-    caller's DPI awareness.  pywebview expects *logical* widths/heights and
-    multiplies them by the window scale, so convert the physical work area
-    first.  Without this, 620x740 becomes 1860x2220 on a 300% screen, i.e.
-    taller than the 2160-pixel display.
+    With PerMonitorV2 enabled, the primary monitor's work area and DPI are
+    queried in physical pixels and converted to logical sizes.  pywebview
+    expects *logical* widths/heights and multiplies them by the window scale,
+    so without this conversion 620x740 would become 1860x2220 on a 300%
+    screen, i.e. taller than the 2160-pixel display.
     """
     width = max(min_width, int(width))
     height = max(min_height, int(height))
     if not IS_WINDOWS:
         return width, height
     try:
-        from ctypes import wintypes
-
         _enable_dpi_awareness()
-        scale = _system_dpi_scale()
-        rect = wintypes.RECT()
-        if ctypes.windll.user32.SystemParametersInfoW(
-            0x0030, 0, ctypes.byref(rect), 0
-        ):  # SPI_GETWORKAREA (physical pixels)
-            physical_width = max(1, rect.right - rect.left)
-            physical_height = max(1, rect.bottom - rect.top)
+        metrics = _primary_monitor_metrics()
+        if metrics is not None:
+            physical_width, physical_height, dpi = metrics
+            scale = max(1.0, dpi / 96.0)
         else:
-            # SPI failure must not leave an oversized note on screen. Fall
-            # back to the primary monitor size (includes the taskbar, so this
-            # is deliberately the more conservative half-screen ceiling).
-            physical_width = max(1, int(ctypes.windll.user32.GetSystemMetrics(0)))
-            physical_height = max(1, int(ctypes.windll.user32.GetSystemMetrics(1)))
-        logical_width = max(1, int(physical_width / scale))
-        logical_height = max(1, int(physical_height / scale))
+            area = _fallback_work_area_physical()
+            if area is None:
+                return width, height
+            physical_width, physical_height = area
+            scale = _system_dpi_scale()
+        logical_width = max(1, int(round(physical_width / scale)))
+        logical_height = max(1, int(round(physical_height / scale)))
         if note:
             width, height = _fit_note_window_to_work_area(
                 width,
@@ -438,6 +704,20 @@ def _desktop_geometry(store: SettingsStore) -> tuple[int, int]:
         MIN_NOTE_WINDOW_HEIGHT,
         note=True,
     )
+
+
+def _right_edge_xy(
+    work_rect: tuple[int, int, int, int],
+    window_width: int,
+    window_scale: float,
+    margin: int = 24,
+) -> tuple[int, int]:
+    """Top-right window position in physical pixels for a monitor work area."""
+    scale = max(1.0, float(window_scale))
+    physical_margin = int(round(margin * scale))
+    x = int(work_rect[2]) - int(window_width) - physical_margin
+    y = int(work_rect[1]) + physical_margin
+    return x, y
 
 
 def _position_window_at_right(window: Any, margin: int = 24) -> bool:
@@ -498,10 +778,16 @@ def _position_window_at_right(window: Any, margin: int = 24) -> bool:
             user32.GetDpiForWindow.restype = wintypes.UINT
             window_scale = max(1.0, int(user32.GetDpiForWindow(hwnd)) / 96.0)
         except Exception:
-            window_scale = _system_dpi_scale()
-        physical_margin = int(round(margin * window_scale))
-        x = info.rcWork.right - width - physical_margin
-        y = info.rcWork.top + physical_margin
+            try:
+                window_scale = max(1.0, _monitor_dpi(monitor) / 96.0)
+            except Exception:
+                window_scale = _system_dpi_scale()
+        x, y = _right_edge_xy(
+            (info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom),
+            width,
+            window_scale,
+            margin,
+        )
         # NOSIZE | NOZORDER | NOACTIVATE
         ok = user32.SetWindowPos(hwnd, None, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)
         if ok:
@@ -561,6 +847,283 @@ def _apply_window_icon(window: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Post-creation DPI validation (window + WebView2 host)
+# ---------------------------------------------------------------------------
+def _js_dpi_snapshot(window: Any) -> dict[str, Any]:
+    """Read devicePixelRatio and viewport/screen metrics from the page."""
+    try:
+        script = (
+            "({dpr: Number(window.devicePixelRatio)||0,"
+            " innerWidth: Number(window.innerWidth)||0,"
+            " innerHeight: Number(window.innerHeight)||0,"
+            " outerWidth: Number(window.outerWidth)||0,"
+            " outerHeight: Number(window.outerHeight)||0,"
+            " availWidth: Number(window.screen && window.screen.availWidth)||0,"
+            " availHeight: Number(window.screen && window.screen.availHeight)||0})"
+        )
+        data = window.evaluate_js(script)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        LOGGER.debug("读取页面 DPI 信息失败", exc_info=True)
+        return {}
+
+
+def _window_dpi_metrics(window: Any) -> dict[str, Any]:
+    """Win32 outer/client size and effective DPI for a pywebview window."""
+    metrics: dict[str, Any] = {}
+    if not IS_WINDOWS:
+        return metrics
+    try:
+        from ctypes import wintypes
+
+        native = getattr(window, "native", None)
+        handle = getattr(native, "Handle", None)
+        if handle is None:
+            return metrics
+        hwnd = int(handle.ToInt64()) if hasattr(handle, "ToInt64") else int(handle)
+        user32 = ctypes.windll.user32
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        user32.GetClientRect.restype = wintypes.BOOL
+        user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+        user32.GetDpiForWindow.restype = wintypes.UINT
+        outer = wintypes.RECT()
+        client = wintypes.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(outer)):
+            metrics["outer_size"] = (
+                int(outer.right - outer.left),
+                int(outer.bottom - outer.top),
+            )
+        if user32.GetClientRect(hwnd, ctypes.byref(client)):
+            metrics["client_size"] = (
+                int(client.right - client.left),
+                int(client.bottom - client.top),
+            )
+        dpi = int(user32.GetDpiForWindow(hwnd))
+        if dpi > 0:
+            metrics["window_dpi"] = dpi
+    except Exception:
+        LOGGER.debug("读取窗口 DPI 指标失败", exc_info=True)
+    return metrics
+
+
+def _diagnose_dpi(
+    *,
+    process_mode: str,
+    window_dpi: int | None,
+    outer_size: tuple[int, int] | None,
+    client_size: tuple[int, int] | None,
+    expected_logical: tuple[int, int],
+    js: dict[str, Any] | None,
+    frameless: bool,
+) -> tuple[list[str], dict[str, Any]]:
+    """Return human-readable DPI problems and the measurements behind them."""
+    issues: list[str] = []
+    snapshot = dict(js or {})
+    details: dict[str, Any] = {
+        "process_mode": process_mode,
+        "window_dpi": window_dpi,
+        "window_scale": 0.0,
+        "outer_size": outer_size,
+        "client_size": client_size,
+        "expected_logical": expected_logical,
+        "js": snapshot,
+        "physical_matches": False,
+        "dpr_mismatch": False,
+        "dpr_underscaled": False,
+        "dpr_matches": False,
+    }
+    if process_mode and process_mode not in {"per-monitor-v2", "non-windows"}:
+        issues.append(f"进程 DPI 感知为 {process_mode}（非 PerMonitorV2）")
+    scale = 0.0
+    if window_dpi and window_dpi > 0:
+        scale = max(1.0, float(window_dpi) / 96.0)
+        details["window_scale"] = scale
+        target_size = client_size if frameless else outer_size
+        if target_size and expected_logical:
+            expected_w = expected_logical[0] * scale
+            expected_h = expected_logical[1] * scale
+            tolerance_w = max(8.0 if not frameless else 6.0, expected_w * 0.02)
+            tolerance_h = max(8.0 if not frameless else 6.0, expected_h * 0.02)
+            if (
+                abs(target_size[0] - expected_w) > tolerance_w
+                or abs(target_size[1] - expected_h) > tolerance_h
+            ):
+                issues.append(
+                    f"窗口物理尺寸 {target_size[0]}x{target_size[1]} 与期望 "
+                    f"{round(expected_w)}x{round(expected_h)}"
+                    f"（逻辑 {expected_logical[0]}x{expected_logical[1]} × {scale:.2f}）不符"
+                )
+            else:
+                details["physical_matches"] = True
+    dpr = float(snapshot.get("dpr") or 0.0)
+    details["js_dpr"] = dpr
+    if scale > 0:
+        if dpr <= 0:
+            issues.append("页面未报告 devicePixelRatio，无法确认 WebView2 是否按高 DPI 渲染")
+        elif abs(dpr - scale) > 0.05:
+            details["dpr_mismatch"] = True
+            if dpr < scale:
+                details["dpr_underscaled"] = True
+                issues.append(
+                    f"WebView2 devicePixelRatio={dpr:g} 低于窗口缩放 {scale:.2f}，文字/图片会模糊"
+                )
+            else:
+                issues.append(
+                    f"WebView2 devicePixelRatio={dpr:g} 高于窗口缩放 {scale:.2f}"
+                    "（可能是文本/页面缩放，不自动修改）"
+                )
+        else:
+            details["dpr_matches"] = True
+    inner_w = float(snapshot.get("innerWidth") or 0.0)
+    if frameless and expected_logical and inner_w > 0:
+        if abs(inner_w - expected_logical[0]) > 2:
+            issues.append(
+                f"页面视口宽度 {inner_w:g} 与期望逻辑宽度 {expected_logical[0]} 不一致"
+            )
+    if client_size and dpr > 0 and inner_w > 0:
+        css_physical_w = inner_w * dpr
+        if abs(css_physical_w - client_size[0]) > max(6.0, client_size[0] * 0.02):
+            issues.append(
+                f"页面视口×DPR={css_physical_w:g}px 与客户区物理宽度 {client_size[0]}px 不一致"
+            )
+    return issues, details
+
+
+def _repair_webview_rasterization_scale(window: Any, scale: float) -> bool:
+    """Best-effort correction of WebView2's RasterizationScale on the UI thread."""
+    if not IS_WINDOWS or scale <= 0:
+        return False
+    native = getattr(window, "native", None)
+    if native is None:
+        return False
+    try:
+        from System import Func, Type
+        from System.Reflection import BindingFlags
+    except Exception:
+        LOGGER.debug("无法加载 .NET 反射类型，跳过 WebView2 DPI 校正", exc_info=True)
+        return False
+    outcome: dict[str, Any] = {"ok": False, "old": None, "new": None, "error": ""}
+
+    def _apply() -> None:
+        try:
+            browser = getattr(native, "browser", None)
+            webview_control = getattr(browser, "webview", None)
+            if webview_control is None:
+                outcome["error"] = "webview control missing"
+                return
+            field = webview_control.GetType().GetField(
+                "_coreWebView2Controller",
+                BindingFlags.NonPublic | BindingFlags.Instance,
+            )
+            controller = field.GetValue(webview_control) if field is not None else None
+            if controller is None:
+                outcome["error"] = "controller not ready"
+                return
+            outcome["old"] = float(controller.RasterizationScale)
+            controller.RasterizationScale = float(scale)
+            outcome["new"] = float(controller.RasterizationScale)
+            outcome["ok"] = True
+        except Exception as exc:
+            outcome["error"] = f"{type(exc).__name__}: {exc}"
+
+    try:
+        native.Invoke(Func[Type](_apply))
+    except Exception:
+        LOGGER.debug("WebView2 RasterizationScale 校正调用失败", exc_info=True)
+        return False
+    if outcome["ok"]:
+        LOGGER.info(
+            "WebView2 RasterizationScale 已校正：%s → %s（期望 %s）",
+            outcome["old"],
+            outcome["new"],
+            scale,
+        )
+        return True
+    LOGGER.debug("WebView2 RasterizationScale 校正未生效：%s", outcome["error"])
+    return False
+
+
+def _validate_window_dpi(
+    window: Any,
+    expected_width: int,
+    expected_height: int,
+    *,
+    frameless: bool,
+    label: str,
+) -> dict[str, Any]:
+    """Log window/WebView2 DPI state after startup and repair a clear DPR mismatch."""
+    report: dict[str, Any] = {"label": label}
+    try:
+        process_mode = _query_dpi_awareness()
+        metrics = _window_dpi_metrics(window)
+        snapshot = _js_dpi_snapshot(window)
+        issues, details = _diagnose_dpi(
+            process_mode=process_mode,
+            window_dpi=metrics.get("window_dpi"),
+            outer_size=metrics.get("outer_size"),
+            client_size=metrics.get("client_size"),
+            expected_logical=(int(expected_width), int(expected_height)),
+            js=snapshot,
+            frameless=frameless,
+        )
+        report.update(details)
+        report["issues"] = issues
+        LOGGER.info(
+            "DPI 校验[%s]：进程=%s，窗口 DPI=%s（×%.2f），外框=%s，客户区=%s，"
+            "JS devicePixelRatio=%s，视口=%sx%s，可用屏幕=%sx%s，期望逻辑=%sx%s",
+            label,
+            details["process_mode"],
+            details["window_dpi"],
+            details["window_scale"],
+            details["outer_size"],
+            details["client_size"],
+            details["js"].get("dpr"),
+            details["js"].get("innerWidth"),
+            details["js"].get("innerHeight"),
+            details["js"].get("availWidth"),
+            details["js"].get("availHeight"),
+            expected_width,
+            expected_height,
+        )
+        for issue in issues:
+            LOGGER.warning("DPI 校验[%s]：%s", label, issue)
+        if details.get("dpr_underscaled") and details.get("physical_matches"):
+            report["repaired"] = _repair_webview_rasterization_scale(
+                window, details["window_scale"]
+            )
+        return report
+    except Exception:
+        LOGGER.debug("DPI 校验[%s]失败", label, exc_info=True)
+        return report
+
+
+def _schedule_dpi_validation(
+    window: Any,
+    expected_width: int,
+    expected_height: int,
+    *,
+    frameless: bool,
+    label: str,
+    delay: float = 0.45,
+) -> None:
+    """Validate DPI shortly after load without delaying the first paint."""
+    def run() -> None:
+        _validate_window_dpi(
+            window,
+            expected_width,
+            expected_height,
+            frameless=frameless,
+            label=label,
+        )
+
+    timer = threading.Timer(max(0.0, delay), run)
+    timer.daemon = True
+    timer.start()
+
+
+# ---------------------------------------------------------------------------
 # HTTP server
 # ---------------------------------------------------------------------------
 def _start_http_server(app: Any, host: str, port: int) -> tuple[Any, threading.Thread]:
@@ -597,10 +1160,96 @@ def _wait_for_server(port: int, timeout: float = 8.0) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Self restart (transparent note width changes)
+# ---------------------------------------------------------------------------
+def _restart_entry_path(entry: str | os.PathLike[str] | None = None) -> Path | None:
+    """Locate the app.py / app.pyc entry that the current process was started with."""
+    candidates: list[Path] = []
+    if entry is not None:
+        candidates.append(Path(entry))
+    if sys.argv and sys.argv[0]:
+        candidates.append(Path(sys.argv[0]))
+    try:
+        candidates.append(Path(__file__))
+    except NameError:  # pragma: no cover - executed oddly
+        pass
+    for candidate in candidates:
+        try:
+            resolved = candidate.expanduser().resolve()
+        except OSError:
+            continue
+        if resolved.is_file() and resolved.suffix.lower() in {".py", ".pyc"}:
+            return resolved
+    for name in ("app.py", "app.pyc"):
+        fallback = APP_ROOT / name
+        if fallback.is_file():
+            return fallback.resolve()
+    return None
+
+
+def _build_restart_spec(
+    raw_argv: Iterable[str] | None = None,
+    *,
+    executable: str | os.PathLike[str] | None = None,
+    entry: str | os.PathLike[str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+    frozen: bool | None = None,
+) -> tuple[list[str], str] | None:
+    """Build the command and working directory needed to relaunch this app."""
+    args = [str(item) for item in (raw_argv or [])]
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
+    exe = str(executable if executable is not None else sys.executable)
+    if not exe:
+        return None
+    workdir = str(cwd if cwd is not None else os.getcwd())
+    if is_frozen:
+        return [exe, *args], workdir
+    entry_path = _restart_entry_path(entry)
+    if entry_path is None:
+        return None
+    return [exe, str(entry_path), *args], workdir
+
+
+def _spawn_restart(restart_spec: tuple[list[str], str] | None) -> bool:
+    """Start the replacement process (the caller must release the mutex first)."""
+    if not restart_spec:
+        return False
+    command, workdir = restart_spec
+    env = os.environ.copy()
+    env[_RESTART_ENV_FLAG] = "1"
+    kwargs: dict[str, Any] = {
+        "cwd": workdir,
+        "env": env,
+        "close_fds": True,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if IS_WINDOWS and creationflags:
+        kwargs["creationflags"] = creationflags
+    try:
+        subprocess.Popen(command, **kwargs)
+    except Exception:
+        LOGGER.exception("自动重启失败，命令：%s", command)
+        return False
+    LOGGER.info("已启动新进程（自动重启）：%s", command)
+    return True
+
+
+def _restart_after_exit(restart_spec: tuple[list[str], str] | None) -> bool:
+    """Release the single-instance mutex, then launch the replacement process."""
+    _release_single_instance()
+    return _spawn_restart(restart_spec)
+
+
+# ---------------------------------------------------------------------------
 # Main flows
 # ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     _enable_dpi_awareness()
+    raw_argv = list(argv) if argv is not None else list(sys.argv[1:])
+    startup_cwd = os.getcwd()
     args = parse_args(argv)
     # PowerShell enumeration of secondary NICs can take several seconds; never
     # put that on the board request or window-startup path.
@@ -612,6 +1261,14 @@ def main(argv: list[str] | None = None) -> int:
     store = SettingsStore(paths.settings)
     LOGGER.info("启动 %s %s（作者 %s，%s）", APP_NAME, VERSION, AUTHOR, LICENSE_NAME)
     LOGGER.info("数据目录：%s", paths.root)
+    dpi_mode = _dpi_awareness_mode or _query_dpi_awareness()
+    if dpi_mode == "per-monitor-v2":
+        LOGGER.info("DPI 感知模式：PerMonitorV2")
+    elif dpi_mode != "non-windows":
+        LOGGER.warning("DPI 感知模式：%s（未达到 PerMonitorV2，界面可能模糊）", dpi_mode)
+    if os.environ.get(_RESTART_ENV_FLAG) == "1":
+        LOGGER.info("本次启动来自便签宽度切换后的自动重启。")
+        os.environ.pop(_RESTART_ENV_FLAG, None)
 
     gui_mode = not args.no_window
     browser_mode = args.browser and not args.no_window
@@ -630,6 +1287,10 @@ def main(argv: list[str] | None = None) -> int:
         and IS_WINDOWS
         and requested_mode == "desktop"
     )
+    restart_spec = (
+        _build_restart_spec(raw_argv, cwd=startup_cwd) if desktop_mode else None
+    )
+    restart_requested = False
     if gui_mode:
         LOGGER.info(
             "启动方式：%s",
@@ -736,8 +1397,17 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             if desktop_mode:
-                return _run_desktop_window(app, store, paths, desktop_url, stop_event)
-            return _run_native_window(app, store, paths, local_url, stop_event)
+                exit_code, restart_requested = _run_desktop_window(
+                    app,
+                    store,
+                    paths,
+                    desktop_url,
+                    stop_event,
+                    restart_spec=restart_spec,
+                )
+            else:
+                exit_code = _run_native_window(app, store, paths, local_url, stop_event)
+            return exit_code
         except Exception as exc:
             LOGGER.exception("桌面窗口启动失败，改用默认浏览器打开")
             _message_box(
@@ -765,6 +1435,14 @@ def main(argv: list[str] | None = None) -> int:
             http_thread.join(timeout=3.0)
         except Exception:
             pass
+        if restart_requested and restart_spec:
+            LOGGER.info("正在自动重启班级作业板以应用新便签宽度……")
+            if not _restart_after_exit(restart_spec):
+                LOGGER.error("自动重启失败，请手动重新打开班级作业板。")
+                _message_box(
+                    "便签宽度已保存，但自动重启失败。\n\n请重新打开班级作业板。",
+                    error=True,
+                )
         LOGGER.info("班级作业板已退出。")
 
 
@@ -774,7 +1452,8 @@ def _run_desktop_window(
     paths: DataPaths,
     desktop_url: str,
     stop_event: threading.Event,
-) -> int:
+    restart_spec: tuple[list[str], str] | None = None,
+) -> tuple[int, bool]:
     """Open the compact transparent note panel at the right edge of the desktop.
 
     The window is frameless/transparent but NOT maximized: it leaves most of
@@ -785,7 +1464,25 @@ def _run_desktop_window(
 
     settings = store.snapshot()
     width, height = _desktop_geometry(store)
-    bridge = NativeApi(store, paths, mode="desktop")
+    restart_requested = threading.Event()
+
+    def request_restart() -> None:
+        if restart_requested.is_set():
+            return
+        restart_requested.set()
+        LOGGER.info("便签宽度已保存，正在关闭窗口并自动重启……")
+        try:
+            window.destroy()
+        except Exception:
+            restart_requested.clear()
+            LOGGER.exception("自动重启时关闭窗口失败")
+
+    bridge = NativeApi(
+        store,
+        paths,
+        mode="desktop",
+        on_restart=request_restart if restart_spec is not None else None,
+    )
     window = webview.create_window(
         APP_NAME,
         desktop_url,
@@ -818,13 +1515,18 @@ def _run_desktop_window(
     def after_loaded() -> None:
         _apply_window_icon(window)
         position_once()
+        _schedule_dpi_validation(
+            window, width, height, frameless=True, label="桌面便签"
+        )
 
+    if restart_spec is None:
+        LOGGER.warning("无法构建自动重启命令，便签宽度调整将尝试在当前窗口直接生效")
     window.events.shown += position_once
     window.events.loaded += after_loaded
     LOGGER.info("打开桌面便签小窗：%s×%s（右侧半屏宽、高度贴底、透明、无边框）", width, height)
     webview.start()
     LOGGER.info("桌面便签窗口已关闭。")
-    return 0
+    return 0, restart_requested.is_set()
 
 
 def _run_native_window(
@@ -878,6 +1580,9 @@ def _run_native_window(
 
     def after_loaded() -> None:
         _apply_window_icon(window)
+        _schedule_dpi_validation(
+            window, width, height, frameless=False, label="普通窗口"
+        )
 
     window.events.closing += on_closing
     window.events.loaded += after_loaded

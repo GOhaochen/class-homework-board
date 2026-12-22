@@ -1,6 +1,10 @@
 
 1 ICON "../../assets/app.ico"
 
+/* Application manifest: PerMonitorV2 DPI awareness, Windows 10/11 supportedOS,
+   Common Controls v6 and longPathAware. Keep app.manifest in sync with app.rc. */
+1 24 "app.manifest"
+
 1 VERSIONINFO
 FILEVERSION 1,1,0,0
 PRODUCTVERSION 1,1,0,0
