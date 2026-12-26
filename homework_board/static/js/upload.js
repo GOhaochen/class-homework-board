@@ -35,6 +35,21 @@
     return (size / 1024 / 1024).toFixed(1) + " MB";
   }
 
+  function isValidDateValue(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const check = new Date(year, month - 1, day);
+    return check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === day;
+  }
+
+  function isValidTimeValue(value) {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ""));
+  }
+
   function extensionOf(name) {
     const match = /\.([^.]+)$/.exec(String(name || ""));
     return match ? "." + match[1].toLowerCase() : "";
@@ -83,6 +98,8 @@
       content: $("#uploadContent"),
       due: $("#uploadDue"),
       dueTime: $("#uploadDueTime"),
+      dueTimeLabel: $("#uploadDueTimeLabel"),
+      dueHint: $("#uploadDueHint"),
       photoPickBtn: $("#photoPickBtn"),
       filePickBtn: $("#filePickBtn"),
       photoInput: $("#photoInput"),
@@ -400,8 +417,20 @@
   }
 
   function applyDueDefaults() {
-    if (el.due) el.due.value = state.defaultDueDate || "";
-    if (el.dueTime) el.dueTime.value = state.defaultDueTime || "07:50";
+    const time = state.defaultDueTime || "07:50";
+    if (el.due) {
+      el.due.value = state.defaultDueDate || "";
+      el.due.dataset.lastValid = el.due.value;
+    }
+    if (el.dueTime) {
+      el.dueTime.value = time;
+      el.dueTime.dataset.lastValid = time;
+    }
+    if (el.dueTimeLabel) el.dueTimeLabel.textContent = "默认 " + time;
+    if (el.dueHint) {
+      el.dueHint.textContent =
+        "截止日期默认取下一个工作日，并按设置中的默认时间（" + time + "）截止；周末和法定节假日自动顺延。";
+    }
   }
 
   function validateForm() {
@@ -420,6 +449,16 @@
     if (!el.title.value.trim()) {
       showError("请填写作业标题。");
       el.title.focus();
+      return false;
+    }
+    if (el.due && el.due.value && !isValidDateValue(el.due.value)) {
+      showError("截止日期无效：年份需为 4 位数（2000–2100），且日期需真实存在。");
+      el.due.focus();
+      return false;
+    }
+    if (el.dueTime && el.dueTime.value && !isValidTimeValue(el.dueTime.value)) {
+      showError("截止时间无效：请输入 24 小时制 HH:MM（00:00–23:59）。");
+      el.dueTime.focus();
       return false;
     }
     return true;
@@ -557,6 +596,37 @@
       state.files.splice(index, 1);
       hideError();
       renderFileList();
+    });
+    const normalizeDue = (input, kind) => {
+      if (!input) return;
+      const badInput = Boolean(input.validity && input.validity.badInput);
+      const valid = kind === "date" ? isValidDateValue(input.value) : isValidTimeValue(input.value);
+      if (badInput || (input.value && !valid)) {
+        input.value = input.dataset.lastValid || (kind === "date" ? state.defaultDueDate : state.defaultDueTime) || "";
+        showError(
+          kind === "date"
+            ? "截止日期无效：年份需为 4 位数（2000–2100），且日期需真实存在；已恢复上一次有效日期。"
+            : "截止时间无效：请输入 00:00–23:59；已恢复上一次有效时间。"
+        );
+      } else if (!input.value) {
+        input.dataset.lastValid = "";
+        hideError();
+      } else {
+        input.dataset.lastValid = input.value;
+        hideError();
+      }
+    };
+    [el.due, el.dueTime].forEach((input, index) => {
+      if (!input) return;
+      const kind = index === 0 ? "date" : "time";
+      input.addEventListener("change", () => normalizeDue(input, kind));
+      input.addEventListener("blur", () => normalizeDue(input, kind));
+      input.addEventListener("input", () => {
+        if (input.value && (kind === "date" ? isValidDateValue(input.value) : isValidTimeValue(input.value))) {
+          input.dataset.lastValid = input.value;
+          hideError();
+        }
+      });
     });
     el.form.addEventListener("submit", submitForm);
     el.form.addEventListener("keydown", (event) => {

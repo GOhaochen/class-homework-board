@@ -8,13 +8,20 @@ import copy
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
+from .constants import DEFAULT_DUE_TIME
+
 logger = logging.getLogger(__name__)
+
+#: Canonical 24-hour time used for default deadlines.  Only zero-padded HH:MM
+#: in 00:00-23:59 is accepted; values such as 24:00, 07:60 or 7:50 are rejected.
+DUE_TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "schema": 1,
@@ -27,9 +34,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "class_name": "",
     "weather_city": "",
     "onboarding_seen": False,
+    "default_due_time": DEFAULT_DUE_TIME,
     "window": {"width": 1440, "height": 900},
     "note_window": {"width": 620, "height": 740},
 }
+
+
+def sanitize_due_time(value: Any, default: str = DEFAULT_DUE_TIME) -> str:
+    """Return a valid canonical ``HH:MM`` string, falling back to *default*."""
+    if isinstance(value, str):
+        candidate = value.strip()
+        if DUE_TIME_RE.fullmatch(candidate):
+            return candidate
+    return default
 
 
 def _deep_merge(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
@@ -102,6 +119,9 @@ class SettingsStore:
             data["window_mode"] = "desktop"
         if not isinstance(data.get("onboarding_seen"), bool):
             data["onboarding_seen"] = False
+        data["default_due_time"] = sanitize_due_time(
+            data.get("default_due_time"), DEFAULT_DUE_TIME
+        )
         weather_city = data.get("weather_city", "")
         data["weather_city"] = (
             weather_city.strip()[:40] if isinstance(weather_city, str) else ""

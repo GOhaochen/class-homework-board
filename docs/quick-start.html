@@ -163,18 +163,18 @@
 
     <p class="lead">
       启动后，桌面右侧会出现一个便签小窗，<strong>占右半边屏幕（宽度最多一半、高度贴底）</strong>（4K 300% 约 620×656，1080p 约 620×1016），
-      <strong>不占满整个屏幕</strong>。顶部日期栏（class+时间一行、日期+天气一行）与倒计日栏和下方两列卡片等宽对齐；界面<strong>扁平化、无阴影</strong>。作业以<strong>紧凑卡片</strong>显示：100% 字号首屏完整显示 <strong>8 张</strong>（2 列 × 4 行）；<strong>长标题自动缩小字号完整显示，不用省略号</strong>；正文最多 2 行。首次启动自动弹出 4 步<strong>新手引导</strong>。
+      <strong>不占满整个屏幕</strong>。顶部日期栏与倒计日栏<strong>同宽同高</strong>（620 下各 290×59.2px）并对齐卡片列；界面扁平无阴影；便签模式隐藏任务栏图标并<strong>驻留系统托盘</strong>。100% 字号首屏完整显示 <strong>8 张</strong>紧凑卡片；长标题自动缩小完整显示；有图附件在卡片右下角显示缩略图（最多 2 张 + “+N”）；左下角常驻<strong>紧凑上传二维码</strong>；首次启动自动弹出 4 步<strong>新手引导</strong>。
     </p>
 
     <div class="quick-row">
       <div class="quick"><span class="quick-no">1</span><div><b>打开软件</b><small>安装版按向导安装；便携版解压后双击“班级作业板.exe”</small></div></div>
-      <div class="quick"><span class="quick-no">2</span><div><b>记作业</b><small>点底部工具条“记作业”；截止默认下一工作日 07:50</small></div></div>
+      <div class="quick"><span class="quick-no">2</span><div><b>记作业</b><small>点底部工具条“记作业”；默认下一工作日 + 默认截止时间（初始 07:50）</small></div></div>
       <div class="quick"><span class="quick-no">3</span><div><b>扫码上传</b><small>手机和电脑连同一个 Wi‑Fi</small></div></div>
     </div>
 
     <figure class="board-shot">
       <img src="screenshots/desktop.png" alt="桌面右侧的班级作业板右半边全高便签小窗">
-      <figcaption>示意图：4K 300% 时便签约 620×656，位于右侧、占右半边全高；顶部日期栏/倒计日栏与两列卡片等宽对齐；100% 字号首屏 8 张紧凑卡片，长标题自动缩小完整显示；无悬浮二维码，工具条贴屏幕底。背景与示例作业为示意。</figcaption>
+      <figcaption>示意图（v1.2.0）：4K 300% 时便签约 620×656，位于右侧、占右半边全高；顶部日期栏/倒计日栏同宽同高；100% 字号首屏 8 张紧凑卡片，长标题自动缩小完整显示，带图附件显示内联缩略图；左下角常驻紧凑二维码（约 60px），工具条贴屏幕底。背景与示例作业为示意。</figcaption>
     </figure>
 
     <div class="chips">
@@ -182,27 +182,27 @@
       <span>8 张紧凑卡片</span>
       <span>数学 / 英语 A、B 层</span>
       <span>全科通用预设不改范围</span>
-      <span>默认下一工作日 07:50</span>
-      <span>天气与倒计日</span>
+      <span>默认时间可设</span>
+      <span>历史与导出 PNG</span>
     </div>
 
     <div class="cover-tip">
       <b>第一次使用：</b>如果 Windows 防火墙弹出提示，请允许访问。安装版可在向导中勾选桌面快捷方式和开机自启；便携版可以双击一次“创建桌面快捷方式.bat”。
-      缺少 WebView2 时会自动用浏览器打开普通窗口。首次启动自动弹出 4 步新手引导；空状态可点“记第一条作业”或“新手引导”。便签模式不显示悬浮二维码，点工具条“二维码”即可打开（普通窗口左侧保留）。
+      缺少 WebView2 时会自动用浏览器打开普通窗口。首次启动自动弹出 4 步新手引导；空状态可点“记第一条作业”或“新手引导”。便签左下角常驻紧凑二维码，点击可放大；工具条“二维码”仍保留。1.2.0 修复启动白边、置顶卡死与显示方式切换；切换宽度/显示方式会自动重启（约 1–3 秒）。
     </div>
 
     <div class="two-col" style="margin-top:3.5mm">
       <div>
         <h3>桌面便签（默认）</h3>
-        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px；日期栏约 62px、倒计日栏约 59px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张。</p>
+        <p>透明竖条放在桌面右侧，宽最多占一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016。顶部日期栏/倒计日栏同宽同高（620 下各 290×59.2px）；100% 字号完整显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张、90% 更多；左下角常驻紧凑二维码；切宽度自动重启（约 1–3 秒）。</p>
       </div>
       <div>
         <h3>普通窗口</h3>
-        <p>需要按科目筛选、看完整正文/附件缩略图或全屏时，在“设置 → 显示与便签 → 显示方式”切换后重新打开；默认约 1440×900。</p>
+        <p>需要按科目筛选、历史/导出或全屏时，在“设置 → 显示与便签 → 显示方式”切到“普通窗口”，软件会<strong>自动重启到新模式</strong>（约 1–3 秒）；默认约 1440×900；窗口按钮为“小窗口 / 最大化 / 全屏”；左上角不显示版本号。</p>
       </div>
     </div>
 
-    <div class="page-foot"><span class="foot-brand"><a href="https://fire-tnt.cn" target="_blank" rel="noopener"><img class="foot-logo" src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a> · GNU GPL v3.0 或更高版本</span><span>1 / 5</span></div>
+    <div class="page-foot"><span class="foot-brand"><a href="https://fire-tnt.cn" target="_blank" rel="noopener"><img class="foot-logo" src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a> · GNU GPL v3.0 或更高版本</span><span>1 / 7</span></div>
   </section>
 
   <section class="page">
@@ -216,24 +216,25 @@
 
     <figure class="shot">
       <img src="screenshots/desktop-add.png" alt="记作业界面">
-      <figcaption>记作业窗口（宽屏桌面便签 960×1016 示意）；620×656 便签中为同一表单，弹窗内可上下滚动。表单已无“发布人”。</figcaption>
+      <figcaption>记作业窗口（宽屏桌面便签 960×1016，向下滚动到日期/时间区域）；示例默认时间 08:30（初始 07:50），日期预填下一工作日；含快捷日期/时间与实时截止预览；已无“发布人”。</figcaption>
     </figure>
 
     <ol class="steps">
       <li>点底部工具条里绿色的 <b>“记作业”</b>。有预设就先点一下，例如“练习册”；<b>“全科通用”预设任何科都能点，但不会改变发布范围/科目/层级</b>，只有发布范围选“全科”才发到所有科目。</li>
+      <li>日期/时间可用快捷按钮：今天 / 明天 / 下一工作日；默认 / 12:00 / 18:00 / 22:00；下方实时显示“截止时间：…”。日期限 2000–2100 且须真实，时间限 00:00–23:59，非法输入自动纠正并提示。</li>
       <li>选择 <b>单科</b> 或 <b>全科</b>；数学、英语需要选择 <b>A 层</b>、<b>B 层</b> 或 <b>A/B 通用</b>。</li>
-      <li>填写标题和内容。<b>截止日期</b>已默认下一个工作日，<b>截止时间</b>默认 <b>07:50</b>，可以按需修改。</li>
+      <li>填写标题和内容。<b>截止日期</b>默认下一个工作日，<b>截止时间</b>采用“设置 → 默认截止时间”（初始 <b>07:50</b>，可改如 08:30），都可以按需修改。</li>
       <li>周末和法定节假日会自动顺延；内置 2026–2027 年国务院安排，<b>调休补班的周末也算工作日</b>。</li>
-      <li>需要时添加图片或文件，点 <b>“保存作业”</b>。卡片显示“明天 07:50 截止”等日期+时间；<b>长标题自动缩小字号完整显示，不用省略号</b>（极长才回退 2 行小字、正文收为 1 行）；正文最多 2 行；有附件时左上角显示“文件图标 + 数量”。<b>点卡片直接编辑</b>；右下角<b>锁按钮</b>可锁定；<b>删除在编辑窗口左下角“删除作业”</b>。</li>
+      <li>需要时添加图片或文件，点 <b>“保存作业”</b>。卡片显示截止日期+时间；<b>长标题自动缩小字号完整显示，不用省略号</b>；正文最多 2 行；有图附件在卡片右下角显示缩略图（最多 2 张 + “+N”，点击放大），无图文件显示“文件图标 + 数量”。<b>点卡片直接编辑</b>；<b>锁定/解锁与删除都在编辑窗口左下角</b>（锁定后只读，删除为“删除作业”）。</li>
     </ol>
 
     <div class="spacer"></div>
     <div class="callout">
       <b>预设分两类：</b>“练习册”“伴你学”适合设为全科通用（只表示各科都能点选，<b>不改变发布范围</b>）；“背诵单词”设为单科（英语，会选好科目和层级）。
       到“设置 → 预设作业”里可以新增、修改或删除。便签占右半边全高、使用紧凑卡片：100% 字号下 620×656 一次完整显示 8 张（2 列 × 4 行，1080p 约 12 张）；115% 约 6 张、130% 约 4 张；作业更多时在便签区滚动。
-      想看完整正文/附件缩略图、按科目筛选或一次看更多，请切换到“普通窗口”。便签模式不显示悬浮二维码，点工具条“二维码”即可打开。
+      想看完整正文/附件、按科目筛选或一次看更多，请切换到“普通窗口”。左下角常驻紧凑二维码，点击可放大；工具条“二维码”仍保留。
     </div>
-    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 5</span></div>
+    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 7</span></div>
   </section>
 
   <section class="page">
@@ -248,11 +249,11 @@
     <div class="figure-row">
       <figure>
         <img src="screenshots/qr-card.png" alt="手机上传二维码">
-        <figcaption>点工具条的“二维码”按钮打开；便签模式没有悬浮二维码纸片，普通窗口左侧保留二维码卡片。</figcaption>
+        <figcaption>扫便签左下角常驻紧凑二维码（约 60px，点击放大），或点工具条/普通窗口左侧的二维码卡片打开。</figcaption>
       </figure>
       <figure>
         <img src="screenshots/upload-mobile.png" alt="手机上传页面">
-        <figcaption>手机上传页（滚动到截止时间处）：默认下一工作日和 07:50，没有“发布人”。</figcaption>
+        <figcaption>手机上传页（滚动到截止时间处）：示例默认下一工作日与 08:30（初始 07:50）；同步日期/时间校验；没有“发布人”。</figcaption>
       </figure>
     </div>
 
@@ -260,7 +261,7 @@
       <li>确认手机和电脑连接的是 <b>同一个 Wi‑Fi / 局域网</b>。</li>
       <li>扫码打开手机上传页。</li>
       <li>在手机上选择单科/全科、科目和层级，点选预设或直接填标题和内容。</li>
-      <li>截止日期默认下一工作日、时间默认 07:50，可以改；无需填写“发布人”。</li>
+      <li>截止日期默认下一工作日、时间采用默认截止时间（初始 07:50，可改如 08:30），可以改；非法日期/时间会自动纠正并提示；无需填写“发布人”。</li>
       <li>可以拍照、选择图片或文件，然后点底部的 <b>“发布到白板”</b>；几秒后便签小窗自动出现这项作业。</li>
     </ol>
 
@@ -269,7 +270,7 @@
       <b>手机打不开？</b>先确认不是“访客 Wi‑Fi”；再到“设置 → 网络与数据”点“刷新地址”，或换一个“用于扫码的网络地址”；
       仍不行时点“允许手机访问（修复防火墙）”，在 Windows 的权限弹窗里点“是”。
     </div>
-    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 5</span></div>
+    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 7</span></div>
   </section>
 
   <section class="page">
@@ -290,7 +291,7 @@
       <div class="card">
         <span class="tagline">右半边全高</span>
         <h3>窗口大小与位置</h3>
-        <p>占右半边（宽最多一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016），最小宽度 480；工具条贴屏幕底。100% 字号完整显示 8 张（2 列 × 4 行）；顶部日期栏/倒计日栏与两列卡片等宽对齐（620 宽各约 290px；日期栏约 62px、倒计日栏约 59px）；长标题自动缩小字号完整显示（不用省略号），极长才回退 2 行、正文收为 1 行；扁平化、无阴影。按钮“紧凑小窗 / 较宽便签”只调宽度；<b>切换宽度会保存新宽度并自动重启便签（约 1–3 秒，设置弹窗关闭并提示“正在重启便签以应用新宽度…”）</b>，同宽不重启、连点合并；普通窗口仍原地缩放。</p>
+        <p>占右半边（宽最多一半、高度贴底；4K 300% 约 620×656，1080p 约 620×1016），最小宽度 480；工具条贴屏幕底。100% 字号完整显示 8 张；顶部日期栏/倒计日栏<b>同宽同高</b>（620 下各 290×59.2px）；长标题自动缩小完整显示；扁平无阴影；左下角常驻紧凑二维码；便签模式隐藏任务栏图标并驻留系统托盘。<b>切换宽度或显示方式会自动重启</b>（约 1–3 秒，设置弹窗关闭并提示“正在重启…”）；同宽不重启、连点合并；普通窗口内原地缩放；左上角不显示版本号。</p>
       </div>
       <div class="card">
         <span class="tagline">不被挡住</span>
@@ -309,19 +310,19 @@
         <h3>天气与倒计日</h3>
         <p>日期与天气同一行显示（如“2026年12月23日 星期三 北京 晴 -6°C”）；留空按 IP 自动定位，也可填写“天气城市”；断网或失败时自动隐藏。倒计日：顶部倒计日栏与右侧卡片列等宽，默认显示最近一项；点工具条图标管理全部。</p>
         <h3 style="margin-top:3.2mm">作业记录与备份</h3>
-        <p>作业、图片和设置都在数据文件夹里（安装版默认在安装目录的 <b>data</b>，便携版在解压目录的 <b>data</b>）。先退出软件，再复制这个文件夹即可备份。</p>
+        <p>作业、图片和设置都在数据文件夹里（安装版默认在安装目录的 <b>data</b>，便携版在解压目录的 <b>data</b>）。先退出软件，再复制这个文件夹即可备份。默认截止时间在“设置 → 显示与便签”修改；历史与导出见第 6 页。</p>
       </div>
       <div>
         <h3>普通窗口模式</h3>
-        <p>需要按科目筛选、使用大窗口或全屏时，在“设置 → 显示与便签 → 显示方式”切换到“普通窗口”，退出后重新打开；不受便签宽度上限限制，默认约 1440×900。</p>
+        <p>需要按科目筛选、历史/导出或全屏时，在“设置 → 显示与便签 → 显示方式”切到“普通窗口”，软件会<strong>自动重启到新模式</strong>（约 1–3 秒，无需手动退出重开）；不受便签宽度上限限制，默认约 1440×900；窗口按钮为“小窗口 / 最大化 / 全屏”。</p>
         <h3 style="margin-top:3.2mm">常见问题</h3>
         <ul>
           <li>为什么只看到几项作业？100% 字号 620×656 显示 8 张（1080p 约 12 张）；115% 约 6 张、130% 约 4 张；滚动或切“普通窗口”。</li>
-          <li>二维码纸片不见了？便签模式已收起悬浮二维码；点工具条“二维码”即可打开，普通窗口左侧仍保留。</li>
-          <li>长标题变小/附件只显示数字？标题自动缩小完整显示（不用省略号），极长回退 2 行；附件只显示“文件图标 + 数量”，点卡片看详情。</li>
-          <li>怎么编辑/删除/锁定？点卡片编辑；右下角锁按钮锁定后不可编辑/删除；删除在编辑窗左下角“删除作业”；普通窗口也有锁和编辑/删除。</li>
+          <li>左下角小二维码是什么？常驻紧凑上传二维码（约 60px，不占卡片区）；点击放大；工具条“二维码”仍可用。</li>
+          <li>长标题变小/图片附件？标题自动缩小完整显示（不用省略号）；有图附件在卡片右下角显示缩略图（最多 2 张 + “+N”），无图文件显示“文件图标 + 数量”。</li>
+          <li>怎么编辑/删除/锁定？点卡片编辑；锁定/解锁与删除都在编辑窗口左下角；锁定后只读，解锁后可改；普通窗口锁定后编辑进只读、删除禁用。</li>
           <li>全科通用预设会发到所有科目吗？不会；它只让各科都能点选，不改变发布范围；选“全科”才发全部科目。</li>
-          <li>更新/卸载会删作业吗？不会，安装、更新、卸载和便携升级都保留 data。切换宽度自动重启（约 1–3 秒）属正常。</li>
+          <li>更新/卸载会删作业吗？不会，安装、更新、卸载和便携升级都保留 data。切换宽度/显示方式自动重启（约 1–3 秒）属正常。</li>
           <li>更多见 README.md 与 docs/教师使用说明.md；反馈入口：<a href="https://support.fire-tnt.cn/class">support.fire-tnt.cn/class</a>。</li>
         </ul>
       </div>
@@ -332,7 +333,7 @@
       <b>小提示：</b>便签只占右半边屏幕，不会自动全屏；退出请点底部工具条最右边的“退出”，先退出再复制 data 文件夹备份。
       入口：<b>设置 → 关于</b> 可查看版本、BD1BWG 字标（点击访问 fire-tnt.cn）；反馈在设置左侧栏“反馈与支持”（关于页无反馈项）。
     </div>
-    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 5</span></div>
+    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 7</span></div>
   </section>
 
   <section class="page">
@@ -340,22 +341,22 @@
       <div class="page-no">04</div>
       <div>
         <h2>新手引导与卡片锁定</h2>
-        <p>第一次启动自动弹出引导；便签卡片点一下编辑，锁住后不怕误改。</p>
+        <p>第一次启动自动弹出引导；点卡片打开编辑，锁定在编辑窗口左下角，锁住后不怕误改。</p>
       </div>
     </div>
 
     <div class="guide-figs">
       <figure>
         <img src="screenshots/guide.png" alt="新手引导弹窗">
-        <figcaption>首次启动自动弹出 4 步引导（记作业/预设、点卡片编辑与锁定、扫码上传、工具条）；关掉后空状态可重开。</figcaption>
+        <figcaption>首次启动自动弹出 4 步引导；支持左右滑动、圆点定位与方向键 ←/→；设置底部或空状态可重开。</figcaption>
       </figure>
       <figure>
         <img src="screenshots/desktop-locked.png" alt="锁定卡片">
-        <figcaption>点击卡片直接编辑；右下角锁按钮可锁定/解锁。锁定后闭锁高亮，不能编辑或删除（后端返回 409）。</figcaption>
+        <figcaption>点击卡片打开编辑窗口；左下角“锁定此作业/解锁”与“删除作业”。锁定后只读（顶部提示“已锁定”），解锁后才能改。</figcaption>
       </figure>
       <figure>
         <img src="screenshots/empty-guide.png" alt="空状态">
-        <figcaption>还没有作业时：主按钮“记第一条作业”，旁边“新手引导”可重开；日期栏已是“日期 + 天气”同一行。</figcaption>
+        <figcaption>还没有作业时：主按钮“记第一条作业”，旁边“新手引导”可重开；顶部两栏等大、左下角已有紧凑二维码。</figcaption>
       </figure>
     </div>
 
@@ -364,9 +365,9 @@
         <h3>卡片操作速记</h3>
         <ul>
           <li><b>编辑</b>：便签里点卡片；普通窗口点“编辑”按钮。</li>
-          <li><b>锁定</b>：点卡片右下角锁按钮。锁定后不能编辑、删除、改附件；点锁解锁。普通窗口的编辑/删除按钮在锁定时禁用。</li>
-          <li><b>删除</b>：编辑窗口左下角“删除作业”（先解锁）。删除不可恢复。</li>
-          <li><b>看全文/附件</b>：点卡片进入编辑窗口，或切到普通窗口；便签卡片只显示“文件图标 + 数量”。</li>
+          <li><b>锁定</b>：在编辑窗口左下角点“锁定此作业”；锁定后只读；再点卡片打开只读窗口，点“解锁”才能改。普通窗口锁定后编辑进只读、删除禁用。</li>
+          <li><b>删除</b>：编辑窗口左下角“删除作业”（先解锁）；删除不可恢复。</li>
+          <li><b>看全文/附件</b>：点卡片进入编辑窗口，或切到普通窗口；有图附件在卡片右下角显示缩略图（最多 2 张 + “+N”），点击可放大。</li>
         </ul>
       </div>
       <div>
@@ -381,17 +382,121 @@
     </div>
 
     <div class="callout" style="margin-top:4mm">
-      <b>切宽度会重启：</b>便签点“紧凑小窗 / 较宽便签”会保存新宽度并自动重启进程（约 1–3 秒，设置弹窗关闭并提示“正在重启便签以应用新宽度…”）；同宽不重启、连点合并；普通窗口仍原地缩放；数据与端口不变。界面为扁平化、无装饰性阴影。
+      <b>会重启的操作：</b>便签切“紧凑小窗 / 较宽便签”或切换“桌面便签 ↔ 普通窗口”都会保存后自动重启（约 1–3 秒，设置弹窗关闭并提示“正在重启…”）；同宽不重启、连点合并；普通窗口内原地缩放；数据、端口与参数不变。
+    </div>
+
+    <div class="page-foot"><span>新手引导、锁定与删除入口，一页看懂</span><span>5 / 7</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">05</div>
+      <div>
+        <h2>历史时间轴、内联图片与导出</h2>
+        <p>到期自动归档；卡片直接预览图片；一键导出 1600 宽 PNG。</p>
+      </div>
+    </div>
+
+    <div class="guide-figs">
+      <figure>
+        <img src="screenshots/history.png" alt="历史作业时间轴">
+        <figcaption>顶栏/便签 dock“历史”：按截止日期倒序分组，显示科目/层级、锁定、标题、摘要、附件与“已截止”；点击条目可查看/编辑；底部可导出时间轴图片。</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/inline-images.png" alt="带图片便签（内联缩略图）">
+        <figcaption>有图附件直接在卡片右下角显示缩略图（最多 2 张 + “+N”，点击放大）；无图文件仍显示“文件图标 + 数量”。</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/export.png" alt="导出作业图片样张">
+        <figcaption>导出 PNG 样张（1600×2211，暖色排版）：标题、内容、截止、附件数、锁定、已截止；由设置→网络与数据“导出作业图片”或历史“导出时间轴图片”生成。</figcaption>
+      </figure>
+    </div>
+
+    <div class="two-col" style="margin-top:4mm">
+      <div>
+        <h3>历史与到期刷新</h3>
+        <ul>
+          <li>页面每 500ms 检查截止时刻：到点自动变“已截止”并进入历史，无需刷新。</li>
+          <li>按截止日期倒序分组；空状态提示“暂无已截止作业”。</li>
+          <li>普通窗口点顶栏“历史”，便签点 dock“历史”。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>导出与保存位置</h3>
+        <ul>
+          <li>设置 → 网络与数据 → “导出作业图片”（全部）；历史 → “导出时间轴图片”（已截止）。</li>
+          <li>接口：<code>GET /api/export/image?scope=all|history</code>（仅本机）。</li>
+          <li>由浏览器/WebView2 下载；保存位置取决于下载设置（通常为“下载”文件夹），文件名如“作业总览-20261226-1743.png”。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout" style="margin-top:4mm">
+      <b>内联图片：</b>编辑或普通窗口仍显示完整附件缩略图；便签卡片最多显示 2 张缩略图，其余用“+N”提示；点击缩略图可放大预览。
+    </div>
+    <div class="page-foot"><span>历史、内联图片与导出，归档和分享都方便</span><span>6 / 7</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">06</div>
+      <div>
+        <h2>1.2.0 其他更新与排障</h2>
+        <p>默认时间、2027 假期、系统托盘、触控与稳定性修复。</p>
+      </div>
+    </div>
+
+    <div class="two-col" style="margin-top:4mm">
+      <div>
+        <figure style="margin:0">
+          <img src="screenshots/settings-default-time.png" alt="默认截止时间与重新查看新手引导" style="display:block;width:100%;height:auto;border:.35mm solid rgba(109,93,67,.18);border-radius:2.5mm">
+          <figcaption style="text-align:left">设置底部：默认截止时间（示例 08:30，初始 07:50）与“重新查看新手引导”。</figcaption>
+        </figure>
+      </div>
+      <div>
+        <h3>默认截止时间与 2027 假期</h3>
+        <ul>
+          <li>设置 → 显示与便签 → 默认截止时间：初始 07:50，可改如 08:30；保存后新作业与手机页默认采用。</li>
+          <li>2027 年节假日已核对国办发明电〔2026〕10号（2026-11-05）；数据在 <code>homework_board/holidays/</code>，新增 2028.txt 无需改代码。</li>
+          <li>日期限 2000–2100 且须真实，时间限 00:00–23:59；前后端双重校验。</li>
+        </ul>
+        <h3 style="margin-top:2.6mm">托盘与任务栏</h3>
+        <ul>
+          <li>便签模式隐藏任务栏图标/Alt+Tab，驻留系统托盘：左键显示便签，右键“显示便签/退出”。</li>
+          <li>普通窗口恢复任务栏图标；Explorer 重启后自动重加托盘图标。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="two-col" style="margin-top:3mm">
+      <div>
+        <h3>稳定性修复</h3>
+        <ul>
+          <li><b>启动白边</b>：改用 DWM 透明合成并延迟重放样式，剥离 caption/thickframe，保留 PMv2。</li>
+          <li><b>置顶卡死</b>：置顶改 Win32 SetWindowPos，不再跨线程写 WinForms TopMost。</li>
+          <li><b>切换模式</b>：便签↔普通窗口、切宽度均自动重启（约 1–3 秒）；不再需要手动退出重开。</li>
+          <li><b>触控悬停</b>：hover 仅鼠标生效，触屏改为按压缩放；引导支持滑动/圆点/方向键。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>版本与发布</h3>
+        <ul>
+          <li>当前版本 <b>1.2.0</b>；普通窗口左上角不显示版本号，版本只在“设置 → 关于”显示。</li>
+          <li>普通窗口窗口按钮为“小窗口 / 最大化 / 全屏”；便签仍为“紧凑小窗 / 较宽便签”。</li>
+          <li>GitHub：<a href="https://github.com/GOhaochen/class-homework-board">github.com/GOhaochen/class-homework-board</a>；Release：<a href="https://github.com/GOhaochen/class-homework-board/releases/tag/v1.2.0">v1.2.0</a>。</li>
+          <li>真机 4K@300%（DWM 透明、托盘、自动重启、PMv2）仍需教室设备确认；详见 README“验证范围说明”。</li>
+        </ul>
+      </div>
     </div>
 
     <div class="contact">
       <a class="contact-logo" href="https://fire-tnt.cn" target="_blank" rel="noopener" aria-label="BD1BWG，访问 fire-tnt.cn"><img src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a>
       <div>
-        <b>班级作业板</b> · 版本 1.1.0（2026-12-23 修订）· 作者 BD1BWG · GNU GPL v3.0 或更高版本<br>
-        反馈与支持：<a href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener">https://support.fire-tnt.cn/class</a>（外部站点）· 内置 Python 运行环境，正常使用不需要安装 Python
+        <b>班级作业板</b> · 版本 1.2.0（2026-12-26）· 作者 BD1BWG · GNU GPL v3.0 或更高版本<br>
+        反馈与支持：<a href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener">https://support.fire-tnt.cn/class</a>（外部站点）· GitHub：<a href="https://github.com/GOhaochen/class-homework-board">GOhaochen/class-homework-board</a> · 内置 Python 运行环境
       </div>
     </div>
-    <div class="page-foot"><span>新手引导、锁定与删除入口，一页看懂</span><span>5 / 5</span></div>
+    <div class="page-foot"><span>1.2.0 更新与排障，快速上手到此结束</span><span>7 / 7</span></div>
   </section>
 </body>
 </html>

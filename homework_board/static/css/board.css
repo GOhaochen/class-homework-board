@@ -3375,3 +3375,1016 @@
     padding-bottom: 4.2rem;
   }
 }
+
+/* =====================================================================
+   v1.2.0 — 触控大屏、历史时间轴、内联图片、等大顶部纸片、托盘与动效
+   ===================================================================== */
+
+/* ---------- Top panels: identical width and height ---------- */
+.desktop-page {
+  --note-panel-height: 3.7rem;
+}
+
+.desktop-page .desktop-clock {
+  height: var(--note-panel-height);
+  min-height: var(--note-panel-height);
+  max-height: var(--note-panel-height);
+  padding: .32rem .78rem .32rem .68rem;
+  gap: .5rem;
+  overflow: hidden;
+}
+
+.desktop-page .desktop-clock-main {
+  gap: .02rem;
+}
+
+.desktop-page .desktop-clock-head {
+  line-height: 1.05;
+}
+
+.desktop-page .desktop-time {
+  font-size: 1.52rem;
+  line-height: 1;
+}
+
+.desktop-page .desktop-date-row {
+  align-items: center;
+  gap: .38rem;
+  line-height: 1.15;
+}
+
+.desktop-page .desktop-date {
+  font-size: .71rem;
+  line-height: 1.15;
+}
+
+.desktop-page .desktop-weather {
+  font-size: .63rem;
+  line-height: 1.15;
+}
+
+.desktop-page .countdown-strip {
+  height: var(--note-panel-height);
+  min-height: var(--note-panel-height);
+  max-height: var(--note-panel-height);
+  align-items: stretch;
+  box-sizing: border-box;
+}
+
+.desktop-page .countdown-card {
+  height: var(--note-panel-height);
+  min-height: var(--note-panel-height);
+  max-height: var(--note-panel-height);
+  padding: .38rem .7rem;
+  gap: .5rem;
+  box-sizing: border-box;
+}
+
+.desktop-page .countdown-icon {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.desktop-page .countdown-icon .icon {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.desktop-page .countdown-info {
+  gap: .06rem;
+  min-width: 0;
+}
+
+.desktop-page .countdown-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-page .countdown-date {
+  font-size: .64rem;
+  line-height: 1.2;
+}
+
+.desktop-page .countdown-days {
+  gap: .12rem;
+}
+
+.desktop-page .countdown-days strong {
+  font-size: 1.55rem;
+  line-height: 1;
+}
+
+.desktop-page .countdown-days span {
+  font-size: .64rem;
+}
+
+/* At narrower notes the two panels remain exactly equal, just slightly shorter. */
+@media (max-width: 600px) {
+  .desktop-page {
+    --note-panel-height: 3.42rem;
+  }
+
+  .desktop-page .desktop-time {
+    font-size: 1.34rem;
+  }
+
+  .desktop-page .desktop-clock {
+    padding-left: .56rem;
+    padding-right: .6rem;
+    gap: .35rem;
+  }
+
+  .desktop-page .desktop-class-name {
+    font-size: .79rem;
+  }
+
+  .desktop-page .desktop-date {
+    font-size: .66rem;
+  }
+
+  .desktop-page .desktop-weather {
+    font-size: .59rem;
+  }
+
+  .desktop-page .countdown-card {
+    padding: .3rem .52rem;
+    gap: .38rem;
+  }
+
+  .desktop-page .countdown-icon {
+    width: 1.95rem;
+    height: 1.95rem;
+  }
+
+  .desktop-page .countdown-title {
+    font-size: .76rem;
+  }
+
+  .desktop-page .countdown-days strong {
+    font-size: 1.42rem;
+  }
+}
+
+@media (max-width: 500px) {
+  .desktop-page {
+    --note-panel-height: 3.25rem;
+  }
+
+  .desktop-page .desktop-time {
+    font-size: 1.22rem;
+  }
+
+  .desktop-page .desktop-clock {
+    padding-left: .45rem;
+    padding-right: .5rem;
+    gap: .28rem;
+  }
+
+  .desktop-page .desktop-class-name {
+    font-size: .72rem;
+  }
+
+  .desktop-page .desktop-date {
+    font-size: .6rem;
+  }
+
+  .desktop-page .desktop-weather {
+    font-size: .54rem;
+  }
+
+  .desktop-page .countdown-icon {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .desktop-page .countdown-card {
+    padding: .24rem .42rem;
+    gap: .3rem;
+  }
+
+  .desktop-page .countdown-title {
+    font-size: .68rem;
+  }
+
+  .desktop-page .countdown-days strong {
+    font-size: 1.28rem;
+  }
+
+  .desktop-page .countdown-date,
+  .desktop-page .countdown-days span {
+    font-size: .58rem;
+  }
+}
+
+/* ---------- Compact upload QR always visible at bottom-left ---------- */
+.desktop-page .desktop-qr-card {
+  display: flex;
+  left: var(--note-pad);
+  bottom: .22rem;
+  z-index: 63;
+  width: auto;
+  padding: .22rem;
+  gap: 0;
+  border-radius: .34rem;
+  transform: none;
+}
+
+.desktop-page .desktop-qr-card::before {
+  display: none;
+}
+
+.desktop-page .desktop-qr-card:hover {
+  transform: none;
+}
+
+.desktop-page .desktop-qr-image {
+  width: 3.2rem;
+  height: 3.2rem;
+  padding: .16rem;
+  border-radius: .26rem;
+}
+
+.desktop-page .desktop-qr-copy {
+  display: none;
+}
+
+.desktop-page .desktop-qr-card.is-offline::after {
+  content: "离线";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: .34rem;
+  background: rgba(255, 248, 229, .92);
+  color: #9b4b2e;
+  font-size: .66rem;
+  font-weight: 750;
+}
+
+@media (max-width: 540px) {
+  .desktop-page .desktop-qr-card {
+    left: .42rem;
+    bottom: .16rem;
+    padding: .16rem;
+  }
+
+  .desktop-page .desktop-qr-image {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .desktop-page .desktop-dock {
+    gap: .08rem;
+    padding: .22rem;
+  }
+
+  .desktop-page .desktop-dock-btn,
+  .desktop-page .desktop-dock-btn.is-primary {
+    padding-left: .32rem;
+    padding-right: .32rem;
+  }
+}
+
+/* ---------- Inline image previews inside note cards ---------- */
+.desktop-page .card-inline-media {
+  position: absolute;
+  right: .46rem;
+  bottom: .38rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: .18rem;
+  animation: media-in .22s ease-out both;
+}
+
+.desktop-page .card-inline-thumb {
+  display: block;
+  width: 2.12rem;
+  height: 2.12rem;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(96, 75, 43, .24);
+  border-radius: .32rem;
+  background: #fff;
+  cursor: zoom-in;
+  transition: transform .16s ease, border-color .16s ease;
+}
+
+.desktop-page .card-inline-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.desktop-page .card-inline-thumb:hover {
+  border-color: rgba(29, 78, 66, .5);
+  transform: scale(1.04);
+}
+
+.desktop-page .assignment-card.has-media .card-content {
+  padding-right: 5rem;
+}
+
+.desktop-page .assignment-card.has-media.has-media-1 .card-content {
+  padding-right: 2.8rem;
+}
+
+.desktop-page .assignment-card.has-media .card-title {
+  padding-right: 2.8rem;
+}
+
+.desktop-page .assignment-card.has-media.has-media-1 .card-title {
+  padding-right: 1.1rem;
+}
+
+.desktop-page .card-inline-more {
+  position: absolute;
+  right: -.24rem;
+  bottom: -.22rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1rem;
+  padding: 0 .2rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: .58rem;
+  font-weight: 750;
+  line-height: 1;
+}
+
+.desktop-page .tag-locked {
+  border-color: rgba(29, 78, 66, .22);
+  background: rgba(29, 78, 66, .14);
+  color: #1d4e42;
+  font-weight: 700;
+}
+
+.tag-locked {
+  border-color: rgba(29, 78, 66, .22);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 700;
+}
+
+/* ---------- Lock moved into the assignment editor ---------- */
+.assignment-body {
+  position: relative;
+}
+
+.assignment-lock-note {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+  padding: .62rem .78rem;
+  border: 1px solid rgba(29, 78, 66, .22);
+  border-radius: .82rem;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: .84rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.assignment-lock-note[hidden] {
+  display: none;
+}
+
+.assignment-lock-note .icon {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+}
+
+.assignment-body.is-locked > :not(.assignment-lock-note) {
+  opacity: .52;
+  filter: saturate(.8);
+}
+
+.assignment-body.is-locked {
+  cursor: default;
+}
+
+.assignment-form-card .modal-foot::before {
+  content: none;
+}
+
+.assignment-foot {
+  justify-content: flex-start;
+}
+
+.assignment-delete-btn {
+  margin-right: 0;
+}
+
+.assignment-foot-spacer {
+  flex: 1 1 auto;
+}
+
+.assignment-lock-btn[hidden] {
+  display: none;
+}
+
+.assignment-lock-btn .icon {
+  width: .95rem;
+  height: .95rem;
+}
+
+/* ---------- Date / time quick chips and validation ---------- */
+.due-quick-block {
+  display: flex;
+  flex-direction: column;
+  gap: .42rem;
+}
+
+.due-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .38rem;
+}
+
+.quick-label {
+  margin-right: .12rem;
+  color: var(--muted);
+  font-size: .73rem;
+  font-weight: 650;
+}
+
+.quick-chip {
+  min-height: 1.82rem;
+  padding: .18rem .62rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: var(--ink-soft);
+  font-size: .73rem;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color .16s ease, background-color .16s ease, color .16s ease, transform .12s ease;
+}
+
+.quick-chip:hover {
+  border-color: rgba(29, 78, 66, .35);
+  color: var(--brand);
+}
+
+.quick-chip.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.quick-chip:active {
+  transform: scale(.97);
+}
+
+.assignment-due-preview {
+  margin-top: .35rem !important;
+  color: var(--brand);
+  font-weight: 650;
+}
+
+.assignment-due-preview.is-error {
+  color: #9b4b2e;
+}
+
+.default-due-row {
+  align-items: center;
+}
+
+.default-due-row .text-input {
+  width: 9.5rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- History timeline dialog ---------- */
+#historyDialog {
+  width: min(46rem, 94vw);
+}
+
+.history-card {
+  width: 100%;
+}
+
+.history-body {
+  max-height: min(62vh, 35rem);
+  overflow-y: auto;
+  padding-top: .5rem;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.history-empty {
+  display: grid;
+  justify-items: center;
+  gap: .42rem;
+  padding: 2.4rem 1rem 2.7rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.history-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: .9rem;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.history-empty-icon .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.history-empty strong {
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.history-empty p {
+  margin: 0;
+  font-size: .84rem;
+  line-height: 1.6;
+}
+
+.history-group + .history-group {
+  margin-top: 1.05rem;
+}
+
+.history-date {
+  display: flex;
+  align-items: center;
+  gap: .46rem;
+  margin: 0 0 .52rem;
+  color: var(--ink);
+  font-size: .9rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.history-date-dot {
+  width: .56rem;
+  height: .56rem;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 .2rem rgba(189, 138, 69, .16);
+}
+
+.history-items {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  margin-left: .27rem;
+  padding-left: 1.32rem;
+  border-left: 2px solid rgba(29, 78, 66, .14);
+}
+
+.history-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: timeline-in .26s ease-out both;
+  animation-delay: calc(var(--history-index, 0) * 32ms);
+}
+
+.history-rail {
+  position: absolute;
+  left: -1.73rem;
+  top: .82rem;
+  display: grid;
+  width: .72rem;
+  height: .72rem;
+  place-items: center;
+}
+
+.history-dot {
+  width: .58rem;
+  height: .58rem;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 .2rem rgba(29, 78, 66, .12);
+}
+
+.history-time {
+  flex: 0 0 2.7rem;
+  padding-top: .72rem;
+  color: var(--muted);
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  text-align: right;
+}
+
+.history-entry {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: .25rem;
+  min-width: 0;
+  padding: .62rem .74rem .66rem;
+  border: 1px solid var(--line);
+  border-radius: .78rem;
+  background: #fffdf8;
+  transition: border-color .16s ease, transform .16s ease, background-color .16s ease;
+}
+
+.history-item:hover .history-entry {
+  border-color: rgba(29, 78, 66, .32);
+  background: #ffffff;
+  transform: translateX(2px);
+}
+
+.history-item:active .history-entry {
+  transform: scale(.99);
+}
+
+.history-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .26rem;
+}
+
+.history-overdue {
+  margin-left: auto;
+  color: #9b4b2e;
+  font-size: .68rem;
+  font-weight: 750;
+}
+
+.history-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: .94rem;
+  font-weight: 750;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-content {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.5;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.history-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: .24rem;
+  color: var(--faint);
+  font-size: .7rem;
+  font-weight: 650;
+}
+
+.history-meta .icon {
+  width: .78rem;
+  height: .78rem;
+}
+
+.history-foot {
+  justify-content: flex-end;
+  gap: .55rem;
+}
+
+.history-count {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 650;
+}
+
+/* ---------- Guide: dots as buttons, swipe, step transition ---------- */
+.guide-body {
+  touch-action: pan-y;
+}
+
+.guide-step.is-active {
+  animation: guide-step-in .24s ease-out both;
+}
+
+.guide-dots {
+  align-items: center;
+}
+
+.guide-dot {
+  position: relative;
+  min-width: .42rem;
+  min-height: .42rem;
+  padding: 0;
+  border: 0;
+  background: rgba(29, 78, 66, .18);
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  touch-action: manipulation;
+}
+
+.guide-dot::before {
+  content: "";
+  position: absolute;
+  inset: -.5rem;
+  border-radius: 999px;
+}
+
+.guide-dot:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.guide-dot.is-active {
+  background: var(--brand);
+}
+
+.guide-swipe-hint {
+  color: var(--faint);
+  font-size: .72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desktop-page .guide-swipe-hint {
+  font-size: .66rem;
+}
+
+/* ---------- Touch / coarse pointer adaptations ---------- */
+.assignment-card,
+.history-item,
+.quick-chip,
+.guide-dot,
+.btn,
+.icon-btn,
+.desktop-dock-btn,
+.settings-tab,
+.subject-option,
+.preset-chip {
+  touch-action: manipulation;
+}
+
+.assignment-card,
+.history-card,
+.desktop-qr-card,
+.upload-card,
+.countdown-card {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Sticky hover lift on touch screens: suppress while the last input was touch. */
+.using-touch .assignment-card:hover,
+.using-touch .desktop-page .assignment-card:hover,
+.using-touch .upload-card:hover,
+.using-touch .countdown-card:hover,
+.using-touch .desktop-page .countdown-card:hover,
+.using-touch .desktop-qr-card:hover,
+.using-touch .desktop-dock-btn:hover,
+.using-touch .desktop-dock-btn.is-primary:hover,
+.using-touch .nav-item:hover,
+.using-touch .card-action:hover,
+.using-touch .card-inline-thumb:hover,
+.using-touch .att-thumb:hover img,
+.using-touch .preset-chip:hover,
+.using-touch .subject-option:hover,
+.using-touch .settings-tab:hover,
+.using-touch .history-item:hover .history-entry {
+  transform: none !important;
+}
+
+.using-touch .assignment-card:active,
+.using-touch .history-item:active .history-entry,
+.using-touch .desktop-dock-btn:active,
+.using-touch .quick-chip:active {
+  transform: scale(.985) !important;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .assignment-card:hover,
+  .desktop-page .assignment-card:hover,
+  .upload-card:hover,
+  .countdown-card:hover,
+  .desktop-page .countdown-card:hover,
+  .desktop-qr-card:hover,
+  .desktop-dock-btn:hover,
+  .desktop-dock-btn.is-primary:hover,
+  .nav-item:hover,
+  .card-action:hover,
+  .card-inline-thumb:hover,
+  .att-thumb:hover img,
+  .preset-chip:hover,
+  .subject-option:hover,
+  .settings-tab:hover,
+  .history-item:hover .history-entry {
+    transform: none !important;
+  }
+
+  .assignment-card:active,
+  .history-item:active .history-entry,
+  .desktop-dock-btn:active,
+  .quick-chip:active {
+    transform: scale(.985);
+  }
+
+  .btn,
+  .icon-btn,
+  .segmented button,
+  .settings-tab,
+  .layer-chip,
+  .quick-chip,
+  .font-presets button,
+  .subject-option,
+  .preset-chip {
+    min-height: 2.6rem;
+  }
+
+  .modal-close,
+  .icon-btn {
+    min-width: 2.6rem;
+    min-height: 2.6rem;
+  }
+
+  .guide-dot::before {
+    inset: -.72rem;
+  }
+
+  .history-time {
+    flex-basis: 2.35rem;
+    font-size: .68rem;
+  }
+
+  .desktop-page .card-inline-thumb {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+}
+
+/* ---------- Subtle motion ---------- */
+@keyframes guide-step-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes timeline-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes media-in {
+  from {
+    opacity: 0;
+    transform: scale(.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.settings-panel:not([hidden]) {
+  animation: panel-in .18s ease-out both;
+}
+
+.modal-foot .btn:active,
+.chip-actions .btn:active {
+  transform: translateY(1px) scale(.985);
+}
+
+/* Keep the compact QR clear of the bottom cards and dock. */
+@media (max-height: 700px) {
+  .desktop-page .app-shell {
+    padding-bottom: 4.5rem;
+  }
+}
+
+@media (max-height: 420px) {
+  .desktop-page .desktop-qr-card {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .history-time {
+    display: none;
+  }
+
+  .history-item {
+    gap: 0;
+  }
+
+  .history-rail {
+    left: -1.72rem;
+  }
+
+  .history-title {
+    white-space: normal;
+  }
+}
+
+
+/* Touch-scroll behaviour for large-screen classrooms */
+.modal-body,
+.settings-panels,
+.assignment-body,
+.history-body {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (pointer: coarse) {
+  .nav-item,
+  .upload-card,
+  .desktop-page .desktop-dock-btn,
+  .desktop-page .desktop-dock-btn.is-primary,
+  .topbar-actions .btn,
+  .topbar-actions .icon-btn,
+  .empty-actions .btn,
+  .btn,
+  .settings-tab,
+  .segmented button,
+  .subject-option,
+  .preset-chip,
+  .layer-chip,
+  .font-presets button {
+    min-height: 2.75rem;
+  }
+
+  .quick-chip {
+    min-height: 2.5rem;
+  }
+
+  .history-item {
+    min-height: 3.2rem;
+  }
+
+  .guide-prev,
+  .guide-foot .btn {
+    min-height: 2.75rem;
+  }
+
+  .preset-row .row-actions .icon-btn,
+  .countdown-item .icon-btn {
+    min-width: 2.6rem;
+    min-height: 2.6rem;
+  }
+}
+
+
+/* Note mode never shows the app icon; it lives in the system tray instead. */
+.desktop-page .desktop-clock-icon {
+  display: none !important;
+}

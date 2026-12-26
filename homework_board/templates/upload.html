@@ -88,14 +88,15 @@
 
         <div class="form-grid form-grid-2">
           <div class="field">
-            <label class="field-label" for="uploadDue" title="默认下一个工作日 07:50；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
-            <input class="text-input" id="uploadDue" type="date" title="默认下一个工作日；周末与法定节假日自动顺延">
+            <label class="field-label" for="uploadDue" title="默认下一个工作日；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
+            <input class="text-input" id="uploadDue" type="date" min="2000-01-01" max="2100-12-31" title="默认下一个工作日；周末与法定节假日自动顺延">
           </div>
           <div class="field">
-            <label class="field-label" for="uploadDueTime">截止时间 <span class="optional">默认 07:50</span></label>
-            <input class="text-input" id="uploadDueTime" type="time" step="60">
+            <label class="field-label" for="uploadDueTime">截止时间 <span class="optional" id="uploadDueTimeLabel">默认 07:50</span></label>
+            <input class="text-input" id="uploadDueTime" type="time" min="00:00" max="23:59" step="60">
           </div>
         </div>
+        <p class="field-hint" id="uploadDueHint">截止日期默认取下一个工作日，并按设置中的默认时间截止；周末和法定节假日自动顺延。</p>
       </section>
 
       <section class="upload-card">

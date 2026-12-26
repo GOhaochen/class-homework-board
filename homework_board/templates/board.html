@@ -20,7 +20,6 @@
       <div class="brand-text">
         <div class="brand-title-row">
           <h1>班级作业板</h1>
-          <span class="brand-version">v{{ boot.version }}</span>
         </div>
         <p class="brand-sub" id="brandSub">作业发布与查看</p>
       </div>
@@ -36,6 +35,10 @@
       <button class="btn btn-primary btn-add" id="addAssignmentBtn" type="button">
         <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
         <span>记作业</span>
+      </button>
+      <button class="btn btn-ghost" id="historyBtn" type="button" title="查看历史作业时间轴">
+        <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+        <span class="btn-label">历史</span>
       </button>
       <button class="btn btn-ghost" id="countdownBtn" type="button">
         <svg class="icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>
@@ -174,6 +177,10 @@
       <svg class="icon" aria-hidden="true"><use href="#icon-qr"></use></svg>
       <span>二维码</span>
     </button>
+    <button class="desktop-dock-btn" id="desktopHistoryBtn" type="button" title="查看历史作业时间轴">
+      <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+      <span>历史</span>
+    </button>
     <button class="desktop-dock-btn" id="desktopCountdownBtn" type="button" title="管理倒计日">
       <svg class="icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>
       <span>倒计日</span>
@@ -207,7 +214,11 @@
       </button>
     </header>
 
-    <div class="modal-body assignment-body">
+    <div class="modal-body assignment-body" id="assignmentBody">
+      <p class="inline-note assignment-lock-note" id="assignmentLockNotice" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-lock"></use></svg>
+        <span>已锁定：解锁后才能修改内容、删除或更换附件。</span>
+      </p>
       <section class="preset-panel" id="assignmentPresetPanel">
         <div class="section-label-row">
           <span class="field-label">从预设快速开始</span>
@@ -252,15 +263,31 @@
 
       <div class="form-grid form-grid-2">
         <div class="field">
-          <label class="field-label" for="assignmentDue" title="默认下一个工作日 07:50；周末与法定节假日自动顺延，按国务院办公厅 2026–2027 年安排（含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
-          <input class="text-input" id="assignmentDue" type="date" title="默认下一个工作日；周末与法定节假日自动顺延">
+          <label class="field-label" for="assignmentDue" title="默认下一个工作日；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
+          <input class="text-input" id="assignmentDue" type="date" min="2000-01-01" max="2100-12-31" title="默认下一个工作日；周末与法定节假日自动顺延">
         </div>
         <div class="field">
-          <label class="field-label" for="assignmentDueTime">截止时间 <span class="optional">默认 07:50</span></label>
-          <input class="text-input" id="assignmentDueTime" type="time" step="60">
+          <label class="field-label" for="assignmentDueTime">截止时间 <span class="optional" id="assignmentDueTimeLabel">默认 07:50</span></label>
+          <input class="text-input" id="assignmentDueTime" type="time" min="00:00" max="23:59" step="60">
         </div>
       </div>
-      <p class="inline-note assignment-due-note">截止日期默认取下一个工作日 07:50；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。</p>
+      <div class="due-quick-block">
+        <div class="due-quick-row" role="group" aria-label="快速选择截止日期">
+          <span class="quick-label">日期</span>
+          <button type="button" class="quick-chip" data-due-quick="today">今天</button>
+          <button type="button" class="quick-chip" data-due-quick="tomorrow">明天</button>
+          <button type="button" class="quick-chip" data-due-quick="next-workday">下一工作日</button>
+        </div>
+        <div class="due-quick-row" role="group" aria-label="快速选择截止时间">
+          <span class="quick-label">时间</span>
+          <button type="button" class="quick-chip" data-time-quick="default" id="assignmentDefaultTimeChip">默认 07:50</button>
+          <button type="button" class="quick-chip" data-time-quick="12:00">12:00</button>
+          <button type="button" class="quick-chip" data-time-quick="18:00">18:00</button>
+          <button type="button" class="quick-chip" data-time-quick="22:00">22:00</button>
+        </div>
+      </div>
+      <p class="inline-note assignment-due-preview" id="assignmentDuePreview" aria-live="polite"></p>
+      <p class="inline-note assignment-due-note" id="assignmentDueNote">截止日期默认取下一个工作日，并按设置中的默认时间截止；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。</p>
 
       <div class="field">
         <span class="field-label">图片或文件 <span class="optional">可不传</span></span>
@@ -280,8 +307,13 @@
       <p class="form-error" id="formError" role="alert" hidden></p>
     </div>
 
-    <footer class="modal-foot">
+    <footer class="modal-foot assignment-foot">
+      <button class="btn btn-soft assignment-lock-btn" type="button" id="assignmentLockBtn" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-lock"></use></svg>
+        <span id="assignmentLockBtnText">锁定此作业</span>
+      </button>
       <button class="btn btn-danger-ghost assignment-delete-btn" type="button" id="assignmentDeleteBtn" hidden>删除作业</button>
+      <span class="assignment-foot-spacer" aria-hidden="true"></span>
       <button class="btn btn-ghost" type="button" data-close-dialog="assignmentDialog">取消</button>
       <button class="btn btn-primary" type="button" id="assignmentSaveBtn">保存作业</button>
     </footer>
@@ -342,7 +374,7 @@
       <div>
         <p class="eyebrow">倒计日</p>
         <h2 id="countdownDialogTitle">记下重要的日子</h2>
-        <p class="modal-sub">考试、运动会、放假——把目标放在眼前，也放在心里。</p>
+        <p class="modal-sub">记录考试、运动会、假期等重要日期，并在白板顶部显示倒计时。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="countdownDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -357,8 +389,14 @@
           </div>
           <div class="field">
             <label class="field-label" for="countdownDateInput">日期</label>
-            <input class="text-input" id="countdownDateInput" type="date">
+            <input class="text-input" id="countdownDateInput" type="date" min="2000-01-01" max="2100-12-31">
           </div>
+        </div>
+        <div class="due-quick-row" role="group" aria-label="快速选择倒计日日期">
+          <span class="quick-label">快捷日期</span>
+          <button type="button" class="quick-chip" data-countdown-quick="today">今天</button>
+          <button type="button" class="quick-chip" data-countdown-quick="tomorrow">明天</button>
+          <button type="button" class="quick-chip" data-countdown-quick="week">一周后</button>
         </div>
         <div class="inline-actions">
           <button class="btn btn-primary" id="countdownSaveBtn" type="button">添加倒计日</button>
@@ -382,7 +420,7 @@
       <div>
         <p class="eyebrow">新手引导</p>
         <h2 id="guideDialogTitle">三分钟用好班级作业板</h2>
-        <p class="modal-sub">第一次使用先看一遍；以后在“还没有作业”页面点“新手引导”可重新打开。</p>
+        <p class="modal-sub">首次使用自动显示；之后可在设置或空作业页重新打开。支持左右滑动切换步骤。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="guideDialog" aria-label="关闭引导">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -393,7 +431,7 @@
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-plus"></use></svg></div>
         <div class="guide-step-copy">
           <h3>先“记作业”</h3>
-          <p>点底部工具条的 <strong>记作业</strong>（普通窗口是右上角），填标题、发布范围和截止日期。截止默认是下一个工作日 07:50，可随时改。</p>
+          <p>点底部工具条的 <strong>记作业</strong>（普通窗口为右上角），填写标题、发布范围和截止时间。日期默认取下一个工作日，时间采用设置中的默认截止时间（初始为 07:50），每项作业均可单独修改。</p>
           <ul>
             <li>“<strong>全科通用</strong>”预设任何科目都能点，<strong>不会改变发布范围</strong>；只有“发布范围”选“全科”才发到所有科目。</li>
             <li>“单科”预设会顺便选好科目和层级。</li>
@@ -403,12 +441,12 @@
       <section class="guide-step" data-guide-step="1">
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-pencil"></use></svg></div>
         <div class="guide-step-copy">
-          <h3>卡片点一下就能改</h3>
-          <p>在桌面便签里，<strong>直接点卡片</strong>打开编辑；右下角的<strong>锁</strong>可以锁定这张卡片。</p>
+          <h3>卡片点一下就能改，锁定在编辑里</h3>
+          <p>在桌面便签中，<strong>直接点击卡片</strong>打开编辑窗口；编辑窗口左下角提供<strong>锁定 / 解锁</strong>按钮。</p>
           <ul>
-            <li>锁定后，卡片不能编辑、不能删除；再点一下锁图标即可解锁。</li>
-            <li>删除在编辑窗口左下角的“删除作业”。</li>
-            <li>正文最多显示两行，有附件时显示“文件图标 + 数量”，看全文/缩略图请点卡片编辑。</li>
+            <li>锁定后，卡片不能编辑或删除；再次点击卡片打开编辑窗口，点“解锁”后才能修改。</li>
+            <li>删除位于编辑窗口左下角“删除作业”。</li>
+            <li>附带图片的便签会在卡片右下角直接显示缩略图，点击缩略图可放大预览；正文最多两行，长标题自动缩小。</li>
           </ul>
         </div>
       </section>
@@ -416,37 +454,64 @@
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-qr"></use></svg></div>
         <div class="guide-step-copy">
           <h3>手机扫码上传</h3>
-          <p>点底部工具条或设置里的 <strong>二维码</strong>，手机连同一个 Wi‑Fi 扫码，就能在浏览器里填写、拍照并发布；学生不用安装 App。</p>
+          <p>便签左下角常驻<strong>紧凑上传二维码</strong>，也可点工具条或设置中的 <strong>二维码</strong> 放大。手机连接同一 Wi‑Fi 后扫码，即可在浏览器中填写、拍照并发布，无需安装 App。</p>
           <ul>
-            <li>手机连不上时，先在设置 → 网络与数据里点“允许手机访问”。</li>
-            <li>作业保存后会立刻出现在桌面便签里。</li>
+            <li>手机无法连接时，请在“设置 → 网络与数据”中执行“允许手机访问”。</li>
+            <li>作业保存后会立即显示在桌面便签中。</li>
           </ul>
         </div>
       </section>
       <section class="guide-step" data-guide-step="3">
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-sliders"></use></svg></div>
         <div class="guide-step-copy">
-          <h3>工具栏与个性化</h3>
+          <h3>工具条、历史与个性化</h3>
           <ul>
-            <li>按住顶部日期纸片或工具条最左侧的六点拖动柄，可以移动便签窗口。</li>
-            <li>底部工具条从左到右：记作业、二维码、倒计日、设置、退出。工具条固定在屏幕底部。</li>
-            <li>设置里可调字号（90% / 100% / 115% / 130%）、便签宽度、天气城市、预设、倒计日、开机自启等；反馈与支持在设置左侧最下方。</li>
+            <li>按住顶部日期纸片或工具条最左侧的六点拖动柄，可移动便签窗口。</li>
+            <li>底部工具条从左到右：记作业、二维码、历史、倒计日、设置、退出，固定在屏幕底部。</li>
+            <li>“历史”按截止日期展示已截止作业的时间轴；“导出图片”位于设置 → 网络与数据。</li>
+            <li>设置中可调整字号（90% / 100% / 115% / 130%）、便签宽度、默认截止时间、天气城市、预设、倒计日、开机自启等；可在此重新查看本引导。反馈入口在设置左侧最下方。</li>
           </ul>
         </div>
       </section>
-      <div class="guide-dots" id="guideDots" aria-hidden="true">
-        <span class="guide-dot is-active"></span>
-        <span class="guide-dot"></span>
-        <span class="guide-dot"></span>
-        <span class="guide-dot"></span>
+      <div class="guide-dots" id="guideDots" role="group" aria-label="引导步骤">
+        <button class="guide-dot is-active" type="button" data-guide-dot="0" aria-label="第 1 步：记作业" aria-current="true"></button>
+        <button class="guide-dot" type="button" data-guide-dot="1" aria-label="第 2 步：编辑与锁定"></button>
+        <button class="guide-dot" type="button" data-guide-dot="2" aria-label="第 3 步：手机上传"></button>
+        <button class="guide-dot" type="button" data-guide-dot="3" aria-label="第 4 步：工具条与设置"></button>
       </div>
     </div>
     <footer class="modal-foot guide-foot">
+      <span class="guide-swipe-hint">左右滑动切换</span>
       <span class="guide-progress" id="guideProgress">1 / 4</span>
       <button class="btn btn-ghost" id="guidePrevBtn" type="button">上一步</button>
       <span class="guide-foot-spacer"></span>
       <button class="btn btn-primary" id="guideNextBtn" type="button">下一步</button>
       <button class="btn btn-primary" id="guideDoneBtn" type="button" hidden>开始使用</button>
+    </footer>
+  </div>
+</dialog>
+
+<!-- 历史作业时间轴 -->
+<dialog class="modal modal-history" id="historyDialog" aria-labelledby="historyDialogTitle">
+  <div class="modal-card history-card">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow">作业归档</p>
+        <h2 id="historyDialogTitle">历史作业时间轴</h2>
+        <p class="modal-sub">按截止时间倒序展示已截止的作业；点击条目可查看或编辑。</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="historyDialog" aria-label="关闭历史作业">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+    <div class="modal-body history-body" id="historyBody"></div>
+    <footer class="modal-foot history-foot">
+      <span class="history-count" id="historyCount"></span>
+      <button class="btn btn-soft" id="historyExportBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+        <span>导出时间轴图片</span>
+      </button>
+      <button class="btn btn-primary" type="button" data-close-dialog="historyDialog">关闭</button>
     </footer>
   </div>
 </dialog>
@@ -457,8 +522,8 @@
     <header class="modal-head">
       <div>
         <p class="eyebrow">设置</p>
-        <h2 id="settingsDialogTitle">让便签更顺手</h2>
-        <p class="modal-sub">修改会立即生效并自动保存。</p>
+        <h2 id="settingsDialogTitle">设置</h2>
+        <p class="modal-sub">修改自动保存；涉及窗口重建的项目将在界面提示后生效。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="settingsDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -493,14 +558,14 @@
         <!-- 显示与窗口 -->
         <section class="settings-panel" data-settings-panel="display">
           <h3 class="section-title">显示方式</h3>
-          <p class="section-desc">桌面便签：小窗贴在屏幕右侧，宽度最多占半屏，高度一直贴到屏幕底部，作业像便利贴一样浮在桌面上，可拖动；普通窗口：保留完整的管理界面。切换后请退出并重新打开软件。</p>
+          <p class="section-desc">桌面便签：位于屏幕右侧的全高透明便签窗口，宽度不超过工作区一半，可拖动；普通窗口：完整管理界面。切换显示方式后软件将自动重启以应用新布局。</p>
           <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
             <button type="button" data-window-mode="desktop">桌面便签</button>
             <button type="button" data-window-mode="classic">普通窗口</button>
           </div>
           <div class="settings-divider"></div>
           <h3 class="section-title">字号</h3>
-          <p class="section-desc">把字放大一点，坐在教室后排也能看清。</p>
+          <p class="section-desc">调整界面与便签文字大小；字号增大时可见卡片数量相应减少。</p>
           <div class="font-control">
             <button class="round-btn" id="fontDecreaseBtn" type="button" aria-label="缩小字号">
               <svg class="icon" aria-hidden="true"><use href="#icon-minus"></use></svg>
@@ -525,18 +590,18 @@
             <div class="settings-divider"></div>
             <h3 class="section-title">窗口大小</h3>
             <p class="section-desc">
-              {% if boot.desktop %}便签只占<strong>右半边屏幕</strong>：宽度最多为屏幕一半，高度始终贴到屏幕底部（顶部留 24px），不会占用左半边；关闭后会记住宽度。4K 300% 大屏约 620×656，1080p 约 620×1016。卡片采用紧凑样式：<strong>100% 字号下一次完整显示 8 张作业</strong>（1080p 约 12 张）；放大字号会减少可见数量，建议大屏保持 100%。长标题自动缩小字号完整显示，不用省略号；正文最多 2 行。左下角悬浮二维码已收起，点工具条“二维码”即可打开。
-              {% else %}点击按钮切换窗口大小；默认约 1440×900，关闭后会记住。{% endif %}
+              {% if boot.desktop %}便签位于屏幕右侧，宽度不超过工作区一半，高度贴合工作区底部；关闭后记住宽度。4K 300% 约 620×656（100% 字号完整显示 8 张），1080p 约 620×1016（约 12 张）；放大字号会减少可见数量。长标题自动缩小完整显示，正文最多 2 行；左下角常驻紧凑上传二维码，点击可放大。
+              {% else %}提供小窗口、最大化与全屏三种窗口状态；默认约 1440×900，关闭后记住窗口大小。{% endif %}
             </p>
             <div class="chip-actions">
               {% if boot.desktop %}
               <button class="btn btn-soft" id="windowSmallBtn" type="button">紧凑小窗</button>
               <button class="btn btn-soft" id="windowLargeBtn" type="button">较宽便签</button>
               {% else %}
-              <button class="btn btn-soft" id="windowSmallBtn" type="button">适中小窗</button>
-              <button class="btn btn-soft" id="windowLargeBtn" type="button">宽屏大窗</button>
+              <button class="btn btn-soft" id="windowSmallBtn" type="button">小窗口</button>
+              <button class="btn btn-soft" id="windowLargeBtn" type="button">最大化</button>
               {% endif %}
-              <button class="btn btn-soft" id="windowFullscreenBtn" type="button">全屏 / 退出全屏</button>
+              <button class="btn btn-soft" id="windowFullscreenBtn" type="button">全屏</button>
             </div>
             <p class="inline-note" id="browserModeNote" hidden>
               当前是用浏览器打开的，网页无法调节独立窗口。需要时请直接调整浏览器窗口或按 F11。
@@ -548,7 +613,7 @@
           <div class="setting-row">
             <div>
               <strong>便签始终显示在最前面</strong>
-              <p>老师操作其他软件时，桌面便签也不会被挡住。</p>
+              <p>启用后，便签窗口始终位于其他窗口之上。</p>
             </div>
             <button class="switch" id="topmostSwitch" type="button" role="switch" aria-checked="false" aria-label="便签置顶">
               <span></span>
@@ -560,16 +625,17 @@
           <div class="setting-row">
             <div>
               <strong>开机后自动打开</strong>
-              <p>在 Windows 登录后自动启动，老师到教室时白板已经准备好了。</p>
+              <p>在 Windows 登录后自动启动本软件。</p>
             </div>
             <button class="switch" id="autostartSwitch" type="button" role="switch" aria-checked="false" aria-label="开机自启">
               <span></span>
             </button>
           </div>
-          <p class="inline-note" id="autostartNote" hidden>开机自启目前只支持 Windows。</p>
+          <p class="inline-note" id="autostartNote" hidden>开机自启仅支持 Windows。</p>
 
           <div class="settings-divider"></div>
           <h3 class="section-title">班级信息</h3>
+          <p class="section-desc">用于便签顶部标题与天气显示；天气城市留空时自动定位。</p>
           <div class="form-grid form-grid-2">
             <div class="field">
               <label class="field-label" for="classNameInput">班级名称</label>
@@ -584,14 +650,33 @@
             <button class="btn btn-primary" id="saveClassInfoBtn" type="button">保存班级与天气</button>
           </div>
           <p class="form-error" id="classInfoError" role="alert" hidden></p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">默认截止时间</h3>
+          <p class="section-desc">新增作业默认采用下一工作日的该时间；每项作业仍可在编辑时单独调整。</p>
+          <div class="inline-actions default-due-row">
+            <label class="sr-only" for="defaultDueTimeInput">默认截止时间</label>
+            <input class="text-input" id="defaultDueTimeInput" type="time" min="00:00" max="23:59" step="60" value="07:50">
+            <button class="btn btn-primary" id="saveDefaultDueTimeBtn" type="button">保存默认时间</button>
+          </div>
+          <p class="field-hint" id="defaultDueTimeHint">当前默认：07:50。</p>
+          <p class="form-error" id="defaultDueTimeError" role="alert" hidden></p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">新手引导</h3>
+          <p class="section-desc">重新查看 4 步新手指引：记作业、编辑与锁定、手机上传、工具条与设置。</p>
+          <button class="btn btn-soft" id="settingsGuideBtn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+            <span>重新查看新手引导</span>
+          </button>
         </section>
 
         <!-- 预设作业 -->
         <section class="settings-panel" data-settings-panel="presets" hidden>
           <h3 class="section-title">预设作业</h3>
           <p class="section-desc">
-            预设相当于“快捷作业”。“<strong>全科通用</strong>”表示这个预设在任何科目录入时都能点选，<strong>不会改变本次发布范围</strong>；“<strong>单科</strong>”预设会同时选定科目和层级。
-            例如“练习册”“伴你学”可以设为全科通用，“背诵单词”可以设为英语。
+            预设为常用作业模板。“<strong>全科通用</strong>”表示所有科目均可选用，<strong>不改变本次发布范围</strong>；“<strong>单科</strong>”预设会同时指定科目与层级。
+            例如“练习册”“伴你学”可设为全科通用，“背诵单词”可设为英语。
           </p>
           <div class="preset-form-card">
             <div class="form-grid form-grid-2">
@@ -631,7 +716,7 @@
         <!-- 网络与数据 -->
         <section class="settings-panel" data-settings-panel="network" hidden>
           <h3 class="section-title">手机上传</h3>
-          <p class="section-desc">手机与白板在同一个局域网内就能上传，不需要连接互联网，也不会上传到云端。</p>
+          <p class="section-desc">手机与白板处于同一局域网即可上传，无需连接互联网，数据不会上传至云端。</p>
           <div class="network-summary">
             <button class="network-qr" id="settingsQrBtn" type="button" title="放大二维码">
               <img id="settingsQr" alt="手机上传二维码">
@@ -646,7 +731,7 @@
           <div class="field">
             <label class="field-label" for="lanIpSelect">用于扫码的网络地址</label>
             <select class="text-input" id="lanIpSelect"></select>
-            <p class="field-hint">如果电脑有多块网卡（如虚拟网卡），扫码打不开时可以换一个地址试试。</p>
+            <p class="field-hint">若电脑存在多块网卡（如虚拟网卡），可切换用于二维码的网络地址。</p>
           </div>
 
           <div class="inline-actions">
@@ -659,11 +744,19 @@
               <span>允许手机访问（修复防火墙）</span>
             </button>
           </div>
-          <p class="inline-note">如果手机连不上：先确认在同一个 Wi-Fi；仍不行时点“允许手机访问”，Windows 可能弹出管理员确认，点“是”即可，通常只需设置一次。</p>
+          <p class="inline-note">如手机无法连接：请确认处于同一 Wi-Fi；仍无法连接时点击“允许手机访问”，按 Windows 提示确认管理员权限（通常仅需一次）。</p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">导出</h3>
+          <p class="section-desc">将当前全部作业导出为一张 PNG 图片，用于打印、存档或分享。</p>
+          <button class="btn btn-soft" id="exportImageBtn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+            <span>导出作业图片</span>
+          </button>
 
           <div class="settings-divider"></div>
           <h3 class="section-title">数据位置</h3>
-          <p class="section-desc">作业、图片和设置都保存在这个文件夹里。复制它就能备份；换电脑时连同软件一起复制即可。</p>
+          <p class="section-desc">作业、附件与设置均保存在此目录。复制该目录可用于备份或迁移。</p>
           <code class="data-path" id="dataPath">—</code>
           <div class="inline-actions">
             <button class="btn btn-soft" id="openDataFolderBtn" type="button">
@@ -692,8 +785,7 @@
             </div>
           </div>
           <p class="section-desc">
-            为高中教室的电子白板而做：老师可以直接在电脑上记作业，也可以用手机扫码上传。
-            所有作业记录都保存在本机，重新打开软件后仍然会显示。
+            面向高中教室电子白板设计，支持电脑端记作业与手机扫码上传；全部作业记录保存在本机，重新打开软件后仍然可见。
           </p>
           <div class="about-author">
             <span class="mini-label">版权与作者</span>

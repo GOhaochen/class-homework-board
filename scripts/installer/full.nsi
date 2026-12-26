@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "班级作业板"
-!define APP_VERSION "1.1.0"
+!define APP_VERSION "1.2.0"
 !define APP_PUBLISHER "BD1BWG"
 !define APP_ID "ClassHomeworkBoard"
 
@@ -130,7 +130,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 ManifestSupportedOS Win10
 
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.2.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
@@ -145,6 +145,11 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}
 !define MUI_WELCOMEPAGE_TEXT "面向教室电子白板的作业发布与查看工具。$\r$\n$\r$\n本安装包不包含应用 Python 源码；所有作业、附件和设置都保存在数据文件夹 data 中。$\r$\n$\r$\n更新或重新安装不会删除已有的 data 文件夹。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
+; Directory page: explain and auto-complete the application folder name.
+; The leave callback is implemented by DirectoryLeave/NormalizeInstallDir below.
+!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择安装位置。若路径末尾不是 \ClassHomeworkBoard 或 \班级作业板，安装程序会自动补全 \ClassHomeworkBoard（例如 C:\Program Files → C:\Program Files\ClassHomeworkBoard）；已包含则不重复追加。默认目录无需管理员权限；安装到 C:\Program Files 等目录需以管理员身份运行。"
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "安装到软件文件夹（自动补全 \ClassHomeworkBoard）："
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\班级作业板.exe"
@@ -157,14 +162,116 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
 
+Var InitialInstallDir
+
 Function .onInit
   SetShellVarContext current
   StrCmp $INSTDIR "" 0 +2
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP_ID}"
+  ; Remember the default/existing directory: if the user leaves it unchanged,
+  ; DirectoryLeave keeps it (so an old install at a custom path is not moved
+  ; and its data\ folder is not orphaned).
+  StrCpy $InitialInstallDir $INSTDIR
 FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
+FunctionEnd
+
+; Called by MUI_PAGE_DIRECTORY when the user leaves the directory page.
+Function DirectoryLeave
+  StrCmp $INSTDIR $InitialInstallDir 0 normalize
+  Return
+normalize:
+  Call NormalizeInstallDir
+FunctionEnd
+
+; Normalize a directory chosen on MUI_PAGE_DIRECTORY:
+;   - work on a regular variable ($R6): NSIS's special $INSTDIR setter strips
+;     trailing backslashes and forward slashes when the value is assigned;
+;   - forward slashes become backslashes (if any survive);
+;   - "C:Program Files" (what remains when NSIS strips "C:/Program Files")
+;     is repaired to "C:\Program Files";
+;   - trailing backslashes are removed;
+;   - if the result is already <...>\ClassHomeworkBoard or <...>\班级作业板,
+;     it is kept as-is (case-insensitive for the ASCII name);
+;   - otherwise \ClassHomeworkBoard is appended, e.g.
+;       C:\Program Files                    -> C:\Program Files\ClassHomeworkBoard
+;       D:                                  -> D:\ClassHomeworkBoard
+;       C:\ (stored as C:)                  -> C:\ClassHomeworkBoard
+;       \\server\share\                     -> \\server\share\ClassHomeworkBoard
+;   - an empty result (e.g. bare "\") falls back to the per-user default.
+; Uses only $R0-$R6 and does not touch data\.
+Function NormalizeInstallDir
+  StrCpy $R6 $INSTDIR
+
+  ; 0) Repair a drive-relative path left over after NSIS strips forward
+  ;    slashes: "C:Program Files" -> "C:\Program Files". Leave "C:" (drive
+  ;    root) alone; step 5 turns it into "C:\ClassHomeworkBoard".
+  StrLen $R0 $R6
+  IntCmp $R0 2 drive_repair_done
+  StrCpy $R3 $R6 1 1
+  StrCmp $R3 ":" 0 drive_repair_done
+  StrCpy $R3 $R6 1 2
+  StrCmp $R3 "\" 0 repair_drive_slash
+  Goto drive_repair_done
+  repair_drive_slash:
+    StrCpy $R1 $R6 2
+    StrCpy $R2 $R6 "" 2
+    StrCpy $R6 "$R1\$R2"
+  drive_repair_done:
+
+  ; 1) Convert forward slashes to backslashes.
+  StrLen $R0 $R6
+  StrCpy $R1 ""
+  StrCpy $R2 0
+  loop_slash:
+    IntCmp $R2 $R0 done_slash
+    StrCpy $R3 $R6 1 $R2
+    StrCmp $R3 "/" 0 +2
+      StrCpy $R3 "\"
+    StrCpy $R1 "$R1$R3"
+    IntOp $R2 $R2 + 1
+    Goto loop_slash
+  done_slash:
+  StrCpy $R6 $R1
+
+  ; 2) Strip trailing backslashes. "C:\" becomes "C:" here; step 5 appends
+  ;    "\ClassHomeworkBoard" so the drive root still works.
+  strip_trailing:
+    StrLen $R0 $R6
+    StrCmp $R0 "0" stripped_trailing
+    IntOp $R2 $R0 - 1
+    StrCpy $R3 $R6 1 $R2
+    StrCmp $R3 "\" 0 stripped_trailing
+    StrCpy $R6 $R6 -1
+    Goto strip_trailing
+  stripped_trailing:
+
+  ; 3) Empty -> default per-user location.
+  StrCmp $R6 "" use_default
+
+  ; 4) Already ends with \ClassHomeworkBoard (case-insensitive)?
+  StrLen $R4 "\${APP_ID}"
+  IntOp $R5 0 - $R4
+  StrCpy $R3 $R6 "" $R5
+  StrCmp $R3 "\${APP_ID}" done
+
+  ;    Already ends with \班级作业板?
+  StrLen $R4 "\班级作业板"
+  IntOp $R5 0 - $R4
+  StrCpy $R3 $R6 "" $R5
+  StrCmp $R3 "\班级作业板" done
+
+  ; 5) Append the application folder.
+  StrCpy $R6 "$R6\${APP_ID}"
+  Goto done
+
+  use_default:
+    StrCpy $R6 "$LOCALAPPDATA\Programs\${APP_ID}"
+
+  done:
+    StrCpy $INSTDIR $R6
 FunctionEnd
 
 Section "主程序（必需）" SecMain

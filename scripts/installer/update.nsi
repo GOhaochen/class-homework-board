@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "班级作业板"
-!define APP_VERSION "1.1.0"
+!define APP_VERSION "1.2.0"
 !define APP_PUBLISHER "BD1BWG"
 !define APP_ID "ClassHomeworkBoard"
 
@@ -130,7 +130,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 ManifestSupportedOS Win10
 
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.2.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"

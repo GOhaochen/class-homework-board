@@ -60,6 +60,68 @@
     return Math.round((to.getTime() - from.getTime()) / 86400000);
   }
 
+  const DUE_YEAR_MIN = 2000;
+  const DUE_YEAR_MAX = 2100;
+
+  function isValidDateValue(value) {
+    const text = String(value || "");
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (year < DUE_YEAR_MIN || year > DUE_YEAR_MAX) return false;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const check = new Date(year, month - 1, day);
+    return check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === day;
+  }
+
+  function isValidTimeValue(value) {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ""));
+  }
+
+  function dueTimestamp(assignment) {
+    if (!assignment || !isValidDateValue(assignment.due_date)) return null;
+    const day = parseDateOnly(assignment.due_date);
+    if (!day) return null;
+    let hours = 23;
+    let minutes = 59;
+    let seconds = 59;
+    let millis = 999;
+    if (isValidTimeValue(assignment.due_time)) {
+      const parts = String(assignment.due_time).split(":").map(Number);
+      hours = parts[0];
+      minutes = parts[1];
+      seconds = 0;
+      millis = 0;
+    }
+    return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes, seconds, millis).getTime();
+  }
+
+  function isExpiredAssignment(assignment) {
+    const at = dueTimestamp(assignment);
+    return at !== null && Date.now() >= at;
+  }
+
+  function historyAssignments() {
+    return state.assignments
+      .filter(isExpiredAssignment)
+      .slice()
+      .sort((a, b) => {
+        const delta = (dueTimestamp(b) || 0) - (dueTimestamp(a) || 0);
+        return delta !== 0 ? delta : (b.id || 0) - (a.id || 0);
+      });
+  }
+
+  function dueStatusSignature() {
+    return state.assignments
+      .map((item) => {
+        const info = dueInfo(item.due_date, item.due_time);
+        return item.id + ":" + (info ? info.text + ":" + info.cls : "");
+      })
+      .join("|");
+  }
+
   function formatFullDate(value) {
     const d = value instanceof Date ? value : parseDateOnly(value);
     if (!d) return "";
@@ -138,6 +200,7 @@
     weatherRequestId: 0,
     defaultDueDate: "",
     defaultDueTime: "07:50",
+    dueSignature: "",
     native: null,
     nativeDetected: false,
     nativeFullscreen: false,
@@ -158,11 +221,14 @@
       removed: new Set(),
       existing: [],
       saving: false,
+      locked: false,
     },
     confirmResolver: null,
     lightboxAttachmentId: null,
     onboardingChecked: false,
     guideStep: 0,
+    guidePointer: null,
+    exporting: false,
     pollStarted: false,
     desktopRegionSignature: "",
     desktopRegionScheduled: false,
@@ -183,6 +249,7 @@
       clockWeather: $("#clockWeather"),
       desktopWeather: $("#desktopWeather"),
       addAssignmentBtn: $("#addAssignmentBtn"),
+      historyBtn: $("#historyBtn"),
       countdownBtn: $("#countdownBtn"),
       settingsBtn: $("#settingsBtn"),
       fullscreenBtn: $("#fullscreenBtn"),
@@ -213,6 +280,7 @@
       desktopUploadUrl: $("#desktopUploadUrl"),
       desktopAddBtn: $("#desktopAddBtn"),
       desktopQrBtn: $("#desktopQrBtn"),
+      desktopHistoryBtn: $("#desktopHistoryBtn"),
       desktopCountdownBtn: $("#desktopCountdownBtn"),
       desktopSettingsBtn: $("#desktopSettingsBtn"),
       desktopQuitBtn: $("#desktopQuitBtn"),
@@ -223,6 +291,14 @@
       toastStack: $("#toastStack"),
       assignmentDialog: $("#assignmentDialog"),
       assignmentForm: $("#assignmentForm"),
+      assignmentBody: $("#assignmentBody"),
+      assignmentLockNotice: $("#assignmentLockNotice"),
+      assignmentLockBtn: $("#assignmentLockBtn"),
+      assignmentLockBtnText: $("#assignmentLockBtnText"),
+      assignmentDueTimeLabel: $("#assignmentDueTimeLabel"),
+      assignmentDefaultTimeChip: $("#assignmentDefaultTimeChip"),
+      assignmentDuePreview: $("#assignmentDuePreview"),
+      assignmentDueNote: $("#assignmentDueNote"),
       assignmentEyebrow: $("#assignmentEyebrow"),
       assignmentDialogTitle: $("#assignmentDialogTitle"),
       assignmentDialogSub: $("#assignmentDialogSub"),
@@ -244,6 +320,10 @@
       formError: $("#formError"),
       assignmentSaveBtn: $("#assignmentSaveBtn"),
       assignmentDeleteBtn: $("#assignmentDeleteBtn"),
+      historyDialog: $("#historyDialog"),
+      historyBody: $("#historyBody"),
+      historyCount: $("#historyCount"),
+      historyExportBtn: $("#historyExportBtn"),
       guideDialog: $("#guideDialog"),
       guideDots: $$("#guideDots .guide-dot"),
       guideProgress: $("#guideProgress"),
@@ -282,6 +362,12 @@
       autostartNote: $("#autostartNote"),
       classNameInput: $("#classNameInput"),
       weatherCityInput: $("#weatherCityInput"),
+      defaultDueTimeInput: $("#defaultDueTimeInput"),
+      saveDefaultDueTimeBtn: $("#saveDefaultDueTimeBtn"),
+      defaultDueTimeHint: $("#defaultDueTimeHint"),
+      defaultDueTimeError: $("#defaultDueTimeError"),
+      settingsGuideBtn: $("#settingsGuideBtn"),
+      exportImageBtn: $("#exportImageBtn"),
       saveClassInfoBtn: $("#saveClassInfoBtn"),
       classInfoError: $("#classInfoError"),
       presetNameInput: $("#presetNameInput"),
@@ -602,12 +688,22 @@
       el.desktopTimeText.textContent = pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + ":" + pad2(now.getSeconds());
     }
     const key = localDateKey(now);
+    let rerendered = false;
     if (key !== state.dateKey) {
       state.dateKey = key;
       if (state.loaded) {
         renderCountdownStrip();
         renderBoardContent();
+        rerendered = true;
         if (el.countdownDialog && el.countdownDialog.open) renderCountdownList();
+      }
+    }
+    if (state.loaded) {
+      const nextDue = dueStatusSignature();
+      if (nextDue !== state.dueSignature) {
+        state.dueSignature = nextDue;
+        if (!rerendered) renderBoardContent();
+        if (el.historyDialog && el.historyDialog.open) renderHistoryTimeline();
       }
     }
   }
@@ -717,6 +813,7 @@
     state.settings = data.settings || {};
     state.defaultDueDate = data.default_due_date || state.defaultDueDate || "";
     state.defaultDueTime = data.default_due_time || state.defaultDueTime || "07:50";
+    syncDefaultDueLabels();
     state.subjects = data.subjects || [];
     state.levels = data.levels || [];
     state.subjectMap = Object.fromEntries(state.subjects.map((item) => [item.key, item]));
@@ -730,6 +827,7 @@
     state.storagePath = data.storage_path || "";
     state.loaded = true;
     state.fetchedAt = Date.now();
+    state.dueSignature = dueStatusSignature();
     ensureFilterValid();
 
     const signature = JSON.stringify({
@@ -751,6 +849,7 @@
     } else {
       setOffline(false);
     }
+    if (el.historyDialog && el.historyDialog.open) renderHistoryTimeline();
     scheduleOnboarding();
   }
 
@@ -926,6 +1025,7 @@
     el.assignmentGrid.hidden = false;
     el.assignmentGrid.setAttribute("aria-busy", "false");
     el.assignmentGrid.innerHTML = filtered.map(renderCard).join("");
+    state.dueSignature = dueStatusSignature();
     window.requestAnimationFrame(fitNoteTitles);
     scheduleDesktopRegion();
   }
@@ -997,22 +1097,266 @@
     });
   }
 
-  async function toggleAssignmentLock(assignment) {
-    if (!assignment) return;
-    const nextLocked = !assignment.locked;
+  function renderHistoryTimeline() {
+    if (!el.historyBody) return;
+    const items = historyAssignments();
+    if (el.historyCount) {
+      el.historyCount.textContent = items.length ? "共 " + items.length + " 项已截止" : "暂无已截止作业";
+    }
+    if (!items.length) {
+      el.historyBody.innerHTML =
+        '<div class="history-empty">' +
+        '<span class="history-empty-icon" aria-hidden="true">' + icon("history") + "</span>" +
+        "<strong>暂无历史作业</strong>" +
+        "<p>当作业超过截止日期与时间后，会自动归档到这里。</p>" +
+        "</div>";
+      scheduleDesktopRegion(true);
+      return;
+    }
+    const groups = new Map();
+    items.forEach((item) => {
+      const key = item.due_date || "未设置日期";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    });
+    let index = 0;
+    const html = Array.from(groups.entries()).map(([dateKey, list]) => {
+      const heading = dateKey === "未设置日期" ? dateKey : formatFullDate(dateKey);
+      const entries = list.map((item) => {
+        const tags = [];
+        if (item.scope === "all") {
+          tags.push('<span class="tag tag-all">全科</span>');
+        } else {
+          tags.push('<span class="tag tag-subject">' + esc(item.subject_name) + "</span>");
+          if (item.level_name) tags.push('<span class="tag tag-level">' + esc(item.level_name) + "</span>");
+        }
+        if (item.locked) tags.push('<span class="tag tag-locked">已锁定</span>');
+        const content = item.content
+          ? '<span class="history-content">' + esc(item.content) + "</span>"
+          : "";
+        const count = (item.attachments || []).length;
+        const attachmentHtml = count
+          ? '<span class="history-meta">' + icon("file") + "<span>附件 " + count + " 个</span></span>"
+          : "";
+        const timeLabel = item.due_time ? item.due_time : "当天";
+        const title = esc(item.title);
+        const current = index;
+        index += 1;
+        return (
+          '<button class="history-item" type="button" data-history-id="' + item.id + '"' +
+          ' style="--history-index:' + current + '" aria-label="查看历史作业：' + title + '">' +
+          '<span class="history-time">' + esc(timeLabel) + "</span>" +
+          '<span class="history-rail" aria-hidden="true"><span class="history-dot"></span></span>' +
+          '<span class="history-entry">' +
+          '<span class="history-card-head">' + tags.join("") + '<span class="history-overdue">已截止</span></span>' +
+          '<strong class="history-title">' + title + "</strong>" +
+          content +
+          attachmentHtml +
+          "</span>" +
+          "</button>"
+        );
+      }).join("");
+      return (
+        '<section class="history-group">' +
+        '<h3 class="history-date"><span class="history-date-dot" aria-hidden="true"></span>' + esc(heading) + "</h3>" +
+        '<div class="history-items">' + entries + "</div>" +
+        "</section>"
+      );
+    }).join("");
+    el.historyBody.innerHTML = html;
+    scheduleDesktopRegion(true);
+  }
+
+  function openHistoryDialog() {
+    if (!el.historyDialog) return;
+    renderHistoryTimeline();
+    if (!el.historyDialog.open) el.historyDialog.showModal();
+    scheduleDesktopRegion(true);
+  }
+
+  function exportFilename(response, scope) {
+    const fallback = "班级作业板-" + (scope === "history" ? "历史作业-" : "") +
+      localDateKey(new Date()).replace(/-/g, "") + ".png";
+    const header = response.headers.get("Content-Disposition") || "";
+    const extended = /filename\*=UTF-8''([^;]+)/i.exec(header);
+    if (extended) {
+      try {
+        return decodeURIComponent(extended[1].trim());
+      } catch (error) {
+        /* use fallback */
+      }
+    }
+    const plain = /filename="?([^";]+)"?/i.exec(header);
+    if (plain) return plain[1].trim();
+    return fallback;
+  }
+
+  async function exportBoardImage(scope, button) {
+    if (state.exporting) return;
+    state.exporting = true;
+    const original = button ? button.innerHTML : "";
+    if (button) {
+      button.disabled = true;
+      button.textContent = "导出中…";
+    }
     try {
-      await apiRequest("/api/assignments/" + assignment.id + "/lock", {
+      const response = await fetch("/api/export/image?scope=" + encodeURIComponent(scope || "all"), {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        let message = "导出失败（" + response.status + "）";
+        try {
+          const data = await response.json();
+          if (data && data.error) message = data.error;
+        } catch (error) {
+          /* keep generic */
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const name = exportFilename(response, scope || "all");
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast("已导出图片：" + name);
+    } catch (error) {
+      toast(error.message || "导出图片失败，请稍后重试。", { error: true });
+    } finally {
+      state.exporting = false;
+      if (button) {
+        button.disabled = false;
+        button.innerHTML = original;
+      }
+    }
+  }
+
+  async function saveDefaultDueTime() {
+    hideError(el.defaultDueTimeError);
+    const value = el.defaultDueTimeInput ? el.defaultDueTimeInput.value.trim() : "";
+    if (!isValidTimeValue(value)) {
+      showError(el.defaultDueTimeError, "请输入 24 小时制时间 HH:MM（00:00–23:59）。");
+      if (el.defaultDueTimeInput) el.defaultDueTimeInput.focus();
+      return;
+    }
+    const button = el.saveDefaultDueTimeBtn;
+    if (button) button.disabled = true;
+    try {
+      const saved = await apiRequest("/api/settings", {
+        method: "PUT",
+        json: { default_due_time: value },
+      });
+      state.settings = Object.assign({}, state.settings, saved || {}, { default_due_time: value });
+      state.defaultDueTime = (saved && saved.default_due_time) || value;
+      syncDefaultDueLabels();
+      try {
+        await refreshBoard();
+      } catch (error) {
+        /* Polling will catch up. */
+      }
+      toast("默认截止时间已保存为 " + state.defaultDueTime + "。");
+    } catch (error) {
+      showError(el.defaultDueTimeError, error.message || "默认截止时间保存失败，请重试。");
+    } finally {
+      if (button) button.disabled = false;
+      syncDefaultDueLabels();
+    }
+  }
+
+  async function maximizeNativeWindow() {
+    if (!state.native) {
+      toast("浏览器模式无法最大化独立窗口，请直接调整浏览器窗口。", { error: true });
+      return;
+    }
+    try {
+      await state.native.window_action("maximize");
+      toast("窗口已最大化；点击“小窗口”可还原。");
+    } catch (error) {
+      toast("最大化窗口失败：" + (error.message || "请稍后重试。"), { error: true });
+    }
+  }
+
+  async function smallNativeWindow() {
+    if (!state.native) {
+      toast("浏览器模式无法调整独立窗口，请直接调整浏览器窗口。", { error: true });
+      return;
+    }
+    if (!IS_DESKTOP) {
+      try {
+        await state.native.window_action("restore");
+      } catch (error) {
+        /* not maximized or unsupported; resize below still applies */
+      }
+    }
+    await resizeNativeWindow(IS_DESKTOP ? 560 : 1200, IS_DESKTOP ? 680 : 760);
+  }
+
+  async function setAssignmentLock(locked) {
+    const current = state.assignment;
+    if (!current || current.mode !== "edit" || current.id == null || current.saving) return;
+    const nextLocked = Boolean(locked);
+    if (Boolean(current.locked) === nextLocked) return;
+    if (el.assignmentLockBtn) el.assignmentLockBtn.disabled = true;
+    try {
+      await apiRequest("/api/assignments/" + current.id + "/lock", {
         method: "POST",
         json: { locked: nextLocked },
       });
+      current.locked = nextLocked;
+      const item = findAssignment(Number(current.id));
+      if (item) item.locked = nextLocked;
+      syncAssignmentLockUi();
       try {
         await refreshBoard();
       } catch (error) {
         /* Polling will eventually refresh. */
       }
-      toast(nextLocked ? "已锁定，这张便签不会被误改。" : "已解锁，可以编辑了。");
+      toast(nextLocked ? "作业已锁定，解锁后才能修改或删除。" : "已解锁，现在可以修改了。");
+      if (!nextLocked && el.assignmentDialog && el.assignmentDialog.open && el.assignmentTitle) {
+        el.assignmentTitle.focus();
+      }
     } catch (error) {
       toast(error.message || "锁定状态没有保存成功，请重试。", { error: true });
+    } finally {
+      if (el.assignmentLockBtn) el.assignmentLockBtn.disabled = false;
+      syncAssignmentLockUi();
+    }
+  }
+
+  function syncAssignmentLockUi() {
+    const current = state.assignment || {};
+    const isEdit = current.mode === "edit" && current.id != null;
+    const locked = Boolean(current.locked) && isEdit;
+    if (el.assignmentLockBtn) {
+      el.assignmentLockBtn.hidden = !isEdit;
+      el.assignmentLockBtn.className = "btn assignment-lock-btn " + (locked ? "btn-primary" : "btn-soft");
+      el.assignmentLockBtn.setAttribute("aria-pressed", locked ? "true" : "false");
+      el.assignmentLockBtn.title = locked ? "解锁后才能修改、删除或更换附件" : "锁定后不可修改、删除或更换附件";
+      if (el.assignmentLockBtnText) el.assignmentLockBtnText.textContent = locked ? "解锁" : "锁定此作业";
+      const use = el.assignmentLockBtn.querySelector("use");
+      if (use) use.setAttribute("href", locked ? "#icon-unlock" : "#icon-lock");
+    }
+    if (el.assignmentLockNotice) el.assignmentLockNotice.hidden = !locked;
+    if (el.assignmentBody) {
+      el.assignmentBody.classList.toggle("is-locked", locked);
+      if ("inert" in el.assignmentBody) el.assignmentBody.inert = locked;
+      else el.assignmentBody.setAttribute("aria-disabled", locked ? "true" : "false");
+    }
+    if (el.assignmentForm) el.assignmentForm.classList.toggle("is-locked", locked);
+    if (el.assignmentDeleteBtn) el.assignmentDeleteBtn.hidden = !isEdit || locked;
+    if (el.assignmentSaveBtn) {
+      el.assignmentSaveBtn.hidden = locked;
+      el.assignmentSaveBtn.disabled = locked || Boolean(current.saving);
+    }
+    if (el.assignmentDialogSub) {
+      if (locked) el.assignmentDialogSub.textContent = "这张作业已锁定；解锁后才能修改、删除或更换附件。";
+      else if (isEdit) el.assignmentDialogSub.textContent = "修改后会立即更新白板上的内容。";
+      else el.assignmentDialogSub.textContent = "选择预设或直接填写，保存后会立即显示在白板上。";
     }
   }
 
@@ -1025,16 +1369,22 @@
       tags.push('<span class="tag tag-subject">' + esc(assignment.subject_name) + "</span>");
       if (assignment.level_name) tags.push('<span class="tag tag-level">' + esc(assignment.level_name) + "</span>");
     }
+    const locked = Boolean(assignment.locked);
+    if (locked) tags.push('<span class="tag tag-locked">已锁定</span>');
     const due = dueInfo(assignment.due_date, assignment.due_time);
     const attachmentList = assignment.attachments || [];
-    const attachments = attachmentList.map(renderAttachment).join("");
-    if (attachmentList.length) {
+    const imageAttachments = attachmentList.filter((item) => item.previewable && item.thumb_url);
+    const fileAttachments = attachmentList.filter((item) => !(item.previewable && item.thumb_url));
+    if (fileAttachments.length || (!imageAttachments.length && attachmentList.length)) {
+      const count = fileAttachments.length || attachmentList.length;
+      const label = imageAttachments.length
+        ? "另有 " + count + " 个文件附件，可在编辑或普通窗口查看"
+        : "有 " + count + " 个附件，可在编辑或普通窗口查看";
       tags.push(
-        '<span class="tag tag-muted tag-att-count" title="有 ' + attachmentList.length +
-        ' 个附件，可在编辑或普通窗口查看">' + icon("file") + '<span>' + attachmentList.length + "</span></span>"
+        '<span class="tag tag-muted tag-att-count" title="' + label + '">' + icon("file") +
+        '<span>' + count + "</span></span>"
       );
     }
-    const locked = Boolean(assignment.locked);
     const title = esc(assignment.title);
     const content = assignment.content
       ? '<p class="card-content" title="' + esc(assignment.content) + '">' + esc(assignment.content) + "</p>"
@@ -1042,15 +1392,40 @@
     const dueBadge = due
       ? '<span class="due-badge ' + esc(due.cls) + '">' + esc(due.text) + "</span>"
       : "";
-    const attachmentsHtml = attachments
-      ? '<div class="card-attachments">' + attachments + "</div>"
+    const attachmentsHtml = !IS_DESKTOP && attachmentList.length
+      ? '<div class="card-attachments">' + attachmentList.map(renderAttachment).join("") + "</div>"
       : "";
+    let inlineMedia = "";
+    if (IS_DESKTOP && imageAttachments.length) {
+      const shown = imageAttachments.slice(0, 2);
+      const more = imageAttachments.length - shown.length;
+      inlineMedia =
+        '<div class="card-inline-media" aria-label="图片附件预览">' +
+        shown.map((item) => (
+          '<button class="card-inline-thumb" type="button" data-action="preview" data-attachment-id="' + item.id +
+          '" title="查看图片：' + esc(item.name) + '" aria-label="查看图片 ' + esc(item.name) + '">' +
+          '<img loading="lazy" src="' + esc(item.thumb_url) + '" alt="' + esc(item.name) + '"></button>'
+        )).join("") +
+        (more > 0 ? '<span class="card-inline-more">+' + more + "</span>" : "") +
+        "</div>";
+    }
+    const metaHtml = IS_DESKTOP
+      ? ""
+      : '<div class="card-meta">' +
+        '<div class="card-byline"><span title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '">' +
+        esc(formatRelativeDateTime(assignment.created_at)) + "</span></div>" +
+        '<div class="card-actions">' +
+        '<button class="card-action" type="button" data-action="edit" data-assignment-id="' + assignment.id + '"' +
+        ' aria-label="编辑 ' + title + '">' + icon("pencil") + "<span>编辑</span></button>" +
+        '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' +
+        (locked ? " disabled" : "") + ' aria-label="删除 ' + title + '">' + icon("trash") + "<span>删除</span></button>" +
+        "</div></div>";
     const cardTitle = IS_DESKTOP
-      ? (locked ? "已锁定 · 点击右下角锁图标解锁 · 发布于 " : "点击卡片编辑 · 发布于 ")
+      ? (locked ? "已锁定 · 点击卡片查看并解锁 · 发布于 " : "点击卡片编辑 · 发布于 ")
       : "发布于 ";
-    const disabledAttr = locked ? " disabled" : "";
+    const mediaClass = inlineMedia ? (" has-media" + (imageAttachments.length === 1 ? " has-media-1" : "")) : "";
     return (
-      '<article class="assignment-card' + (locked ? " is-locked" : "") + '" data-assignment-id="' + assignment.id + '"' +
+      '<article class="assignment-card' + (locked ? " is-locked" : "") + mediaClass + '" data-assignment-id="' + assignment.id + '"' +
       ' data-locked="' + (locked ? "1" : "0") + '"' +
       ' title="' + esc(cardTitle + formatDateTime(assignment.created_at)) + '"' +
       ' style="--card-soft:' + esc(colors.soft) + ";--card-accent:" + esc(colors.accent) + ";--card-index:" + index + '">' +
@@ -1061,22 +1436,8 @@
       '<h3 class="card-title" title="' + title + '">' + title + "</h3>" +
       content +
       attachmentsHtml +
-      '<div class="card-meta">' +
-      '<div class="card-byline">' +
-      '<span title="发布于 ' + esc(formatDateTime(assignment.created_at)) + '">' +
-      esc(formatRelativeDateTime(assignment.created_at)) + "</span>" +
-      "</div>" +
-      '<button class="card-lock' + (locked ? " is-locked" : "") + '" type="button" data-action="toggle-lock" data-assignment-id="' + assignment.id + '"' +
-      ' aria-pressed="' + (locked ? "true" : "false") + '" aria-label="' + (locked ? "解锁这项作业" : "锁定这项作业") + '"' +
-      ' title="' + (locked ? "已锁定，点击解锁" : "锁定后不允许修改和删除") + '">' +
-      icon(locked ? "lock" : "unlock") + "<span>" + (locked ? "已锁定" : "锁定") + "</span></button>" +
-      '<div class="card-actions">' +
-      '<button class="card-action" type="button" data-action="edit" data-assignment-id="' + assignment.id + '"' + disabledAttr +
-      ' aria-label="编辑 ' + title + '">' + icon("pencil") + "<span>编辑</span></button>" +
-      '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' + disabledAttr +
-      ' aria-label="删除 ' + title + '">' + icon("trash") + "<span>删除</span></button>" +
-      "</div>" +
-      "</div>" +
+      inlineMedia +
+      metaHtml +
       "</article>"
     );
   }
@@ -1222,11 +1583,116 @@
     }
   }
 
-  function openAssignmentDialog(mode, assignment) {
-    if (mode === "edit" && assignment && assignment.locked) {
-      toast("这张便签已锁定，先点右下角锁图标解锁。");
-      return;
+  function syncDefaultDueLabels() {
+    const time = state.defaultDueTime || "07:50";
+    if (el.assignmentDueTimeLabel) el.assignmentDueTimeLabel.textContent = "默认 " + time;
+    if (el.assignmentDefaultTimeChip) el.assignmentDefaultTimeChip.textContent = "默认 " + time;
+    if (el.defaultDueTimeHint) el.defaultDueTimeHint.textContent = "当前默认：" + time + "。";
+    if (el.defaultDueTimeInput && document.activeElement !== el.defaultDueTimeInput) {
+      el.defaultDueTimeInput.value = time;
     }
+    if (el.assignmentDueNote) {
+      el.assignmentDueNote.textContent =
+        "截止日期默认取下一个工作日，并按设置中的默认时间（" + time +
+        "）截止；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。";
+    }
+  }
+
+  function nextWeekdayDateKey() {
+    const cursor = new Date();
+    cursor.setHours(0, 0, 0, 0);
+    while (cursor.getDay() === 0 || cursor.getDay() === 6) {
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return localDateKey(cursor);
+  }
+
+  function setAssignmentDueDate(value) {
+    if (!el.assignmentDue) return;
+    el.assignmentDue.value = value;
+    el.assignmentDue.dataset.lastValid = value;
+  }
+
+  function setAssignmentDueTime(value) {
+    if (!el.assignmentDueTime) return;
+    el.assignmentDueTime.value = value;
+    el.assignmentDueTime.dataset.lastValid = value;
+  }
+
+  function renderDuePreview() {
+    if (!el.assignmentDuePreview) return;
+    const dateValue = el.assignmentDue ? el.assignmentDue.value || "" : "";
+    const timeValue = el.assignmentDueTime ? el.assignmentDueTime.value || "" : "";
+    const dateOk = !dateValue || isValidDateValue(dateValue);
+    const timeOk = !timeValue || isValidTimeValue(timeValue);
+    el.assignmentDuePreview.classList.toggle("is-error", !dateOk || !timeOk);
+    let text = "";
+    if (!dateOk) {
+      text = "日期无效：年份需为 4 位数（2000–2100），且日期真实存在。";
+    } else if (!timeOk) {
+      text = "时间无效：请输入 24 小时制 HH:MM（00:00–23:59）。";
+    } else if (dateValue) {
+      const at = dueTimestamp({ due_date: dateValue, due_time: timeValue });
+      const expired = at !== null && Date.now() >= at;
+      text = "截止时间：" + formatFullDate(dateValue) + (timeValue ? " " + timeValue : " 当天结束") + (expired ? "（已过期）" : "");
+    } else {
+      text = "未设置截止日期时，卡片不会显示截止标签。";
+    }
+    el.assignmentDuePreview.textContent = text;
+    const quickDate = dateValue;
+    $$("[data-due-quick]", el.assignmentDialog).forEach((button) => {
+      const kind = button.dataset.dueQuick;
+      const target = kind === "today" ? localDateKey(new Date())
+        : kind === "tomorrow" ? localDateKey(new Date(Date.now() + 86400000))
+        : (state.defaultDueDate || nextWeekdayDateKey());
+      button.classList.toggle("is-active", Boolean(quickDate) && quickDate === target);
+      button.setAttribute("aria-pressed", quickDate && quickDate === target ? "true" : "false");
+    });
+    $$("[data-time-quick]", el.assignmentDialog).forEach((button) => {
+      const kind = button.dataset.timeQuick;
+      const target = kind === "default" ? (state.defaultDueTime || "07:50") : kind;
+      button.classList.toggle("is-active", Boolean(timeValue) && timeValue === target);
+      button.setAttribute("aria-pressed", timeValue && timeValue === target ? "true" : "false");
+    });
+  }
+
+  function bindDateTimeInput(input, kind) {
+    if (!input || input.dataset.dateBound === "1") return;
+    input.dataset.dateBound = "1";
+    const valid = () => (kind === "date" ? isValidDateValue(input.value) : isValidTimeValue(input.value));
+    const normalize = () => {
+      const badInput = Boolean(input.validity && input.validity.badInput);
+      if (badInput || (input.value && !valid())) {
+        const fallback = input.dataset.lastValid || (kind === "date" ? state.defaultDueDate : state.defaultDueTime) || "";
+        input.value = fallback;
+        toast(
+          kind === "date"
+            ? "日期无效：年份需为 4 位数（2000–2100），且日期需真实存在；已恢复上一次有效日期。"
+            : "时间无效：请输入 00:00–23:59；已恢复上一次有效时间。",
+          { error: true }
+        );
+      } else if (!input.value) {
+        input.dataset.lastValid = "";
+      } else {
+        input.dataset.lastValid = input.value;
+      }
+      renderDuePreview();
+    };
+    input.addEventListener("input", () => {
+      if (input.value && valid()) input.dataset.lastValid = input.value;
+      renderDuePreview();
+    });
+    input.addEventListener("change", normalize);
+    input.addEventListener("blur", normalize);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        normalize();
+      }
+    });
+  }
+
+  function openAssignmentDialog(mode, assignment) {
     const isEdit = mode === "edit" && assignment;
     const contextSubject = state.filter.subject !== "all" ? state.filter.subject : "chinese";
     const contextLevel = state.filter.layer !== "all" && subjectHasLevels(state.filter.subject)
@@ -1242,6 +1708,7 @@
       removed: new Set(),
       existing: isEdit ? (assignment.attachments || []).slice() : [],
       saving: false,
+      locked: isEdit ? Boolean(assignment.locked) : false,
     };
     if (!isEdit) {
       el.assignmentTitle.value = "";
@@ -1254,6 +1721,8 @@
       el.assignmentDue.value = assignment.due_date || "";
       if (el.assignmentDueTime) el.assignmentDueTime.value = assignment.due_time || "";
     }
+    if (el.assignmentDue) el.assignmentDue.dataset.lastValid = el.assignmentDue.value || "";
+    if (el.assignmentDueTime) el.assignmentDueTime.dataset.lastValid = el.assignmentDueTime.value || "";
     applyFileInputAccept();
     resetAssignmentFileInput();
     cleanupAssignmentFiles();
@@ -1264,17 +1733,24 @@
       ? "修改后会立即更新白板上的内容。"
       : "选择预设或直接填写，保存后会立即显示在白板上。";
     el.assignmentSaveBtn.textContent = isEdit ? "保存修改" : "保存作业";
-    if (el.assignmentDeleteBtn) el.assignmentDeleteBtn.hidden = !isEdit;
     el.assignmentPresetPanel.hidden = Boolean(isEdit);
     el.assignmentExistingFiles.hidden = !isEdit;
+    syncDefaultDueLabels();
     renderAssignmentPickers();
     renderAssignmentPresets();
     renderAssignmentFileLists();
+    syncAssignmentLockUi();
+    renderDuePreview();
     if (!el.assignmentDialog.open) el.assignmentDialog.showModal();
     const modalBody = $(".assignment-body", el.assignmentDialog);
     if (modalBody) modalBody.scrollTop = 0;
     window.setTimeout(() => {
-      if (el.assignmentDialog.open && el.assignmentTitle) el.assignmentTitle.focus();
+      if (!el.assignmentDialog.open) return;
+      if (state.assignment.locked) {
+        if (el.assignmentLockBtn) el.assignmentLockBtn.focus();
+      } else if (el.assignmentTitle) {
+        el.assignmentTitle.focus();
+      }
     }, 80);
   }
 
@@ -1481,19 +1957,35 @@
   async function saveAssignment() {
     if (state.assignment.saving) return;
     hideError(el.formError);
+    const current = state.assignment;
+    if (current.locked) {
+      toast("这张作业已锁定，请先点击“解锁”。");
+      return;
+    }
     const title = el.assignmentTitle.value.trim();
     if (!title) {
       showError(el.formError, "请填写作业标题。");
       el.assignmentTitle.focus();
       return;
     }
-    const current = state.assignment;
     if (current.scope === "subject" && !current.subject) {
       showError(el.formError, "请选择科目。");
       return;
     }
     if (current.scope === "subject" && subjectHasLevels(current.subject) && !["A", "B", "AB"].includes(current.level)) {
       showError(el.formError, "请选择 A 层、B 层或 A/B 通用。");
+      return;
+    }
+    const dueDate = el.assignmentDue ? el.assignmentDue.value.trim() : "";
+    const dueTime = el.assignmentDueTime ? el.assignmentDueTime.value.trim() : "";
+    if (dueDate && !isValidDateValue(dueDate)) {
+      showError(el.formError, "截止日期无效：年份需为 4 位数（2000–2100），日期需真实存在。");
+      el.assignmentDue.focus();
+      return;
+    }
+    if (dueTime && !isValidTimeValue(dueTime)) {
+      showError(el.formError, "截止时间无效：请使用 24 小时制 HH:MM（00:00–23:59）。");
+      if (el.assignmentDueTime) el.assignmentDueTime.focus();
       return;
     }
     const form = new FormData();
@@ -1504,8 +1996,8 @@
       form.append("subject", current.subject);
       if (subjectHasLevels(current.subject)) form.append("level", current.level);
     }
-    form.append("due_date", el.assignmentDue.value || "");
-    form.append("due_time", el.assignmentDueTime ? el.assignmentDueTime.value || "" : "");
+    form.append("due_date", dueDate);
+    form.append("due_time", dueTime);
     current.files.forEach((entry) => form.append("files", entry.file, entry.file.name));
     if (current.mode === "edit") {
       form.append("remove_attachment_ids", JSON.stringify(Array.from(current.removed)));
@@ -1666,7 +2158,10 @@
   function resetCountdownForm() {
     state.countdownEditingId = null;
     if (el.countdownTitleInput) el.countdownTitleInput.value = "";
-    if (el.countdownDateInput) el.countdownDateInput.value = "";
+    if (el.countdownDateInput) {
+      el.countdownDateInput.value = "";
+      el.countdownDateInput.dataset.lastValid = "";
+    }
     if (el.countdownSaveBtn) el.countdownSaveBtn.textContent = "添加倒计日";
     if (el.countdownCancelEditBtn) el.countdownCancelEditBtn.hidden = true;
     hideError(el.countdownError);
@@ -1684,6 +2179,7 @@
     state.countdownEditingId = item.id;
     el.countdownTitleInput.value = item.title;
     el.countdownDateInput.value = item.target_date;
+    el.countdownDateInput.dataset.lastValid = item.target_date || "";
     el.countdownSaveBtn.textContent = "保存修改";
     el.countdownCancelEditBtn.hidden = false;
     hideError(el.countdownError);
@@ -1702,6 +2198,11 @@
     }
     if (!target) {
       showError(el.countdownError, "请选择目标日期。");
+      el.countdownDateInput.focus();
+      return;
+    }
+    if (!isValidDateValue(target)) {
+      showError(el.countdownError, "目标日期无效：年份需为 4 位数（2000–2100），且日期需真实存在。");
       el.countdownDateInput.focus();
       return;
     }
@@ -1923,10 +2424,21 @@
       const saved = await apiRequest("/api/settings", { method: "PUT", json: { window_mode: mode } });
       if (saved) state.settings = Object.assign({}, state.settings, saved);
       syncWindowModeControl();
-      toast(
-        "已切换为" + (mode === "desktop" ? "桌面便签" : "普通窗口") + "模式，请退出并重新打开软件。",
-        { duration: 6200 }
-      );
+      const modeLabel = mode === "desktop" ? "桌面便签" : "普通窗口";
+      if (state.native && state.native.window_action) {
+        const buttons = el.windowModeControl ? $$("[data-window-mode]", el.windowModeControl) : [];
+        buttons.forEach((button) => { button.disabled = true; });
+        toast("正在重启并切换为" + modeLabel + "模式…", { duration: 6000 });
+        try {
+          const result = await state.native.window_action("restart");
+          if (result && result.restarting) return;
+        } catch (error) {
+          /* fall through to the manual hint */
+        }
+        buttons.forEach((button) => { button.disabled = false; });
+        syncWindowModeControl();
+      }
+      toast("已切换为" + modeLabel + "模式，请退出并重新打开软件。", { duration: 6200 });
     } catch (error) {
       toast("切换显示方式失败：" + (error.message || "请稍后重试。"), { error: true });
       syncWindowModeControl();
@@ -1952,11 +2464,34 @@
     const total = steps.length || 4;
     state.guideStep = Math.max(0, Math.min(total - 1, state.guideStep));
     steps.forEach((step, index) => step.classList.toggle("is-active", index === state.guideStep));
-    el.guideDots.forEach((dot, index) => dot.classList.toggle("is-active", index === state.guideStep));
+    el.guideDots.forEach((dot, index) => {
+      const active = index === state.guideStep;
+      dot.classList.toggle("is-active", active);
+      if (active) dot.setAttribute("aria-current", "true");
+      else dot.removeAttribute("aria-current");
+    });
     if (el.guideProgress) el.guideProgress.textContent = (state.guideStep + 1) + " / " + total;
     if (el.guidePrevBtn) el.guidePrevBtn.disabled = state.guideStep === 0;
     if (el.guideNextBtn) el.guideNextBtn.hidden = state.guideStep >= total - 1;
     if (el.guideDoneBtn) el.guideDoneBtn.hidden = state.guideStep < total - 1;
+  }
+
+  function goGuideStep(delta) {
+    if (!el.guideDialog) return;
+    const steps = $$(".guide-step", el.guideDialog);
+    const total = steps.length || 4;
+    const next = Math.max(0, Math.min(total - 1, state.guideStep + delta));
+    if (next === state.guideStep) return;
+    state.guideStep = next;
+    renderGuideStep();
+  }
+
+  function setGuideStep(step) {
+    if (!el.guideDialog) return;
+    const steps = $$(".guide-step", el.guideDialog);
+    const total = steps.length || 4;
+    state.guideStep = Math.max(0, Math.min(total - 1, Number(step) || 0));
+    renderGuideStep();
   }
 
   function openGuide() {
@@ -2008,6 +2543,8 @@
     el.classNameInput.value = (state.settings && state.settings.class_name) || "";
     el.weatherCityInput.value = (state.settings && state.settings.weather_city) || "";
     hideError(el.classInfoError);
+    hideError(el.defaultDueTimeError);
+    syncDefaultDueLabels();
     syncFontControls();
     syncWindowModeControl();
     syncNativeControls();
@@ -2228,6 +2765,9 @@
     if (el.fullscreenBtn) {
       el.fullscreenBtn.title = active ? "退出全屏" : "全屏显示";
       el.fullscreenBtn.setAttribute("aria-label", active ? "退出全屏" : "全屏显示");
+    }
+    if (el.windowFullscreenBtn && !IS_DESKTOP) {
+      el.windowFullscreenBtn.textContent = active ? "退出全屏" : "全屏";
     }
   }
 
@@ -2474,6 +3014,25 @@
   // Event wiring
   // ---------------------------------------------------------------------
   function wireEvents() {
+    // Sticky :hover transforms are a known problem on touch screens: after a
+    // finger taps and drags away, the card can stay lifted until another tap.
+    // Track the last input type and suppress hover lift while using touch.
+    document.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "touch" || event.pointerType === "pen") {
+        document.body.classList.add("using-touch");
+      } else if (event.pointerType === "mouse") {
+        document.body.classList.remove("using-touch");
+      }
+    }, { capture: true, passive: true });
+    document.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "mouse" && document.body.classList.contains("using-touch")) {
+        document.body.classList.remove("using-touch");
+      }
+    }, { capture: true, passive: true });
+    document.addEventListener("touchstart", () => {
+      document.body.classList.add("using-touch");
+    }, { capture: true, passive: true });
+
     el.addAssignmentBtn.addEventListener("click", () => openAssignmentDialog("create"));
     el.emptyAddBtn.addEventListener("click", () => openAssignmentDialog("create"));
     if (el.emptyGuideBtn) el.emptyGuideBtn.addEventListener("click", openGuide);
@@ -2493,17 +3052,69 @@
     }
     if (el.guideDialog) {
       el.guideDialog.addEventListener("close", markOnboardingSeen);
-      if (el.guidePrevBtn) el.guidePrevBtn.addEventListener("click", () => {
-        state.guideStep = Math.max(0, state.guideStep - 1);
-        renderGuideStep();
-      });
-      if (el.guideNextBtn) el.guideNextBtn.addEventListener("click", () => {
-        state.guideStep = Math.min(3, state.guideStep + 1);
-        renderGuideStep();
-      });
+      if (el.guidePrevBtn) el.guidePrevBtn.addEventListener("click", () => goGuideStep(-1));
+      if (el.guideNextBtn) el.guideNextBtn.addEventListener("click", () => goGuideStep(1));
       if (el.guideDoneBtn) el.guideDoneBtn.addEventListener("click", () => {
         markOnboardingSeen();
         if (el.guideDialog.open) el.guideDialog.close();
+      });
+      el.guideDots.forEach((dot) => {
+        dot.addEventListener("click", () => setGuideStep(Number(dot.dataset.guideDot)));
+      });
+      el.guideDialog.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          goGuideStep(-1);
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          goGuideStep(1);
+        }
+      });
+      const guideBody = $(".guide-body", el.guideDialog);
+      if (guideBody) {
+        guideBody.addEventListener("pointerdown", (event) => {
+          if (event.pointerType === "mouse" && event.button !== 0) return;
+          if (event.target.closest("button, a, input, textarea, select")) return;
+          state.guidePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+          try {
+            guideBody.setPointerCapture(event.pointerId);
+          } catch (error) {
+            /* best effort */
+          }
+        });
+        guideBody.addEventListener("pointerup", (event) => {
+          const start = state.guidePointer;
+          state.guidePointer = null;
+          if (!start || start.id !== event.pointerId) return;
+          const dx = event.clientX - start.x;
+          const dy = event.clientY - start.y;
+          if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+          goGuideStep(dx < 0 ? 1 : -1);
+        });
+        guideBody.addEventListener("pointercancel", () => {
+          state.guidePointer = null;
+        });
+      }
+    }
+    if (el.settingsGuideBtn) {
+      el.settingsGuideBtn.addEventListener("click", () => {
+        if (el.settingsDialog && el.settingsDialog.open) el.settingsDialog.close();
+        window.setTimeout(openGuide, 60);
+      });
+    }
+    if (el.historyBtn) el.historyBtn.addEventListener("click", openHistoryDialog);
+    if (el.desktopHistoryBtn) el.desktopHistoryBtn.addEventListener("click", openHistoryDialog);
+    if (el.historyExportBtn) {
+      el.historyExportBtn.addEventListener("click", () => exportBoardImage("history", el.historyExportBtn));
+    }
+    if (el.historyBody) {
+      el.historyBody.addEventListener("click", (event) => {
+        const item = event.target.closest("[data-history-id]");
+        if (!item) return;
+        const assignment = findAssignment(Number(item.dataset.historyId));
+        if (!assignment) return;
+        if (el.historyDialog && el.historyDialog.open) el.historyDialog.close();
+        openAssignmentDialog("edit", assignment);
       });
     }
     el.settingsBtn.addEventListener("click", () => openSettings("display"));
@@ -2555,10 +3166,12 @@
           if (assignment) openAssignmentDialog("edit", assignment);
         } else if (action === "delete") {
           const assignment = findAssignment(Number(trigger.dataset.assignmentId));
-          if (assignment) deleteAssignment(assignment);
-        } else if (action === "toggle-lock") {
-          const assignment = findAssignment(Number(trigger.dataset.assignmentId));
-          if (assignment) toggleAssignmentLock(assignment);
+          if (!assignment) return;
+          if (assignment.locked) {
+            toast("这张作业已锁定，请先点“编辑”并解锁后再删除。");
+            return;
+          }
+          deleteAssignment(assignment);
         } else if (action === "preview") {
           openLightbox(Number(trigger.dataset.attachmentId));
         } else if (action === "open-attachment") {
@@ -2571,10 +3184,6 @@
       if (!card) return;
       const assignment = findAssignment(Number(card.dataset.assignmentId));
       if (!assignment) return;
-      if (assignment.locked) {
-        toast("这张便签已锁定，先点右下角锁图标解锁。");
-        return;
-      }
       openAssignmentDialog("edit", assignment);
     });
 
@@ -2615,6 +3224,34 @@
       const preset = state.presets.find((item) => item.id === Number(button.dataset.presetId));
       if (preset) applyPresetToForm(preset);
     });
+
+    bindDateTimeInput(el.assignmentDue, "date");
+    bindDateTimeInput(el.assignmentDueTime, "time");
+    const dueQuickBlock = $(".due-quick-block", el.assignmentDialog);
+    if (dueQuickBlock) {
+      dueQuickBlock.addEventListener("click", (event) => {
+        const dateButton = event.target.closest("[data-due-quick]");
+        if (dateButton) {
+          const kind = dateButton.dataset.dueQuick;
+          let value = "";
+          if (kind === "today") value = localDateKey(new Date());
+          else if (kind === "tomorrow") value = localDateKey(new Date(Date.now() + 86400000));
+          else value = state.defaultDueDate || nextWeekdayDateKey();
+          setAssignmentDueDate(value);
+          hideError(el.formError);
+          renderDuePreview();
+          return;
+        }
+        const timeButton = event.target.closest("[data-time-quick]");
+        if (timeButton) {
+          const kind = timeButton.dataset.timeQuick;
+          const value = kind === "default" ? (state.defaultDueTime || "07:50") : kind;
+          setAssignmentDueTime(value);
+          hideError(el.formError);
+          renderDuePreview();
+        }
+      });
+    }
 
     el.assignmentFilesInput.addEventListener("change", () => {
       addAssignmentFiles(el.assignmentFilesInput.files);
@@ -2658,6 +3295,9 @@
       if (event.target === el.assignmentTitle) el.assignmentContent.focus();
     });
     el.assignmentSaveBtn.addEventListener("click", saveAssignment);
+    if (el.assignmentLockBtn) {
+      el.assignmentLockBtn.addEventListener("click", () => setAssignmentLock(!state.assignment.locked));
+    }
 
     el.assignmentDialog.addEventListener("close", () => {
       cleanupAssignmentFiles();
@@ -2679,6 +3319,37 @@
     });
 
     // Countdown dialog
+    if (el.countdownDateInput) {
+      const normalizeCountdownDate = () => {
+        const badInput = Boolean(el.countdownDateInput.validity && el.countdownDateInput.validity.badInput);
+        if (badInput || (el.countdownDateInput.value && !isValidDateValue(el.countdownDateInput.value))) {
+          el.countdownDateInput.value = el.countdownDateInput.dataset.lastValid || "";
+          showError(el.countdownError, "目标日期无效：年份需为 4 位数（2000–2100），且日期需真实存在；已恢复上一次有效日期。");
+        } else if (!el.countdownDateInput.value) {
+          el.countdownDateInput.dataset.lastValid = "";
+          hideError(el.countdownError);
+        } else {
+          el.countdownDateInput.dataset.lastValid = el.countdownDateInput.value;
+          hideError(el.countdownError);
+        }
+      };
+      el.countdownDateInput.addEventListener("change", normalizeCountdownDate);
+      el.countdownDateInput.addEventListener("blur", normalizeCountdownDate);
+    }
+    const countdownQuickRow = $("[data-countdown-quick]", el.countdownDialog)?.parentElement;
+    if (countdownQuickRow) {
+      countdownQuickRow.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-countdown-quick]");
+        if (!button) return;
+        const kind = button.dataset.countdownQuick;
+        const value = kind === "today" ? localDateKey(new Date())
+          : kind === "tomorrow" ? localDateKey(new Date(Date.now() + 86400000))
+          : localDateKey(new Date(Date.now() + 7 * 86400000));
+        el.countdownDateInput.value = value;
+        el.countdownDateInput.dataset.lastValid = value;
+        hideError(el.countdownError);
+      });
+    }
     el.countdownSaveBtn.addEventListener("click", saveCountdown);
     el.countdownCancelEditBtn.addEventListener("click", resetCountdownForm);
     el.countdownList.addEventListener("click", (event) => {
@@ -2725,13 +3396,43 @@
     // Native/window controls
     el.topmostSwitch.addEventListener("click", toggleTopmost);
     el.autostartSwitch.addEventListener("click", toggleAutostart);
-    el.windowSmallBtn.addEventListener("click", () =>
-      resizeNativeWindow(IS_DESKTOP ? 560 : 1200, IS_DESKTOP ? 680 : 760)
-    );
-    el.windowLargeBtn.addEventListener("click", () =>
-      resizeNativeWindow(IS_DESKTOP ? 800 : MAX_WINDOW_WIDTH, IS_DESKTOP ? 840 : MAX_WINDOW_HEIGHT)
-    );
+    el.windowSmallBtn.addEventListener("click", smallNativeWindow);
+    el.windowLargeBtn.addEventListener("click", () => {
+      if (IS_DESKTOP) resizeNativeWindow(800, 840);
+      else maximizeNativeWindow();
+    });
     el.windowFullscreenBtn.addEventListener("click", toggleFullscreen);
+
+    // Default due time
+    if (el.saveDefaultDueTimeBtn) {
+      el.saveDefaultDueTimeBtn.addEventListener("click", saveDefaultDueTime);
+    }
+    if (el.defaultDueTimeInput) {
+      let lastDefaultTime = el.defaultDueTimeInput.value || state.defaultDueTime || "07:50";
+      el.defaultDueTimeInput.addEventListener("input", () => {
+        hideError(el.defaultDueTimeError);
+        if (!el.defaultDueTimeInput.value || isValidTimeValue(el.defaultDueTimeInput.value)) {
+          lastDefaultTime = el.defaultDueTimeInput.value;
+        }
+      });
+      const normalizeDefaultTime = () => {
+        const badInput = Boolean(el.defaultDueTimeInput.validity && el.defaultDueTimeInput.validity.badInput);
+        if (badInput || (el.defaultDueTimeInput.value && !isValidTimeValue(el.defaultDueTimeInput.value))) {
+          el.defaultDueTimeInput.value = lastDefaultTime || state.defaultDueTime || "07:50";
+          showError(el.defaultDueTimeError, "请输入 24 小时制时间 HH:MM（00:00–23:59）；已恢复上一次有效时间。");
+        } else if (!el.defaultDueTimeInput.value) {
+          el.defaultDueTimeInput.value = state.defaultDueTime || "07:50";
+        } else {
+          lastDefaultTime = el.defaultDueTimeInput.value;
+          hideError(el.defaultDueTimeError);
+        }
+      };
+      el.defaultDueTimeInput.addEventListener("change", normalizeDefaultTime);
+      el.defaultDueTimeInput.addEventListener("blur", normalizeDefaultTime);
+    }
+    if (el.exportImageBtn) {
+      el.exportImageBtn.addEventListener("click", () => exportBoardImage("all", el.exportImageBtn));
+    }
 
     // Class info
     el.saveClassInfoBtn.addEventListener("click", saveClassInfo);

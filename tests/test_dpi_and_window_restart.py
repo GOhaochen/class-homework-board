@@ -467,8 +467,8 @@ def test_desktop_width_change_requests_restart_instead_of_resizing(tmp_path):
     restarted = threading.Event()
     calls: list[int] = []
 
-    def on_restart():
-        calls.append(1)
+    def on_restart(target=None):
+        calls.append(target)
         restarted.set()
 
     bridge, store = _make_bridge(tmp_path, on_restart=on_restart)
@@ -486,13 +486,13 @@ def test_desktop_width_change_requests_restart_instead_of_resizing(tmp_path):
     assert window.resized == []
     assert store.snapshot()["note_window"]["width"] == 560
     assert restarted.wait(2.0)
-    assert calls == [1]
+    assert calls == [None]
 
 
 def test_desktop_same_width_does_not_restart(tmp_path):
     calls: list[int] = []
     bridge, store = _make_bridge(
-        tmp_path, on_restart=lambda: calls.append(1), restart_delay=0.03
+        tmp_path, on_restart=lambda target=None: calls.append(1), restart_delay=0.03
     )
     window = _FakeWindow(width=620, height=656)
     bridge._attach(window)
@@ -509,8 +509,8 @@ def test_desktop_rapid_width_clicks_schedule_one_restart(tmp_path):
     restarted = threading.Event()
     calls: list[int] = []
 
-    def on_restart():
-        calls.append(1)
+    def on_restart(target=None):
+        calls.append(target)
         restarted.set()
 
     bridge, store = _make_bridge(tmp_path, on_restart=on_restart, restart_delay=0.08)
@@ -521,7 +521,7 @@ def test_desktop_rapid_width_clicks_schedule_one_restart(tmp_path):
     assert bridge.window_action("resize", 640, 656)["restarting"] is True
 
     assert restarted.wait(2.0)
-    assert calls == [1]
+    assert calls == [None]
     assert store.snapshot()["note_window"]["width"] == 640
 
 
@@ -529,7 +529,7 @@ def test_desktop_restart_callback_failure_can_be_retried(tmp_path):
     calls: list[int] = []
     second_attempt = threading.Event()
 
-    def on_restart():
+    def on_restart(target=None):
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("window already closing")
@@ -548,7 +548,7 @@ def test_desktop_restart_callback_failure_can_be_retried(tmp_path):
 def test_classic_resize_still_uses_native_resize(tmp_path):
     calls: list[int] = []
     bridge, store = _make_bridge(
-        tmp_path, mode="classic", on_restart=lambda: calls.append(1)
+        tmp_path, mode="classic", on_restart=lambda target=None: calls.append(1)
     )
     window = _FakeWindow(width=1200, height=760)
     bridge._attach(window)
@@ -718,7 +718,11 @@ def test_run_desktop_window_wires_restart_callback(tmp_path, monkeypatch):
     class FakeWindow:
         def __init__(self):
             self.events = SimpleNamespace(
-                shown=FakeEvent(), loaded=FakeEvent(), closing=FakeEvent()
+                before_show=FakeEvent(),
+                shown=FakeEvent(),
+                loaded=FakeEvent(),
+                closing=FakeEvent(),
+                closed=FakeEvent(),
             )
             self.destroyed = threading.Event()
             self._width = 620
@@ -757,10 +761,10 @@ def test_run_desktop_window_wires_restart_callback(tmp_path, monkeypatch):
     paths = resolve_data_dir(tmp_path / "data")
     store = SettingsStore(paths.settings)
     spec = (["pythonw", "app.pyc"], str(tmp_path))
-    code, restart_requested = launcher._run_desktop_window(
+    code, pending_spec = launcher._run_desktop_window(
         None, store, paths, "http://127.0.0.1:5080/desktop", threading.Event(), restart_spec=spec
     )
 
     assert code == 0
-    assert restart_requested is True
+    assert pending_spec == spec
     assert store.snapshot()["note_window"]["width"] == 560

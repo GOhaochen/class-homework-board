@@ -8,6 +8,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Iterable
+from urllib.parse import quote
 from uuid import uuid4
 
 from flask import (
@@ -30,9 +32,9 @@ from flask import (
 )
 
 from . import APP_NAME, AUTHOR, LICENSE_NAME, VERSION
-from . import autostart, firewall, network
+from . import autostart, exporter, firewall, network
 from .weather import WeatherService
-from .config import SettingsStore
+from .config import DUE_TIME_RE, SettingsStore, sanitize_due_time
 from .constants import (
     ALLOWED_EXTENSIONS,
     CLASS_NAME_MAX_LENGTH,
@@ -73,6 +75,15 @@ UPLOAD_HEADER_VALUE = "1"
 INLINE_EXTENSIONS = IMAGE_EXTENSIONS | frozenset(
     {".pdf", ".txt", ".mp3", ".m4a", ".wav", ".mp4", ".mov"}
 )
+
+# Deadline input validation: dates are strict four-digit-year ISO dates within
+# a sane range; times accept legacy single-digit input and normalize to HH:MM.
+STRICT_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+# Assignment deadlines accept the legacy single-digit hour (e.g. "7:50") and
+# normalize it to "07:50"; minutes must still be two digits.
+LOOSE_TIME_RE = re.compile(r"^([0-9]{1,2}):([0-9]{2})$")
+DATE_YEAR_MIN = 2000
+DATE_YEAR_MAX = 2100
 
 
 class ApiError(Exception):
@@ -139,27 +150,44 @@ def _parse_date(value: Any, label: str, *, required: bool = False) -> date | Non
     value = value.strip()
     if not value:
         if required:
-            raise ApiError(f"请填写{label}。")
+            raise ApiError(f"{label}格式不正确，请填写 HH:MM（00:00–23:59）。")
         return None
+    if not STRICT_DATE_RE.fullmatch(value):
+        raise ApiError(f"{label}格式不正确，应为 YYYY-MM-DD。")
     try:
-        return date.fromisoformat(value)
+        parsed = date.fromisoformat(value)
     except ValueError as exc:
-        raise ApiError(f"{label}格式不正确。") from exc
+        raise ApiError(f"{label}格式不正确，不是有效日期。") from exc
+    if not DATE_YEAR_MIN <= parsed.year <= DATE_YEAR_MAX:
+        raise ApiError(
+            f"{label}格式不正确，年份需在 {DATE_YEAR_MIN}–{DATE_YEAR_MAX} 之间。"
+        )
+    return parsed
 
 
-def _parse_time(value: Any, label: str) -> str | None:
+def _parse_time(
+    value: Any, label: str, *, required: bool = False, strict: bool = False
+) -> str | None:
     if value is None:
         value = ""
     if not isinstance(value, str):
         raise ApiError(f"{label}格式不正确。")
     value = value.strip()
     if not value:
+        if required:
+            raise ApiError(f"{label}格式不正确，请填写 HH:MM（00:00–23:59）。")
         return None
-    try:
-        parsed = datetime.strptime(value, "%H:%M")
-    except ValueError as exc:
-        raise ApiError(f"{label}格式不正确，应为 HH:MM。") from exc
-    return parsed.strftime("%H:%M")
+    if DUE_TIME_RE.fullmatch(value):
+        return value
+    if strict:
+        raise ApiError(f"{label}格式不正确，应为 HH:MM（00:00–23:59）。")
+    match = LOOSE_TIME_RE.fullmatch(value)
+    if match is None:
+        raise ApiError(f"{label}格式不正确，应为 HH:MM（00:00–23:59）。")
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ApiError(f"{label}格式不正确，应为 HH:MM（00:00–23:59）。")
+    return f"{hour:02d}:{minute:02d}"
 
 
 def _default_due_date(today: date | None = None) -> date:
@@ -282,7 +310,8 @@ def _assignment_fields(
     )
     scope, subject, level = validate_scope(data, existing)
     due = _parse_date(pick("due_date", ""), "截止日期")
-    due_time = _parse_time(pick("due_time", ""), "截止时间") if due else None
+    parsed_due_time = _parse_time(pick("due_time", ""), "截止时间")
+    due_time = parsed_due_time if due else None
     # The uploader / author field was removed from the product.  Keep the
     # legacy database column populated with a neutral value for old clients.
     return {
@@ -441,6 +470,9 @@ def create_app(
             "on_top": bool(settings.get("on_top", False)),
             "window_mode": settings.get("window_mode", "desktop"),
             "onboarding_seen": bool(settings.get("onboarding_seen", False)),
+            "default_due_time": sanitize_due_time(
+                settings.get("default_due_time"), DEFAULT_DUE_TIME
+            ),
             "autostart": bool(auto.get("enabled", False)),
             "autostart_supported": bool(auto.get("supported", False)),
             "window": settings.get("window", {"width": 1440, "height": 900}),
@@ -524,7 +556,9 @@ def create_app(
             "levels": LEVELS,
             "today": date.today().isoformat(),
             "default_due_date": _default_due_date().isoformat(),
-            "default_due_time": DEFAULT_DUE_TIME,
+            "default_due_time": sanitize_due_time(
+                settings.get("default_due_time"), DEFAULT_DUE_TIME
+            ),
         }
 
     def _load_payload() -> dict[str, Any]:
@@ -806,9 +840,10 @@ def create_app(
     @app.get("/api/board")
     @local_only
     def api_board():
+        settings = settings_payload()
         payload = {
             "app": app_info(),
-            "settings": settings_payload(),
+            "settings": settings,
             "subjects": SUBJECTS,
             "levels": LEVELS,
             "assignments": [
@@ -819,7 +854,7 @@ def create_app(
             "network": network_payload(),
             "today": date.today().isoformat(),
             "default_due_date": _default_due_date().isoformat(),
-            "default_due_time": DEFAULT_DUE_TIME,
+            "default_due_time": settings["default_due_time"],
             "server_time": now_iso(),
             "platform": sys.platform,
             "storage_path": str(paths.root),
@@ -848,6 +883,40 @@ def create_app(
             )
         response = Response(qr_svg(upload_url), mimetype="image/svg+xml")
         response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
+    # -- image export -----------------------------------------------------
+    @app.get("/api/export/image")
+    @local_only
+    def api_export_image():
+        raw_scope = request.args.get("scope")
+        try:
+            scope = exporter.normalize_scope(raw_scope)
+        except ValueError as exc:
+            raise ApiError(
+                "导出范围格式不正确，只能是 all（全部）或 history（已截止历史）。"
+            ) from exc
+        now = datetime.now().astimezone()
+        assignments = [assignment_public(item) for item in db.list_assignments()]
+        try:
+            image_bytes = exporter.render_overview_png(
+                assignments,
+                class_name=str(store.snapshot().get("class_name") or ""),
+                scope=scope,
+                now=now,
+            )
+        except Exception as exc:  # pragma: no cover - defensive fallback
+            logger.exception("导出作业总览图片失败")
+            raise ApiError("导出图片失败，请稍后重试。", 500) from exc
+        filename = exporter.suggested_filename(scope=scope, now=now)
+        ascii_name = f"homework-board-{scope}-{now:%Y%m%d-%H%M}.png"
+        response = Response(image_bytes, mimetype="image/png")
+        response.headers["Content-Disposition"] = (
+            f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quote(filename, safe='')}"
+        )
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        logger.info("导出作业总览图片（%s，%s 项）", scope, len(assignments))
         return response
 
     @app.post("/api/network/refresh")
@@ -1145,6 +1214,15 @@ def create_app(
             updates["onboarding_seen"] = _strict_bool(
                 payload["onboarding_seen"], "新手引导状态"
             )
+        if "default_due_time" in payload:
+            default_due_time = _parse_time(
+                payload["default_due_time"],
+                "默认截止时间",
+                required=True,
+                strict=True,
+            )
+            assert default_due_time is not None
+            updates["default_due_time"] = default_due_time
         if updates:
             store.update(updates)
         return jsonify(settings_payload())

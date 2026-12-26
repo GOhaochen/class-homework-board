@@ -25,7 +25,7 @@ import urllib.request
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 APP_ROOT = Path(__file__).resolve().parent
 if str(APP_ROOT) not in sys.path:
@@ -33,7 +33,7 @@ if str(APP_ROOT) not in sys.path:
 
 try:
     from homework_board import APP_NAME, AUTHOR, LICENSE_NAME, VERSION
-    from homework_board import autostart, network
+    from homework_board import autostart, network, winwindow
     from homework_board.bridge import NativeApi
     from homework_board.config import SettingsStore
     from homework_board.paths import DataPaths, resolve_data_dir
@@ -234,6 +234,8 @@ def _acquire_single_instance() -> bool:
         if not handle:
             return True
         if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
             kernel32.CloseHandle(handle)
             return False
         _mutex_handle = handle
@@ -247,7 +249,19 @@ def _activate_existing_window() -> bool:
     if not IS_WINDOWS:
         return False
     try:
+        from ctypes import wintypes
+
         user32 = ctypes.windll.user32
+        # Set prototypes: the default int restype truncates 64-bit HWNDs, which
+        # made activation silently fail and fall back to opening a browser.
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
         hwnd = user32.FindWindowW(None, APP_NAME)
         if not hwnd:
             return False
@@ -255,7 +269,12 @@ def _activate_existing_window() -> bool:
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE only when minimized
         else:
             user32.ShowWindow(hwnd, 5)  # SW_SHOW: keep maximized / visible state
-        user32.SetForegroundWindow(hwnd)
+        foreground = user32.SetForegroundWindow(hwnd)
+        LOGGER.info(
+            "唤起已有窗口：hwnd=%s，前台=%s",
+            int(hwnd),
+            bool(foreground),
+        )
         return True
     except Exception:
         LOGGER.debug("唤起已有窗口失败", exc_info=True)
@@ -278,6 +297,30 @@ def _release_single_instance() -> None:
         kernel32.CloseHandle(handle)
     except Exception:
         LOGGER.debug("释放单实例互斥体失败", exc_info=True)
+
+
+def _wait_for_single_instance(
+    timeout: float = 4.0, interval: float = 0.15
+) -> tuple[bool, bool]:
+    """Acquire the single-instance mutex, or activate a starting/running peer.
+
+    Returns ``(acquired, activated_existing)``.  A short polling window covers
+    the common race where the user relaunches immediately after switching
+    modes/exiting while the old WebView2 process is still tearing down, or
+    double-clicks twice during a slow startup before the first window exists.
+    """
+    if _acquire_single_instance():
+        return True, False
+    if _activate_existing_window():
+        return False, True
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while time.monotonic() < deadline:
+        time.sleep(max(0.02, float(interval)))
+        if _acquire_single_instance():
+            return True, False
+        if _activate_existing_window():
+            return False, True
+    return False, False
 
 
 def _query_dpi_awareness() -> str:
@@ -847,6 +890,99 @@ def _apply_window_icon(window: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Desktop note chrome / transparency / tray helpers
+# ---------------------------------------------------------------------------
+def _window_hwnd(window: Any) -> int | None:
+    return winwindow.get_window_handle(window)
+
+
+def _set_desktop_native_background(window: Any) -> None:
+    """Run on the WinForms UI thread only (inside before_show).
+
+    pywebview 6.2.1 leaves the Form BackColor at the WinForms default (white)
+    and relies on the Show/Hide timing hack for transparency.  Setting the
+    background black together with the DWM alpha enabled by
+    ``winwindow.enable_dwm_transparency()`` makes non-WebView pixels transparent
+    deterministically (same approach as current pywebview master).
+    """
+    try:
+        from System.Drawing import Color
+
+        native = getattr(window, "native", None)
+        if native is None:
+            return
+        native.BackColor = Color.Black
+        browser = getattr(native, "browser", None)
+        webview_control = getattr(browser, "webview", None)
+        if webview_control is not None:
+            try:
+                webview_control.DefaultBackgroundColor = Color.Transparent
+            except Exception:
+                LOGGER.debug("重设 WebView2 透明背景失败", exc_info=True)
+    except Exception:
+        LOGGER.debug("设置便签透明背景失败", exc_info=True)
+
+
+def _apply_desktop_chrome(window: Any, *, hide_taskbar: bool = True) -> bool:
+    """Apply DWM transparency, frameless polish and taskbar hiding (idempotent)."""
+    hwnd = _window_hwnd(window)
+    if hwnd is None:
+        return False
+    try:
+        result = winwindow.apply_desktop_window_chrome(hwnd, hide_taskbar=hide_taskbar)
+    except Exception:
+        LOGGER.debug("应用便签窗口透明/无边框修复失败", exc_info=True)
+        return False
+    if result.get("frameless") or result.get("transparency"):
+        LOGGER.debug("便签窗口 chrome：%s", result)
+    else:
+        LOGGER.warning("便签窗口透明/无边框修复未生效：%s", result)
+    return bool(result.get("frameless") or result.get("transparency"))
+
+
+def _prepare_desktop_before_show(
+    window: Any,
+    settings: dict[str, Any],
+    position_fn: Callable[[], None],
+) -> None:
+    """UI-thread hook: fix backdrop/chrome before pywebview's first Show()."""
+    _set_desktop_native_background(window)
+    hwnd = _window_hwnd(window)
+    if hwnd is not None:
+        try:
+            if bool(settings.get("on_top", False)):
+                winwindow.set_window_topmost(hwnd, True)
+        except Exception:
+            LOGGER.debug("便签首次显示前置顶失败", exc_info=True)
+    _apply_desktop_chrome(window, hide_taskbar=True)
+    position_fn()
+
+
+def _schedule_desktop_chrome_reapply(
+    window: Any, delays: tuple[float, ...] = (0.35, 1.1)
+) -> None:
+    """Re-assert DWM/style state after WebView2 first paints (safe/idempotent)."""
+
+    def run() -> None:
+        _apply_desktop_chrome(window, hide_taskbar=True)
+
+    for delay in delays:
+        timer = threading.Timer(max(0.0, float(delay)), run)
+        timer.daemon = True
+        timer.start()
+
+
+def _ensure_classic_taskbar_icon(window: Any) -> None:
+    hwnd = _window_hwnd(window)
+    if hwnd is None:
+        return
+    try:
+        winwindow.set_taskbar_visible(hwnd, True)
+    except Exception:
+        LOGGER.debug("确保普通窗口任务栏图标失败", exc_info=True)
+
+
+# ---------------------------------------------------------------------------
 # Post-creation DPI validation (window + WebView2 host)
 # ---------------------------------------------------------------------------
 def _js_dpi_snapshot(window: Any) -> dict[str, Any]:
@@ -1178,13 +1314,30 @@ def _restart_entry_path(entry: str | os.PathLike[str] | None = None) -> Path | N
             resolved = candidate.expanduser().resolve()
         except OSError:
             continue
-        if resolved.is_file() and resolved.suffix.lower() in {".py", ".pyc"}:
+        if resolved.is_file() and resolved.suffix.lower() in {".py", ".pyc", ".pyw"}:
             return resolved
-    for name in ("app.py", "app.pyc"):
+    for name in ("app.py", "app.pyc", "run.py", "run.pyc"):
         fallback = APP_ROOT / name
         if fallback.is_file():
             return fallback.resolve()
     return None
+
+
+def _restart_argv_for_mode(
+    raw_argv: Iterable[str] | None, target_mode: str | None
+) -> list[str]:
+    """Build child argv for a display-mode switch.
+
+    ``--classic`` / ``--desktop`` force a mode for one launch, so they must be
+    removed before the saved ``window_mode`` setting can take effect.  A width
+    restart (``target_mode is None``) keeps every original argument untouched.
+    """
+    args = [str(item) for item in (raw_argv or [])]
+    if target_mode not in {"desktop", "classic"}:
+        return args
+    filtered = [item for item in args if item not in {"--classic", "--desktop"}]
+    filtered.append("--desktop" if target_mode == "desktop" else "--classic")
+    return filtered
 
 
 def _build_restart_spec(
@@ -1240,6 +1393,12 @@ def _spawn_restart(restart_spec: tuple[list[str], str] | None) -> bool:
 def _restart_after_exit(restart_spec: tuple[list[str], str] | None) -> bool:
     """Release the single-instance mutex, then launch the replacement process."""
     _release_single_instance()
+    # Give Windows a moment to tear down the mutex object before the child calls
+    # CreateMutexW; the child also retries briefly if it still sees the mutex.
+    try:
+        time.sleep(0.05)
+    except Exception:
+        pass
     return _spawn_restart(restart_spec)
 
 
@@ -1261,13 +1420,20 @@ def main(argv: list[str] | None = None) -> int:
     store = SettingsStore(paths.settings)
     LOGGER.info("启动 %s %s（作者 %s，%s）", APP_NAME, VERSION, AUTHOR, LICENSE_NAME)
     LOGGER.info("数据目录：%s", paths.root)
+    LOGGER.info(
+        "进程信息：入口=%s，可执行文件=%s，参数=%s，工作目录=%s",
+        sys.argv[0] if sys.argv else "",
+        sys.executable,
+        raw_argv,
+        startup_cwd,
+    )
     dpi_mode = _dpi_awareness_mode or _query_dpi_awareness()
     if dpi_mode == "per-monitor-v2":
         LOGGER.info("DPI 感知模式：PerMonitorV2")
     elif dpi_mode != "non-windows":
         LOGGER.warning("DPI 感知模式：%s（未达到 PerMonitorV2，界面可能模糊）", dpi_mode)
     if os.environ.get(_RESTART_ENV_FLAG) == "1":
-        LOGGER.info("本次启动来自便签宽度切换后的自动重启。")
+        LOGGER.info("本次启动来自自动重启（窗口宽度或显示方式切换）。")
         os.environ.pop(_RESTART_ENV_FLAG, None)
 
     gui_mode = not args.no_window
@@ -1287,10 +1453,22 @@ def main(argv: list[str] | None = None) -> int:
         and IS_WINDOWS
         and requested_mode == "desktop"
     )
-    restart_spec = (
-        _build_restart_spec(raw_argv, cwd=startup_cwd) if desktop_mode else None
-    )
-    restart_requested = False
+    # Both desktop and classic window modes can auto-restart: width changes in
+    # the note mode and desktop<->classic display-mode switches.
+    restart_spec_builder: Callable[[str | None], tuple[list[str], str] | None] | None = None
+    restart_spec: tuple[list[str], str] | None = None
+    if gui_mode and not browser_mode and IS_WINDOWS:
+        restart_spec = _build_restart_spec(raw_argv, cwd=startup_cwd)
+        if restart_spec is not None:
+            def _build_restart_for(target_mode: str | None = None):
+                return _build_restart_spec(
+                    _restart_argv_for_mode(raw_argv, target_mode),
+                    cwd=startup_cwd,
+                )
+
+            restart_spec_builder = _build_restart_for
+        else:
+            LOGGER.warning("无法构建自动重启命令；窗口切换/显示方式切换将要求手动重新打开软件")
     if gui_mode:
         LOGGER.info(
             "启动方式：%s",
@@ -1300,15 +1478,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_window:
         LOGGER.info("无窗口模式：仅提供局域网 HTTP 服务")
     elif IS_WINDOWS:
-        if not _acquire_single_instance():
-            if _activate_existing_window():
-                LOGGER.info("检测到已运行的实例，已切换到已有窗口。")
-                return 0
+        acquired, activated = _wait_for_single_instance()
+        if activated:
+            LOGGER.info("检测到已运行的实例，已切换到已有窗口。")
+            return 0
+        if not acquired:
             settings = store.snapshot()
             local_url = f"http://127.0.0.1:{settings.get('port', 5080)}/"
-            LOGGER.info("检测到已运行的实例，重新打开现有页面：%s", local_url)
+            LOGGER.warning(
+                "检测到已有实例的互斥体，但等待后仍未找到窗口（可能正在启动/退出）；"
+                "已尝试打开现有页面：%s",
+                local_url,
+            )
             webbrowser.open(local_url)
             return 0
+        LOGGER.info("已获得单实例互斥体，继续启动。")
 
     if gui_mode and not args.no_window:
         try:
@@ -1323,6 +1507,7 @@ def main(argv: list[str] | None = None) -> int:
     if port != preferred_port:
         LOGGER.info("端口 %s 正被占用，改用 %s", preferred_port, port)
     store.update({"port": port})
+    pending_restart_spec: tuple[list[str], str] | None = None
 
     stop_event = threading.Event()
     app = create_app(
@@ -1397,16 +1582,25 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             if desktop_mode:
-                exit_code, restart_requested = _run_desktop_window(
+                exit_code, pending_restart_spec = _run_desktop_window(
                     app,
                     store,
                     paths,
                     desktop_url,
                     stop_event,
                     restart_spec=restart_spec,
+                    restart_spec_builder=restart_spec_builder,
                 )
             else:
-                exit_code = _run_native_window(app, store, paths, local_url, stop_event)
+                exit_code, pending_restart_spec = _run_native_window(
+                    app,
+                    store,
+                    paths,
+                    local_url,
+                    stop_event,
+                    restart_spec=restart_spec,
+                    restart_spec_builder=restart_spec_builder,
+                )
             return exit_code
         except Exception as exc:
             LOGGER.exception("桌面窗口启动失败，改用默认浏览器打开")
@@ -1435,12 +1629,12 @@ def main(argv: list[str] | None = None) -> int:
             http_thread.join(timeout=3.0)
         except Exception:
             pass
-        if restart_requested and restart_spec:
-            LOGGER.info("正在自动重启班级作业板以应用新便签宽度……")
-            if not _restart_after_exit(restart_spec):
+        if pending_restart_spec:
+            LOGGER.info("正在自动重启班级作业板以应用新设置……")
+            if not _restart_after_exit(pending_restart_spec):
                 LOGGER.error("自动重启失败，请手动重新打开班级作业板。")
                 _message_box(
-                    "便签宽度已保存，但自动重启失败。\n\n请重新打开班级作业板。",
+                    "设置已保存，但自动重启失败。\n\n请重新打开班级作业板。",
                     error=True,
                 )
         LOGGER.info("班级作业板已退出。")
@@ -1453,7 +1647,8 @@ def _run_desktop_window(
     desktop_url: str,
     stop_event: threading.Event,
     restart_spec: tuple[list[str], str] | None = None,
-) -> tuple[int, bool]:
+    restart_spec_builder: Callable[[str | None], tuple[list[str], str] | None] | None = None,
+) -> tuple[int, tuple[list[str], str] | None]:
     """Open the compact transparent note panel at the right edge of the desktop.
 
     The window is frameless/transparent but NOT maximized: it leaves most of
@@ -1464,24 +1659,148 @@ def _run_desktop_window(
 
     settings = store.snapshot()
     width, height = _desktop_geometry(store)
-    restart_requested = threading.Event()
+    state_lock = threading.Lock()
+    restart_plan: dict[str, Any] = {"spec": None, "target": None}
+    close_started = threading.Event()
+    quit_requested = threading.Event()
+    tray_state: dict[str, Any] = {"icon": None, "attempted": False}
 
-    def request_restart() -> None:
-        if restart_requested.is_set():
+    def make_restart_spec(target_mode: str | None):
+        if restart_spec_builder is not None:
+            try:
+                return restart_spec_builder(target_mode)
+            except Exception:
+                LOGGER.exception("构建自动重启命令失败")
+                return None
+        return restart_spec
+
+    def stop_tray() -> None:
+        with state_lock:
+            icon = tray_state["icon"]
+            tray_state["icon"] = None
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                LOGGER.debug("清理系统托盘图标失败", exc_info=True)
+
+    def restore_taskbar_icon() -> None:
+        hwnd = _window_hwnd(window)
+        if hwnd is not None:
+            try:
+                winwindow.set_taskbar_visible(hwnd, True)
+            except Exception:
+                LOGGER.debug("恢复任务栏图标失败", exc_info=True)
+
+    def show_note() -> None:
+        hwnd = _window_hwnd(window)
+        if hwnd is not None and winwindow.show_and_activate(hwnd):
             return
-        restart_requested.set()
-        LOGGER.info("便签宽度已保存，正在关闭窗口并自动重启……")
+        try:
+            window.show()
+        except Exception:
+            LOGGER.debug("从托盘显示便签窗口失败", exc_info=True)
+
+    def start_tray() -> None:
+        with state_lock:
+            if tray_state["attempted"]:
+                return
+            tray_state["attempted"] = True
+        hwnd = _window_hwnd(window)
+        if hwnd is None:
+            LOGGER.warning("便签窗口尚无句柄，未创建系统托盘图标")
+            return
+        icon = None
+        try:
+            from homework_board.tray import SystemTrayIcon
+
+            icon = SystemTrayIcon(
+                on_show=show_note,
+                on_quit=request_quit,
+                tooltip=APP_NAME,
+                icon_path=APP_ROOT / "assets" / "app.ico",
+            )
+            if icon.start(hwnd):
+                with state_lock:
+                    tray_state["icon"] = icon
+                LOGGER.info("系统托盘图标已创建（左键显示便签；右键菜单：显示便签 / 退出）")
+                return
+            LOGGER.warning("系统托盘图标创建失败，恢复任务栏图标")
+        except Exception:
+            LOGGER.exception("创建系统托盘失败，恢复任务栏图标")
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+        restore_taskbar_icon()
+
+    def request_quit() -> bool:
+        with state_lock:
+            quit_requested.set()
+            restart_plan["spec"] = None
+            restart_plan["target"] = None
+            if close_started.is_set():
+                return True
+            close_started.set()
+        LOGGER.info("正在退出班级作业板……")
+        stop_tray()
         try:
             window.destroy()
         except Exception:
-            restart_requested.clear()
+            with state_lock:
+                close_started.clear()
+            LOGGER.exception("退出时关闭窗口失败")
+            return False
+        return True
+
+    def request_restart(target_mode: str | None = None) -> bool:
+        normalized = (
+            "desktop" if target_mode == "desktop" else ("classic" if target_mode == "classic" else None)
+        )
+        with state_lock:
+            if quit_requested.is_set():
+                return False
+            if close_started.is_set():
+                if normalized is not None:
+                    spec = make_restart_spec(normalized)
+                    if spec is not None:
+                        restart_plan["spec"] = spec
+                        restart_plan["target"] = normalized
+                return restart_plan["spec"] is not None
+            spec = make_restart_spec(normalized)
+            if spec is None:
+                LOGGER.error("无法构建自动重启命令，保留当前窗口")
+                return False
+            restart_plan["spec"] = spec
+            restart_plan["target"] = normalized
+            close_started.set()
+        if normalized in {"desktop", "classic"}:
+            label = "桌面便签" if normalized == "desktop" else "普通窗口"
+            LOGGER.info("显示方式将切换为%s，正在关闭窗口并自动重启……", label)
+        else:
+            LOGGER.info("便签宽度已保存，正在关闭窗口并自动重启……")
+        stop_tray()
+        try:
+            window.destroy()
+        except Exception:
+            with state_lock:
+                close_started.clear()
+                restart_plan["spec"] = None
+                restart_plan["target"] = None
             LOGGER.exception("自动重启时关闭窗口失败")
+            return False
+        return True
 
     bridge = NativeApi(
         store,
         paths,
         mode="desktop",
-        on_restart=request_restart if restart_spec is not None else None,
+        on_restart=(
+            request_restart
+            if (restart_spec is not None or restart_spec_builder is not None)
+            else None
+        ),
     )
     window = webview.create_window(
         APP_NAME,
@@ -1512,21 +1831,45 @@ def _run_desktop_window(
             return
         placed["done"] = _position_window_at_right(window)
 
+    def before_show() -> None:
+        # Runs synchronously on the WinForms UI thread before the first Show().
+        try:
+            _prepare_desktop_before_show(window, settings, position_once)
+        except Exception:
+            LOGGER.exception("便签显示前初始化透明/无边框失败")
+
+    def on_shown() -> None:
+        _apply_desktop_chrome(window, hide_taskbar=True)
+        position_once()
+        start_tray()
+
     def after_loaded() -> None:
         _apply_window_icon(window)
+        _apply_desktop_chrome(window, hide_taskbar=True)
         position_once()
         _schedule_dpi_validation(
             window, width, height, frameless=True, label="桌面便签"
         )
+        _schedule_desktop_chrome_reapply(window)
 
-    if restart_spec is None:
-        LOGGER.warning("无法构建自动重启命令，便签宽度调整将尝试在当前窗口直接生效")
-    window.events.shown += position_once
+    def on_closed() -> None:
+        stop_tray()
+
+    if restart_spec is None and restart_spec_builder is None:
+        LOGGER.warning(
+            "无法构建自动重启命令，便签宽度调整将尝试在当前窗口直接生效"
+        )
+    window.events.before_show += before_show
+    window.events.shown += on_shown
     window.events.loaded += after_loaded
+    window.events.closed += on_closed
     LOGGER.info("打开桌面便签小窗：%s×%s（右侧半屏宽、高度贴底、透明、无边框）", width, height)
-    webview.start()
+    try:
+        webview.start()
+    finally:
+        stop_tray()
     LOGGER.info("桌面便签窗口已关闭。")
-    return 0, restart_requested.is_set()
+    return 0, restart_plan["spec"]
 
 
 def _run_native_window(
@@ -1535,7 +1878,9 @@ def _run_native_window(
     paths: DataPaths,
     local_url: str,
     stop_event: threading.Event,
-) -> int:
+    restart_spec: tuple[list[str], str] | None = None,
+    restart_spec_builder: Callable[[str | None], tuple[list[str], str] | None] | None = None,
+) -> tuple[int, tuple[list[str], str] | None]:
     # Imported lazily so the headless server and tests don't need a GUI backend.
     import webview
 
@@ -1544,7 +1889,56 @@ def _run_native_window(
         int(settings.get("window", {}).get("width", 1440)),
         int(settings.get("window", {}).get("height", 900)),
     )
-    bridge = NativeApi(store, paths)
+    state_lock = threading.Lock()
+    restart_plan: dict[str, Any] = {"spec": None, "target": None}
+    close_started = threading.Event()
+
+    def make_restart_spec(target_mode: str | None):
+        if restart_spec_builder is not None:
+            try:
+                return restart_spec_builder(target_mode)
+            except Exception:
+                LOGGER.exception("构建自动重启命令失败")
+                return None
+        return restart_spec
+
+    def request_restart(target_mode: str | None = None) -> bool:
+        normalized = (
+            "desktop" if target_mode == "desktop" else ("classic" if target_mode == "classic" else None)
+        )
+        with state_lock:
+            if close_started.is_set():
+                return restart_plan["spec"] is not None
+            spec = make_restart_spec(normalized)
+            if spec is None:
+                LOGGER.error("无法构建自动重启命令，保留当前窗口")
+                return False
+            restart_plan["spec"] = spec
+            restart_plan["target"] = normalized
+            close_started.set()
+        if normalized in {"desktop", "classic"}:
+            label = "桌面便签" if normalized == "desktop" else "普通窗口"
+            LOGGER.info("显示方式将切换为%s，正在关闭窗口并自动重启……", label)
+        else:
+            LOGGER.info("正在关闭窗口并自动重启……")
+        try:
+            window.destroy()
+        except Exception:
+            with state_lock:
+                close_started.clear()
+                restart_plan["spec"] = None
+                restart_plan["target"] = None
+            LOGGER.exception("自动重启时关闭窗口失败")
+            return False
+        return True
+
+    restart_available = restart_spec is not None or restart_spec_builder is not None
+    bridge = NativeApi(
+        store,
+        paths,
+        mode="classic",
+        on_restart=request_restart if restart_available else None,
+    )
     window = webview.create_window(
         APP_NAME,
         local_url,
@@ -1569,6 +1963,11 @@ def _run_native_window(
                 # Keep the last windowed size when the teacher closes the app
                 # straight from fullscreen mode.
                 return
+            hwnd = _window_hwnd(window)
+            if hwnd is not None and winwindow.is_window_zoomed(hwnd):
+                # Do not replace the remembered windowed size with a maximized
+                # work-area size; "小窗口" must restore the previous bounds.
+                return
             current_width = int(window.width)
             current_height = int(window.height)
             if current_width >= MIN_WINDOW_WIDTH and current_height >= MIN_WINDOW_HEIGHT:
@@ -1578,18 +1977,26 @@ def _run_native_window(
         except Exception:
             LOGGER.debug("保存窗口尺寸失败", exc_info=True)
 
+    def before_show() -> None:
+        _ensure_classic_taskbar_icon(window)
+
     def after_loaded() -> None:
         _apply_window_icon(window)
         _schedule_dpi_validation(
             window, width, height, frameless=False, label="普通窗口"
         )
 
+    if not restart_available:
+        LOGGER.warning(
+            "无法构建自动重启命令，切换显示方式将提示手动退出后重新打开"
+        )
+    window.events.before_show += before_show
     window.events.closing += on_closing
     window.events.loaded += after_loaded
     LOGGER.info("打开桌面窗口：%s×%s", width, height)
     webview.start()
     LOGGER.info("桌面窗口已关闭。")
-    return 0
+    return 0, restart_plan["spec"]
 
 
 if __name__ == "__main__":

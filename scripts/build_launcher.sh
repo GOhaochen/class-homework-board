@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 BD1BWG
-# Rebuild the small Windows launcher. Requires Go and, for a fresh resource
-# file, MinGW windres. The checked-in rsrc_windows_amd64.syso already contains
-# the icon and version resource.
+# Rebuild the small Windows launcher.
+#
+# Delegates to scripts/launcher/build_windows.sh:
+#   - when MinGW windres is available, regenerates rsrc_windows_amd64.syso from
+#     app.rc + app.manifest + assets/app.ico (version resource + PerMonitorV2
+#     manifest + 11-frame icon);
+#   - otherwise reuses the checked-in rsrc_windows_amd64.syso;
+#   - then builds 班级作业板.exe with Go and verifies the embedded manifest.
+#
+# Requirements: Go >= 1.23 (GO_BIN); optionally windres (WINDRES).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GO_BIN="${GO_BIN:-go}"
-cd "$ROOT/scripts/launcher"
-GO111MODULE=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 "$GO_BIN" build \
-  -trimpath -ldflags '-H=windowsgui -s -w' \
-  -o "$ROOT/班级作业板.exe" .
-echo "已生成：$ROOT/班级作业板.exe"
+exec "$ROOT/scripts/launcher/build_windows.sh" "$@"
