@@ -10,6 +10,7 @@
 - 运行平台：Windows 10 22H2 x64（Windows 11 x64 通常也可用）；桌面便签小窗依赖 Microsoft Edge WebView2
 - 反馈与支持：<https://support.fire-tnt.cn/class>（外部页面，见[反馈与支持](#反馈与支持)）
 - GitHub 仓库：<https://github.com/GOhaochen/class-homework-board>；v1.2.0 发布页：<https://github.com/GOhaochen/class-homework-board/releases/tag/v1.2.0>
+  - GitHub Release 资产使用 ASCII 文件名：`ClassHomeworkBoard-Setup-v1.2.0-win64.exe`、`ClassHomeworkBoard-Update-v1.2.0-win64.exe`、`ClassHomeworkBoard-Portable-v1.2.0-win64.zip`、`ClassHomeworkBoard-PortableUpgrade-v1.2.0-win64.zip`、`class-homework-board-v1.2.0-src.zip`、`class-homework-board-v1.2.0.bundle`、`SHA256SUMS-GitHub.txt`、`Delivery-Guide-zh.md`、`RELEASE-NOTES-v1.2.0-zh.md`；与本地 `dist/` 中文文件名一一对应、字节相同。
 - 教师打印版快速上手：[docs/班级作业板-教师快速上手.pdf](docs/班级作业板-教师快速上手.pdf)
 - 其他文档：[教师使用说明](docs/教师使用说明.md) · [开发说明](docs/开发说明.md) · [作业提醒方案（尚未实现）](docs/作业提醒方案.md) · [更新记录](CHANGELOG.md)
 
@@ -86,7 +87,7 @@
 - **截止日期更省心**：默认取下一个工作日 07:50，周末和法定节假日自动顺延，内置 2026–2027 年国务院节假日与调休补班日安排；截止时间可按每次作业单独修改；卡片上同时显示日期和时间。
 - **天气**：日期时间旁显示当前天气（自动城市或设置中手动填写城市）；来自 ipwho.is 与 Open-Meteo，缓存 15 分钟天气 / 24 小时位置；任何失败都静默隐藏，不影响白板。
 - **界面与品牌**：移除“发布人”；设置和关于页使用 BD1BWG 字标（点击访问 fire-tnt.cn）；反馈入口在设置左侧栏（关于页不再提供反馈项）；弹窗/灯箱遮罩改为渐变；扁平化、无装饰性阴影；移动端上传页同步默认截止日期/时间。
-- **交付方式**：新增完整安装包、更新包与无源码便携包；源码与安装器构建脚本保留在随交付的源码包 / git bundle 中（GitHub 公开仓库待作者凭据，尚未发布）。
+- **交付方式**：新增完整安装包、更新包与无源码便携包；源码与安装器构建脚本随源码包 / git bundle 提供，已发布到 GitHub 仓库与 v1.2.0 Release。
 - **测试**：pytest **当时 88 项**通过；Chromium 冒烟测试通过（`BROWSER_SMOKE_OK`，桌面便签视口 620×656，断言 100% 字号下至少 8 张完整可见、卡片点击编辑/锁定、删除在编辑窗、预设语义、日期与天气同行、顶部两栏等宽对齐、无悬浮二维码、引导与空状态等）。
 
 完整条目见 [CHANGELOG.md](CHANGELOG.md)。
@@ -510,7 +511,7 @@
 - **反馈链接**：软件内不主动请求 `fire-tnt.cn` 或 `support.fire-tnt.cn`，只有用户点击字标或反馈入口时才会打开外部浏览器页面。
 - 所有作业数据均不上传互联网；软件不包含遥测、广告或自动更新检查。
 - 桌面便签小窗是一个透明、无边框的窗口；它只在便签、时钟、工具条等可见区域拦截鼠标，其余透明区域会穿透到桌面。窗口不会自动最大化或全屏，且占右半边：宽度最多半屏、高度贴到工作区底部。
-- **无源码构建说明**：安装包、更新包和便携无源码包中的 `.pyc` 是编译后的 Python 字节码，**不是加密，也不能防止反编译**；它只是减少直接可读的源码文件。按 GPLv3，对应源码在随交付的源码包 / git bundle 中提供（GitHub 公开仓库待作者发布）。请勿把 `.pyc` 当作保密或防篡改手段。
+- **无源码构建说明**：安装包、更新包和便携无源码包中的 `.pyc` 是编译后的 Python 字节码，**不是加密，也不能防止反编译**；它只是减少直接可读的源码文件。按 GPLv3，对应源码在随交付的源码包 / git bundle 中提供，并已发布于 GitHub 公开仓库 <https://github.com/GOhaochen/class-homework-board>。请勿把 `.pyc` 当作保密或防篡改手段。
 - 安装包/更新包只写入程序目录、开始菜单/桌面快捷方式和当前用户注册表（`HKCU`）；不需要管理员权限。写入防火墙规则或创建快捷方式脚本时才可能弹出管理员权限确认。
 
 ## 文件与格式
