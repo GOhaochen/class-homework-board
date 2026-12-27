@@ -16,13 +16,16 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,10 +59,89 @@ def fetch_json(url: str) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
+def wait_until(predicate, timeout: float = 15.0, interval: float = 0.1):
+    """Poll *predicate* until it returns a truthy value."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(interval)
+    raise AssertionError("等待条件超时")
+
+
+class ParentPushMock:
+    """Local stand-in for the Cloudflare parent portal.
+
+    It records every ``POST /api/push`` request (headers + JSON body) so the
+    smoke test can verify the auth header, custom User-Agent, expired-homework
+    filtering and that no token leaks into the payload or UI.  It never talks
+    to the real production portal.
+    """
+
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+        self.lock = threading.Lock()
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, status: int, body: bytes, content_type: str) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:  # noqa: N802 - http.server API
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                record = {
+                    "method": "POST",
+                    "path": self.path,
+                    "headers": {key.lower(): value for key, value in self.headers.items()},
+                    "body": raw,
+                }
+                with mock.lock:
+                    mock.requests.append(record)
+                if self.path == "/api/push":
+                    self._send(200, b'{"ok":true}', "application/json; charset=utf-8")
+                else:
+                    self._send(404, b'{"error":"not_found"}', "application/json; charset=utf-8")
+
+            def do_GET(self) -> None:  # noqa: N802 - http.server API
+                body = (
+                    "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
+                    "<title>家长页模拟</title><p>parent portal mock</p></html>"
+                ).encode("utf-8")
+                self._send(200, body, "text/html; charset=utf-8")
+
+            def log_message(self, *args) -> None:  # keep test output clean
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = int(self.server.server_address[1])
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def stop(self) -> None:
+        try:
+            self.server.shutdown()
+        finally:
+            self.server.server_close()
+
+    def push_requests(self) -> list[dict]:
+        with self.lock:
+            return [item for item in self.requests if item["path"] == "/api/push"]
+
+
 def main() -> int:
     from playwright.sync_api import sync_playwright
 
     port = free_port()
+    parent_mock = ParentPushMock()
+    parent_mock.start()
     with tempfile.TemporaryDirectory(prefix="homework-board-smoke-") as tmp:
         data_dir = Path(tmp) / "data"
         proc = subprocess.Popen(
@@ -80,13 +162,17 @@ def main() -> int:
             wait_for_health(port)
             base = f"http://127.0.0.1:{port}"
             board_meta = fetch_json(base + "/api/board")
-            assert board_meta["app"]["version"] == "1.2.0"
+            assert board_meta["app"]["version"] == "1.3.0"
             assert board_meta["default_due_time"] == "07:50"
             assert board_meta["settings"]["default_due_time"] == "07:50"
             past_day = (date.today() - timedelta(days=2)).isoformat()
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
-                desktop = browser.new_context(viewport={"width": 1920, "height": 1080}, reduced_motion="reduce")
+                desktop = browser.new_context(
+                    viewport={"width": 1920, "height": 1080},
+                    reduced_motion="reduce",
+                    permissions=["clipboard-read", "clipboard-write"],
+                )
                 page = desktop.new_page()
                 page.set_default_timeout(15000)
                 errors: list[str] = []
@@ -227,7 +313,7 @@ def main() -> int:
                     "document.querySelector('#defaultDueTimeHint').textContent.includes('07:50')"
                 )
                 page.locator('[data-settings-tab="about"]').click()
-                assert page.locator("#aboutVersionInline").inner_text() == "1.2.0"
+                assert page.locator("#aboutVersionInline").inner_text() == "1.3.0"
                 page.locator("#settingsDialog [data-close-dialog]").first.click()
                 assert page.locator(".brand-version").count() == 0
                 assert page.locator("#historyBtn").is_visible()
@@ -296,6 +382,139 @@ def main() -> int:
                         assert "attachment" in (response.headers.get("Content-Disposition") or "")
                     assert export_bytes.startswith(b"\x89PNG\r\n\x1a\n")
                     assert len(export_bytes) > 5000
+
+                # 6c) 设置 → 家长页: write-only token, save-and-sync against a
+                # local mock parent portal, automatic/forced push, status,
+                # copy/open link, and no token echo anywhere.
+                fake_token = "smoke-" + secrets.token_hex(12)
+                mock_url = f"http://127.0.0.1:{parent_mock.port}"
+                page.locator("#settingsBtn").click()
+                page.wait_for_function("document.querySelector('#settingsDialog')?.open === true")
+                page.locator('[data-settings-tab="parent"]').click()
+                page.locator('[data-settings-panel="parent"]').wait_for(state="visible")
+                assert page.locator("#parentSyncUrlInput").input_value() == "https://homework.fire-tnt.cn"
+                assert page.locator("#parentSyncTokenInput").get_attribute("type") == "password"
+                assert page.locator("#parentSyncSaveBtnText").inner_text() == "保存并同步"
+                assert page.locator("#parentSyncRunBtnText").inner_text() == "立即同步"
+                assert "打开家长页" in page.locator("#parentOpenPageBtn").inner_text()
+                assert page.locator("#parentOpenPageBtn").get_attribute("href") == "https://homework.fire-tnt.cn/"
+                assert "尚未配置" in page.locator("#parentSyncTokenState").text_content()
+                # Saving without a token is rejected before any network push.
+                page.locator("#parentSyncSaveBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncError')?.textContent.includes('推送令牌')"
+                )
+                assert "推送令牌" in page.locator("#parentSyncError").text_content()
+                assert not parent_mock.push_requests()
+                # Invalid URL is rejected client-side and never sends the token.
+                page.locator("#parentSyncUrlInput").fill("ftp://example.com")
+                page.locator("#parentSyncTokenInput").fill(fake_token)
+                page.locator("#parentSyncSaveBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncError')?.textContent.includes('http')"
+                )
+                assert "http" in page.locator("#parentSyncError").text_content()
+                assert not parent_mock.push_requests()
+                # Password field can be revealed for typing then masked again.
+                page.locator("#parentSyncTokenToggleBtn").click()
+                assert page.locator("#parentSyncTokenInput").get_attribute("type") == "text"
+                assert page.locator("#parentSyncTokenInput").input_value() == fake_token
+                page.locator("#parentSyncTokenToggleBtn").click()
+                assert page.locator("#parentSyncTokenInput").get_attribute("type") == "password"
+                # Save and sync to the local mock endpoint.
+                page.locator("#parentSyncUrlInput").fill(mock_url)
+                page.locator("#parentSyncSaveBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncStatusTitle')?.textContent === '同步成功'",
+                    timeout=25000,
+                )
+                pushes = wait_until(lambda: parent_mock.push_requests() or None, timeout=15)
+                first_push = pushes[0]
+                assert first_push["headers"].get("authorization") == "Bearer " + fake_token
+                assert first_push["headers"].get("user-agent") == "ClassHomeworkBoard-ParentSync/1.0"
+                assert "application/json" in (first_push["headers"].get("content-type") or "")
+                payload = json.loads(first_push["body"].decode("utf-8"))
+                payload_titles = [item["title"] for item in payload["assignments"]]
+                assert "练习册" in payload_titles and "背诵单词" in payload_titles
+                # Expired homework (seeded with a past due date) must never be
+                # uploaded; the parent page only shows unexpired assignments.
+                expired_titles = [
+                    title for title in payload_titles
+                    if title.startswith("密度测试") or title.startswith("寒假阅读清单")
+                ]
+                assert not expired_titles, "已截止作业不应上传到家长页：" + str(expired_titles)
+                today_iso = date.today().isoformat()
+                for item in payload["assignments"]:
+                    assert not item["due_date"] or item["due_date"] >= today_iso
+                    assert "author" not in item
+                    assert "storage_name" not in item and "upload_dir" not in item
+                payload_text = json.dumps(payload, ensure_ascii=False)
+                assert fake_token not in payload_text
+                assert "uploads" not in payload_text.lower()
+                assert payload["class_name"]
+                assert payload["images"], "带图作业应上传压缩后的图片"
+                assert all(value["content_type"] == "image/jpeg" for value in payload["images"].values())
+                # Token is write-only: input cleared, never echoed or stored.
+                assert page.locator("#parentSyncTokenInput").input_value() == ""
+                assert page.locator("#parentSyncTokenInput").get_attribute("type") == "password"
+                assert "已配置" in page.locator("#parentSyncTokenState").text_content()
+                assert fake_token not in page.content()
+                storage_dump = page.evaluate(
+                    "() => JSON.stringify({local: {...localStorage}, session: {...sessionStorage}})"
+                )
+                assert fake_token not in storage_dump
+                assert page.locator("#parentSyncEnabledSwitch").get_attribute("aria-checked") == "true"
+                assert page.locator("#parentOpenPageBtn").get_attribute("href") == mock_url + "/"
+                meta_text = page.locator("#parentSyncStatusMeta").text_content()
+                assert "作业" in meta_text and "图片" in meta_text
+                assert page.locator("#parentSyncStatusTime").text_content().startswith("最后同步：")
+                assert "从未同步" not in page.locator("#parentSyncStatusTime").text_content()
+                # Server responses never include the token.
+                status = fetch_json(base + "/api/parent-sync/status")
+                assert status["enabled"] is True and status["token_configured"] is True
+                assert status["last"]["ok"] is True and status["last"]["skipped"] is False
+                assert fake_token not in json.dumps(status, ensure_ascii=False)
+                settings_now = fetch_json(base + "/api/settings")
+                assert settings_now["parent_sync_enabled"] is True
+                assert settings_now["parent_sync_configured"] is True
+                assert "parent_sync_token" not in settings_now
+                assert fake_token not in json.dumps(settings_now, ensure_ascii=False)
+                # “立即同步” forces another push even when content is unchanged.
+                before = len(parent_mock.push_requests())
+                page.locator("#parentSyncRunBtn").click()
+                wait_until(lambda: len(parent_mock.push_requests()) > before, timeout=15)
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncStatusTitle')?.textContent === '同步成功'",
+                    timeout=25000,
+                )
+                # “复制链接” copies the configured parent-page root link.
+                page.locator("#parentCopyUrlBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#toastStack')?.textContent.includes('家长页链接已复制')"
+                )
+                copied = page.evaluate("() => navigator.clipboard.readText()")
+                assert copied == mock_url + "/"
+                # “打开家长页” opens the configured URL in a new tab.
+                with page.context.expect_page(timeout=10000) as popup_info:
+                    page.locator("#parentOpenPageBtn").click()
+                popup = popup_info.value
+                popup.wait_for_load_state("domcontentloaded")
+                assert popup.url == mock_url + "/"
+                popup.close()
+                # Turning the switch off stops syncing; “立即同步” explains why.
+                page.locator("#parentSyncEnabledSwitch").click()
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncEnabledSwitch')?.getAttribute('aria-checked') === 'false'"
+                )
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncStatusNote')?.textContent.includes('当前未启用')"
+                )
+                page.locator("#parentSyncRunBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#parentSyncError')?.textContent.includes('尚未启用')"
+                )
+                page.locator("#settingsDialog [data-close-dialog]").first.click()
+                page.wait_for_timeout(250)
 
                 # 7) Narrow desktop viewport must not cause horizontal overflow.
                 desktop.close()
@@ -555,6 +774,7 @@ def main() -> int:
             print("BROWSER_SMOKE_OK")
             return 0
         finally:
+            parent_mock.stop()
             proc.terminate()
             try:
                 proc.wait(timeout=5)

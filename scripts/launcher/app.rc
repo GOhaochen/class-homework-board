@@ -6,8 +6,8 @@
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION 1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION 1,3,0,0
+PRODUCTVERSION 1,3,0,0
 FILEOS 0x40004L
 FILETYPE 0x1L
 BEGIN
@@ -17,12 +17,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "BD1BWG"
       VALUE "FileDescription", "班级作业板"
-      VALUE "FileVersion", "1.2.0"
+      VALUE "FileVersion", "1.3.0"
       VALUE "InternalName", "ClassHomeworkBoard"
       VALUE "LegalCopyright", "Copyright (C) 2026 BD1BWG · GPL-3.0-or-later"
       VALUE "OriginalFilename", "班级作业板.exe"
       VALUE "ProductName", "班级作业板"
-      VALUE "ProductVersion", "1.2.0"
+      VALUE "ProductVersion", "1.3.0"
     END
   END
   BLOCK "VarFileInfo"

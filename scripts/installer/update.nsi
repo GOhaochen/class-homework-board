@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "班级作业板"
-!define APP_VERSION "1.2.0"
+!define APP_VERSION "1.3.0"
 !define APP_PUBLISHER "BD1BWG"
 !define APP_ID "ClassHomeworkBoard"
 
@@ -130,7 +130,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 ManifestSupportedOS Win10
 
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.3.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
@@ -142,7 +142,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "欢迎更新 ${APP_NAME} 到 ${APP_VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "本更新包只替换程序文件，不会修改、覆盖或删除 data 数据文件夹。$\r$\n$\r$\n安装前请退出正在运行的班级作业板；更新程序会尝试自动关闭它。$\r$\n$\r$\n已有作业、附件、设置、倒计日和天气缓存都会保留。"
+!define MUI_WELCOMEPAGE_TEXT "本更新包只替换程序文件，不会修改、覆盖或删除 data 数据文件夹。$\r$\n$\r$\n安装前请退出正在运行的班级作业板；更新程序会尝试自动关闭它。$\r$\n$\r$\n已有作业、附件、设置、倒计日与天气缓存都会保留；若旧目录有独立同步脚本的 parent-sync.json，首次启动会导入家长页地址与令牌（不会自动启用）。$\r$\n$\r$\n1.3.0 新增可选的家长只读作业页同步（设置 → 家长页）；默认关闭，不启用时软件仍完全本地运行。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\班级作业板.exe"
@@ -188,7 +188,9 @@ Section "更新程序文件" SecUpdate
   SetOutPath "$INSTDIR"
   !insertmacro StopRunningApp
   !insertmacro RemoveProgramFiles
-  File /r "${PAYLOAD}/*.*"
+  ; Backslash before the wildcard works with both native POSIX NSIS and the
+  ; official Windows makensis.exe (under Wine); a forward slash fails there.
+  File /r "${PAYLOAD}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   !insertmacro RegisterApplication
   !insertmacro CreateShortcuts

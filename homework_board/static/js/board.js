@@ -17,6 +17,9 @@
   const MIN_WINDOW_HEIGHT = 620;
   const MIN_NOTE_WINDOW_WIDTH = 480;
   const MIN_NOTE_WINDOW_HEIGHT = 300;
+  const DEFAULT_PARENT_SYNC_URL = "https://homework.fire-tnt.cn";
+  const PARENT_SYNC_POLL_MS = 2000;
+  const PARENT_SYNC_RUN_TIMEOUT = 45000;
 
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -207,6 +210,12 @@
     fontScale: Number(boot.font_scale) || 1,
     fontSaveTimer: null,
     settingsTab: "display",
+    parentSync: null,
+    parentSyncLoaded: false,
+    parentSyncBusy: null,
+    parentSyncPollTimer: null,
+    parentSyncStatusSeq: 0,
+    parentSyncStatusError: "",
     presetEditingId: null,
     countdownEditingId: null,
     countdownEditScroll: 0,
@@ -384,6 +393,28 @@
       settingsQr: $("#settingsQr"),
       settingsUploadUrl: $("#settingsUploadUrl"),
       settingsNetworkState: $("#settingsNetworkState"),
+      parentSyncEnabledSwitch: $("#parentSyncEnabledSwitch"),
+      parentSyncUrlInput: $("#parentSyncUrlInput"),
+      parentOpenPageBtn: $("#parentOpenPageBtn"),
+      parentCopyUrlBtn: $("#parentCopyUrlBtn"),
+      parentSyncTokenInput: $("#parentSyncTokenInput"),
+      parentSyncTokenToggleBtn: $("#parentSyncTokenToggleBtn"),
+      parentSyncTokenState: $("#parentSyncTokenState"),
+      parentSyncSaveBtn: $("#parentSyncSaveBtn"),
+      parentSyncSaveBtnText: $("#parentSyncSaveBtnText"),
+      parentSyncRunBtn: $("#parentSyncRunBtn"),
+      parentSyncRunBtnText: $("#parentSyncRunBtnText"),
+      parentSyncError: $("#parentSyncError"),
+      parentSyncStatus: $("#parentSyncStatus"),
+      parentSyncStatusDot: $("#parentSyncStatusDot"),
+      parentSyncStatusTitle: $("#parentSyncStatusTitle"),
+      parentSyncStatusBadge: $("#parentSyncStatusBadge"),
+      parentSyncStatusBadgeText: $("#parentSyncStatusBadgeText"),
+      parentSyncStatusTime: $("#parentSyncStatusTime"),
+      parentSyncMessageRow: $("#parentSyncMessageRow"),
+      parentSyncStatusMessage: $("#parentSyncStatusMessage"),
+      parentSyncStatusMeta: $("#parentSyncStatusMeta"),
+      parentSyncStatusNote: $("#parentSyncStatusNote"),
       lanIpSelect: $("#lanIpSelect"),
       refreshNetworkBtn: $("#refreshNetworkBtn"),
       firewallBtn: $("#firewallBtn"),
@@ -850,6 +881,12 @@
       setOffline(false);
     }
     if (el.historyDialog && el.historyDialog.open) renderHistoryTimeline();
+    if (parentSyncPanelActive() && !state.parentSyncBusy) {
+      syncParentSyncSwitch();
+      syncParentSyncTokenUi();
+      updateParentSyncBusyUi();
+      renderParentSyncStatus();
+    }
     scheduleOnboarding();
   }
 
@@ -2531,11 +2568,14 @@
       syncSettingsForm();
       return;
     }
+    clearParentSyncTokenInput();
+    state.parentSyncStatusError = "";
     state.settingsTab = tab || "display";
     syncSettingsForm();
     el.settingsDialog.showModal();
     const panels = $(".settings-panels", el.settingsDialog);
     if (panels) panels.scrollTop = 0;
+    if (state.settingsTab === "parent") activateParentSyncPanel();
   }
 
   function syncSettingsForm() {
@@ -2544,6 +2584,7 @@
     el.weatherCityInput.value = (state.settings && state.settings.weather_city) || "";
     hideError(el.classInfoError);
     hideError(el.defaultDueTimeError);
+    hideError(el.parentSyncError);
     syncDefaultDueLabels();
     syncFontControls();
     syncWindowModeControl();
@@ -2552,6 +2593,7 @@
     resetPresetForm();
     renderPresetList();
     syncNetworkPanel();
+    syncParentSyncPanel({ resetUrl: true });
     el.aboutVersion.textContent = "版本 " + ((state.app && state.app.version) || boot.version || "1.0.0");
     el.aboutVersionInline.textContent = (state.app && state.app.version) || boot.version || "1.0.0";
     setSettingsTab(state.settingsTab);
@@ -2569,6 +2611,11 @@
     });
     const panels = $(".settings-panels", el.settingsDialog);
     if (panels) panels.scrollTop = 0;
+    if (tab === "parent") {
+      if (parentSyncPanelActive()) activateParentSyncPanel();
+    } else {
+      stopParentSyncPolling();
+    }
   }
 
   async function saveClassInfo() {
@@ -2881,6 +2928,547 @@
     } finally {
       el.refreshNetworkBtn.disabled = false;
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // Parent read-only page sync settings
+  // ---------------------------------------------------------------------
+  function parentSyncPanelActive() {
+    return Boolean(el.settingsDialog && el.settingsDialog.open && state.settingsTab === "parent");
+  }
+
+  function parentSyncIsEnabled() {
+    if (state.settings && typeof state.settings.parent_sync_enabled === "boolean") {
+      return state.settings.parent_sync_enabled;
+    }
+    return Boolean(state.parentSync && state.parentSync.enabled);
+  }
+
+  function parentSyncIsConfigured() {
+    if (state.parentSync && typeof state.parentSync.token_configured === "boolean") {
+      return state.parentSync.token_configured;
+    }
+    return Boolean(state.settings && state.settings.parent_sync_configured);
+  }
+
+  function parentSyncIsInProgress() {
+    if (state.parentSyncBusy === "run") return true;
+    return Boolean(state.parentSync && state.parentSync.in_progress === true);
+  }
+
+  function setNodeText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
+  function parentSyncTimeMs(value) {
+    const ms = Date.parse(String(value || ""));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function formatParentSyncTime(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw;
+    return (
+      date.getFullYear() + "-" + pad2(date.getMonth() + 1) + "-" + pad2(date.getDate()) +
+      " " + pad2(date.getHours()) + ":" + pad2(date.getMinutes()) + ":" + pad2(date.getSeconds())
+    );
+  }
+
+  function parentSyncLastInfo() {
+    const fromSettings = state.settings && state.settings.parent_sync_last;
+    const fromStatus = state.parentSync && state.parentSync.last;
+    const settingsLast = fromSettings && typeof fromSettings === "object" && Object.keys(fromSettings).length ? fromSettings : null;
+    const statusLast = fromStatus && typeof fromStatus === "object" && Object.keys(fromStatus).length ? fromStatus : null;
+    if (settingsLast && statusLast) {
+      return parentSyncTimeMs(statusLast.at) >= parentSyncTimeMs(settingsLast.at) ? statusLast : settingsLast;
+    }
+    return statusLast || settingsLast || {};
+  }
+
+  function normalizeParentSyncUrl(value) {
+    const raw = String(value == null ? "" : value).trim();
+    if (!raw) return { url: DEFAULT_PARENT_SYNC_URL, fallback: true };
+    if (/\s/.test(raw)) return { error: "家长页地址不能包含空格。" };
+    let parsed = null;
+    try {
+      parsed = new URL(raw);
+    } catch (error) {
+      parsed = null;
+    }
+    if (!parsed || !/^https?:$/.test(parsed.protocol) || !parsed.hostname) {
+      return { error: "家长页地址需为 http:// 或 https:// 开头的完整地址，例如 https://homework.fire-tnt.cn。" };
+    }
+    if (parsed.username || parsed.password) {
+      return { error: "家长页地址不能包含账号或密码。" };
+    }
+    if (parsed.search || parsed.hash) {
+      return { error: "家长页地址不能包含 ? 参数或 # 锚点，请填写根地址。" };
+    }
+    return { url: raw.replace(/\/+$/, ""), fallback: false };
+  }
+
+  function withRootSlash(url) {
+    try {
+      const parsed = new URL(url);
+      if (!parsed.pathname || parsed.pathname === "/") return parsed.origin + "/";
+      return String(url).replace(/\/+$/, "");
+    } catch (error) {
+      return String(url || "");
+    }
+  }
+
+  function parentSyncLinkInfo() {
+    const raw = el.parentSyncUrlInput ? el.parentSyncUrlInput.value : "";
+    const normalized = normalizeParentSyncUrl(raw);
+    if (normalized.error) return normalized;
+    return { url: withRootSlash(normalized.url), fallback: normalized.fallback };
+  }
+
+  function setParentSyncTokenVisible(visible) {
+    if (!el.parentSyncTokenInput) return;
+    el.parentSyncTokenInput.type = visible ? "text" : "password";
+    if (el.parentSyncTokenToggleBtn) {
+      el.parentSyncTokenToggleBtn.setAttribute("aria-pressed", visible ? "true" : "false");
+      el.parentSyncTokenToggleBtn.setAttribute("aria-label", visible ? "隐藏推送令牌" : "显示推送令牌");
+      setNodeText(el.parentSyncTokenToggleBtn, visible ? "隐藏" : "显示");
+    }
+  }
+
+  function clearParentSyncTokenInput() {
+    if (el.parentSyncTokenInput) el.parentSyncTokenInput.value = "";
+    setParentSyncTokenVisible(false);
+    hideError(el.parentSyncError);
+  }
+
+  function syncParentSyncSwitch() {
+    if (!el.parentSyncEnabledSwitch) return;
+    const enabled = parentSyncIsEnabled();
+    el.parentSyncEnabledSwitch.setAttribute("aria-checked", enabled ? "true" : "false");
+    el.parentSyncEnabledSwitch.title = enabled
+      ? "当前已启用，点击关闭家长页自动同步"
+      : "当前未启用，点击启用家长页自动同步";
+  }
+
+  function syncParentSyncTokenUi() {
+    const configured = parentSyncIsConfigured();
+    if (el.parentSyncTokenInput) {
+      el.parentSyncTokenInput.placeholder = configured
+        ? "已配置，留空表示不修改"
+        : "粘贴推送令牌（PUSH_TOKEN）";
+    }
+    if (el.parentSyncTokenState) {
+      setNodeText(
+        el.parentSyncTokenState,
+        configured
+          ? "已配置推送令牌（不会回显）；留空表示不修改，输入新令牌可更换。"
+          : "尚未配置推送令牌。请粘贴 PUSH_TOKEN 后点击“保存并同步”。"
+      );
+      el.parentSyncTokenState.classList.toggle("is-configured", configured);
+    }
+  }
+
+  function updateParentSyncBusyUi() {
+    const busy = state.parentSyncBusy;
+    const inProgress = parentSyncIsInProgress();
+    if (el.parentSyncSaveBtn) {
+      el.parentSyncSaveBtn.disabled = Boolean(busy);
+      setNodeText(
+        el.parentSyncSaveBtnText,
+        busy === "save" ? "正在保存…" : busy === "run" ? "正在同步…" : "保存并同步"
+      );
+    }
+    if (el.parentSyncRunBtn) {
+      el.parentSyncRunBtn.disabled = Boolean(busy) || inProgress;
+      setNodeText(el.parentSyncRunBtnText, inProgress ? "正在同步…" : "立即同步");
+    }
+    if (el.parentSyncEnabledSwitch) el.parentSyncEnabledSwitch.disabled = Boolean(busy);
+  }
+
+  function renderParentSyncStatus() {
+    if (!el.parentSyncStatus) return;
+    const last = parentSyncLastInfo();
+    const hasLast = Boolean(last && (last.at || typeof last.ok === "boolean" || last.message));
+    const inProgress = parentSyncIsInProgress();
+    const saving = state.parentSyncBusy === "save";
+    const enabled = parentSyncIsEnabled();
+    const configured = parentSyncIsConfigured();
+    const failed = hasLast && last.ok === false;
+    const succeeded = hasLast && last.ok === true;
+    const busyVisual = inProgress || saving;
+
+    if (el.parentSyncStatusDot) {
+      const dotClass = "parent-sync-dot" + (busyVisual ? " is-busy" : failed ? " is-error" : succeeded ? " is-ok" : " is-idle");
+      if (el.parentSyncStatusDot.className !== dotClass) el.parentSyncStatusDot.className = dotClass;
+    }
+    if (el.parentSyncStatusBadge) {
+      el.parentSyncStatusBadge.hidden = !busyVisual;
+      if (busyVisual) setNodeText(el.parentSyncStatusBadgeText, saving ? "正在保存…" : "正在同步…");
+    }
+
+    let title = "尚未同步";
+    if (inProgress) title = "正在同步…";
+    else if (saving) title = "正在保存设置…";
+    else if (!hasLast) title = "尚未同步";
+    else if (failed) title = "同步失败";
+    else if (succeeded && last.skipped === true) title = "内容未变化，已跳过同步";
+    else if (succeeded) title = "同步成功";
+    else title = "最近一次同步";
+    setNodeText(el.parentSyncStatusTitle, title);
+
+    if (el.parentSyncStatusTime) {
+      if (hasLast) {
+        const when = formatParentSyncTime(last.at);
+        setNodeText(el.parentSyncStatusTime, "最后同步：" + (when ? when + "（本地时间）" : "时间未知"));
+      } else {
+        setNodeText(el.parentSyncStatusTime, "最后同步：从未同步");
+      }
+    }
+
+    if (el.parentSyncMessageRow && el.parentSyncStatusMessage) {
+      let message = "";
+      if (hasLast && typeof last.message === "string") message = last.message.trim();
+      if (!message && failed) message = "同步失败，请检查家长页地址与推送令牌后重试。";
+      if (message) {
+        setNodeText(el.parentSyncStatusMessage, message);
+        el.parentSyncMessageRow.classList.toggle("is-error", failed);
+        el.parentSyncMessageRow.hidden = false;
+      } else {
+        setNodeText(el.parentSyncStatusMessage, "");
+        el.parentSyncMessageRow.classList.remove("is-error");
+        el.parentSyncMessageRow.hidden = true;
+      }
+    }
+
+    if (el.parentSyncStatusMeta) {
+      const chips = [];
+      if (hasLast) {
+        if (typeof last.assignments === "number" && Number.isFinite(last.assignments)) {
+          chips.push({ text: "作业 " + last.assignments + " 项", tone: "" });
+        }
+        if (typeof last.images === "number" && Number.isFinite(last.images)) {
+          chips.push({ text: "图片 " + last.images + " 张", tone: "" });
+        }
+        if (last.skipped === true) chips.push({ text: "未变化，已跳过", tone: "is-gold" });
+        if (succeeded && last.skipped !== true) chips.push({ text: "已同步", tone: "is-ok" });
+        if (failed) chips.push({ text: "未推送成功", tone: "is-error" });
+      }
+      const html = chips.map((chip) => (
+        '<span class="parent-sync-chip' + (chip.tone ? " " + chip.tone : "") + '">' + esc(chip.text) + "</span>"
+      )).join("");
+      if (el.parentSyncStatusMeta.innerHTML !== html) el.parentSyncStatusMeta.innerHTML = html;
+      el.parentSyncStatusMeta.hidden = chips.length === 0;
+    }
+
+    if (el.parentSyncStatusNote) {
+      let note = "";
+      if (state.parentSyncStatusError && !busyVisual) {
+        note = "暂时无法读取同步状态：" + state.parentSyncStatusError + "（会自动重试）";
+      } else if (!enabled) {
+        note = "当前未启用家长页同步：不会上传任何内容。";
+      } else if (!configured) {
+        note = "请先填写并保存推送令牌（PUSH_TOKEN），再开始同步。";
+      } else if (state.parentSyncLoaded && !hasLast && !busyVisual) {
+        note = "已启用，等待首次同步；也可以点击“立即同步”。";
+      }
+      setNodeText(el.parentSyncStatusNote, note);
+      el.parentSyncStatusNote.hidden = !note;
+    }
+
+    el.parentSyncStatus.setAttribute("aria-busy", busyVisual ? "true" : "false");
+    el.parentSyncStatus.classList.toggle("is-busy", busyVisual);
+    el.parentSyncStatus.classList.toggle("is-error", failed && !busyVisual);
+    el.parentSyncStatus.classList.toggle("is-ok", succeeded && !busyVisual);
+  }
+
+  function syncParentSyncPanel(options) {
+    const opts = options || {};
+    if (el.parentSyncUrlInput && (opts.resetUrl || !el.parentSyncUrlInput.value)) {
+      el.parentSyncUrlInput.value = (state.settings && state.settings.parent_sync_url) || DEFAULT_PARENT_SYNC_URL;
+    }
+    if (el.parentOpenPageBtn && el.parentSyncUrlInput) {
+      const info = parentSyncLinkInfo();
+      if (!info.error) el.parentOpenPageBtn.href = info.url;
+    }
+    syncParentSyncSwitch();
+    syncParentSyncTokenUi();
+    updateParentSyncBusyUi();
+    renderParentSyncStatus();
+  }
+
+  function applyParentSyncStatusToState(status) {
+    if (!status || typeof status !== "object") return;
+    const patch = {};
+    if (typeof status.enabled === "boolean") patch.parent_sync_enabled = status.enabled;
+    if (typeof status.url === "string" && status.url) patch.parent_sync_url = status.url;
+    if (typeof status.token_configured === "boolean") patch.parent_sync_configured = status.token_configured;
+    if (status.last && typeof status.last === "object") patch.parent_sync_last = status.last;
+    if (Object.keys(patch).length) state.settings = Object.assign({}, state.settings || {}, patch);
+  }
+
+  function startParentSyncPolling() {
+    if (state.parentSyncPollTimer) return;
+    state.parentSyncPollTimer = window.setInterval(() => {
+      if (!parentSyncPanelActive()) {
+        stopParentSyncPolling();
+        return;
+      }
+      if (document.hidden) return;
+      refreshParentSyncStatus();
+    }, PARENT_SYNC_POLL_MS);
+  }
+
+  function stopParentSyncPolling() {
+    if (state.parentSyncPollTimer) {
+      window.clearInterval(state.parentSyncPollTimer);
+      state.parentSyncPollTimer = null;
+    }
+  }
+
+  function activateParentSyncPanel() {
+    if (!parentSyncPanelActive()) {
+      stopParentSyncPolling();
+      return;
+    }
+    syncParentSyncPanel({ resetUrl: false });
+    startParentSyncPolling();
+    refreshParentSyncStatus();
+  }
+
+  async function refreshParentSyncStatus() {
+    const seq = ++state.parentSyncStatusSeq;
+    try {
+      const status = await apiRequest("/api/parent-sync/status", { timeout: 8000 });
+      if (seq !== state.parentSyncStatusSeq) return;
+      if (status && typeof status === "object") {
+        state.parentSync = status;
+        state.parentSyncLoaded = true;
+        state.parentSyncStatusError = "";
+        applyParentSyncStatusToState(status);
+        if (!state.parentSyncBusy) syncParentSyncSwitch();
+        syncParentSyncTokenUi();
+        updateParentSyncBusyUi();
+        renderParentSyncStatus();
+      }
+    } catch (error) {
+      if (seq !== state.parentSyncStatusSeq) return;
+      let message = (error && error.message) || "无法读取同步状态。";
+      if (error && error.status === 404) message = "当前版本未提供家长页同步接口。";
+      else if (message.length > 120 || message.indexOf("<") !== -1) message = "无法读取同步状态。";
+      state.parentSyncStatusError = message;
+      renderParentSyncStatus();
+    }
+  }
+
+  async function performParentSync(options) {
+    const opts = options || {};
+    const result = await apiRequest("/api/parent-sync/run", {
+      method: "POST",
+      json: { force: true },
+      timeout: PARENT_SYNC_RUN_TIMEOUT,
+    });
+    state.parentSyncStatusSeq += 1;
+    if (result && typeof result === "object") {
+      state.parentSync = Object.assign({}, state.parentSync || {}, result, {
+        in_progress: typeof result.in_progress === "boolean" ? result.in_progress : false,
+      });
+      state.parentSyncLoaded = true;
+      state.parentSyncStatusError = "";
+      applyParentSyncStatusToState(result);
+    }
+    syncParentSyncSwitch();
+    syncParentSyncTokenUi();
+    renderParentSyncStatus();
+    const last = result && result.last;
+    const failed = Boolean(last && last.ok === false);
+    const skipped = Boolean(last && last.skipped === true);
+    const succeeded = Boolean(last && last.ok === true);
+    const rawFailure = last && typeof last.message === "string" ? last.message.trim() : "";
+    const failure = rawFailure || "请检查家长页地址与推送令牌。";
+    const failureToast = /^推送失败/.test(failure) ? failure : "同步失败：" + failure;
+    const defaultPrefix = opts.usedDefault ? "家长页地址已恢复默认；" : "";
+    if (opts.fromSave) {
+      if (failed) {
+        toast("家长页设置已保存，但" + failureToast, { error: true, duration: 5600 });
+      } else if (skipped) {
+        toast(defaultPrefix + "家长页设置已保存；作业没有变化，已跳过同步。", { duration: 4600 });
+      } else if (succeeded) {
+        toast(defaultPrefix + "家长页设置已保存，并已同步到家长页。");
+      } else {
+        toast(defaultPrefix + "家长页设置已保存，已开始同步。");
+      }
+    } else if (failed) {
+      toast(failureToast, { error: true, duration: 5600 });
+    } else if (skipped) {
+      toast("作业内容没有变化，已跳过本次同步。");
+    } else if (succeeded) {
+      toast("已同步到家长页。");
+    } else {
+      toast("已开始同步，请稍候查看状态。");
+    }
+    return result;
+  }
+
+  async function toggleParentSync() {
+    if (!el.parentSyncEnabledSwitch || state.parentSyncBusy) return;
+    hideError(el.parentSyncError);
+    const previous = parentSyncIsEnabled();
+    const next = !previous;
+    const token = el.parentSyncTokenInput ? el.parentSyncTokenInput.value.trim() : "";
+    const payload = { parent_sync_enabled: next };
+    if (next && token) payload.parent_sync_token = token;
+    el.parentSyncEnabledSwitch.setAttribute("aria-checked", next ? "true" : "false");
+    state.parentSyncBusy = "toggle";
+    updateParentSyncBusyUi();
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: payload });
+      state.parentSyncStatusSeq += 1;
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      const settings = state.settings || {};
+      const configuredNow = next && token
+        ? true
+        : typeof settings.parent_sync_configured === "boolean"
+          ? settings.parent_sync_configured
+          : parentSyncIsConfigured();
+      state.parentSync = Object.assign({}, state.parentSync || {}, {
+        enabled: typeof settings.parent_sync_enabled === "boolean" ? settings.parent_sync_enabled : next,
+        url: settings.parent_sync_url || DEFAULT_PARENT_SYNC_URL,
+        token_configured: configuredNow,
+      });
+      if (next && token) clearParentSyncTokenInput();
+      if (next) {
+        toast(token ? "已启用家长页同步并保存令牌，正在推送最新作业…" : "已启用家长页同步，正在推送最新作业…");
+      } else {
+        toast("已关闭家长页同步，不再自动推送。");
+      }
+      if (parentSyncPanelActive()) refreshParentSyncStatus();
+    } catch (error) {
+      el.parentSyncEnabledSwitch.setAttribute("aria-checked", previous ? "true" : "false");
+      const message = (error && error.message) || "切换家长页同步失败，请稍后重试。";
+      showError(el.parentSyncError, message);
+      toast(message, { error: true });
+      if (next && !token && el.parentSyncTokenInput) el.parentSyncTokenInput.focus();
+    } finally {
+      state.parentSyncBusy = null;
+      syncParentSyncPanel({ resetUrl: false });
+    }
+  }
+
+  async function saveParentSync() {
+    if (!el.parentSyncUrlInput || !el.parentSyncTokenInput || !el.parentSyncSaveBtn) return;
+    if (state.parentSyncBusy) return;
+    hideError(el.parentSyncError);
+    const rawUrl = el.parentSyncUrlInput.value.trim();
+    const urlResult = normalizeParentSyncUrl(rawUrl);
+    if (urlResult.error) {
+      showError(el.parentSyncError, urlResult.error);
+      el.parentSyncUrlInput.focus();
+      return;
+    }
+    const token = el.parentSyncTokenInput.value.trim();
+    if (!token && !parentSyncIsConfigured()) {
+      showError(el.parentSyncError, "请先粘贴推送令牌（PUSH_TOKEN），再保存并同步。");
+      el.parentSyncTokenInput.focus();
+      return;
+    }
+    const payload = { parent_sync_url: urlResult.url, parent_sync_enabled: true };
+    if (token) payload.parent_sync_token = token;
+    state.parentSyncBusy = "save";
+    updateParentSyncBusyUi();
+    renderParentSyncStatus();
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: payload });
+      state.parentSyncStatusSeq += 1;
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      const settings = state.settings || {};
+      const configuredNow = token
+        ? true
+        : typeof settings.parent_sync_configured === "boolean"
+          ? settings.parent_sync_configured
+          : parentSyncIsConfigured();
+      state.parentSync = Object.assign({}, state.parentSync || {}, {
+        enabled: typeof settings.parent_sync_enabled === "boolean" ? settings.parent_sync_enabled : true,
+        url: settings.parent_sync_url || urlResult.url,
+        token_configured: configuredNow,
+      });
+      if (token) clearParentSyncTokenInput();
+      el.parentSyncUrlInput.value = settings.parent_sync_url || urlResult.url;
+      syncParentSyncPanel({ resetUrl: false });
+      state.parentSyncBusy = "run";
+      updateParentSyncBusyUi();
+      renderParentSyncStatus();
+      try {
+        await performParentSync({ fromSave: true, usedDefault: urlResult.fallback && !rawUrl });
+      } catch (runError) {
+        let message = (runError && runError.message) || "同步失败，请稍后重试。";
+        if (runError && runError.status === 404) message = "同步失败：当前版本的服务端未提供家长页同步接口。";
+        showError(el.parentSyncError, message);
+        toast(message, { error: true });
+        if (parentSyncPanelActive()) refreshParentSyncStatus();
+      }
+    } catch (error) {
+      let message = (error && error.message) || "保存家长页设置失败，请重试。";
+      if (error && error.status === 404) message = "保存失败：当前版本的服务端未提供家长页同步接口。";
+      showError(el.parentSyncError, message);
+      toast(message, { error: true });
+    } finally {
+      state.parentSyncBusy = null;
+      syncParentSyncPanel({ resetUrl: false });
+    }
+  }
+
+  async function runParentSync() {
+    if (state.parentSyncBusy) {
+      if (state.parentSyncBusy === "run") toast("正在同步，请稍候…");
+      return;
+    }
+    if (parentSyncIsInProgress()) {
+      hideError(el.parentSyncError);
+      toast("正在同步，请稍候…");
+      if (parentSyncPanelActive()) refreshParentSyncStatus();
+      return;
+    }
+    hideError(el.parentSyncError);
+    if (!parentSyncIsEnabled()) {
+      showError(el.parentSyncError, "家长页同步尚未启用：请先开启“启用家长页同步”开关，或点击“保存并同步”。");
+      toast("请先开启“启用家长页同步”开关。", { error: true });
+      if (el.parentSyncEnabledSwitch) el.parentSyncEnabledSwitch.focus();
+      return;
+    }
+    if (!parentSyncIsConfigured()) {
+      showError(el.parentSyncError, "请先填写并保存推送令牌（PUSH_TOKEN）。");
+      if (el.parentSyncTokenInput) el.parentSyncTokenInput.focus();
+      return;
+    }
+    state.parentSyncBusy = "run";
+    updateParentSyncBusyUi();
+    renderParentSyncStatus();
+    try {
+      await performParentSync({ fromSave: false, usedDefault: false });
+    } catch (error) {
+      let message = (error && error.message) || "同步失败，请稍后重试。";
+      if (error && error.status === 404) message = "同步失败：当前版本的服务端未提供家长页同步接口。";
+      showError(el.parentSyncError, message);
+      toast(message, { error: true });
+      if (parentSyncPanelActive()) refreshParentSyncStatus();
+    } finally {
+      state.parentSyncBusy = null;
+      syncParentSyncPanel({ resetUrl: false });
+    }
+  }
+
+  async function copyParentSyncUrl() {
+    hideError(el.parentSyncError);
+    const info = parentSyncLinkInfo();
+    if (info.error) {
+      showError(el.parentSyncError, info.error);
+      if (el.parentSyncUrlInput) el.parentSyncUrlInput.focus();
+      return;
+    }
+    const copied = await copyText(info.url);
+    if (copied) toast("家长页链接已复制：" + info.url, { duration: 3600 });
+    else toast("复制失败，请手动选择地址复制。", { error: true });
   }
 
   // ---------------------------------------------------------------------
@@ -3472,8 +4060,71 @@
     el.quitBtn.addEventListener("click", quitApplication);
     el.settingsQrBtn.addEventListener("click", openQrDialog);
 
+    // Parent page sync
+    if (el.parentSyncEnabledSwitch) {
+      el.parentSyncEnabledSwitch.addEventListener("click", toggleParentSync);
+    }
+    if (el.parentSyncUrlInput) {
+      el.parentSyncUrlInput.addEventListener("input", () => {
+        hideError(el.parentSyncError);
+        const info = parentSyncLinkInfo();
+        if (!info.error && el.parentOpenPageBtn) el.parentOpenPageBtn.href = info.url;
+      });
+      el.parentSyncUrlInput.addEventListener("blur", () => {
+        const raw = el.parentSyncUrlInput.value.trim();
+        if (!raw) {
+          hideError(el.parentSyncError);
+          if (el.parentOpenPageBtn) el.parentOpenPageBtn.href = withRootSlash(DEFAULT_PARENT_SYNC_URL);
+          return;
+        }
+        const result = normalizeParentSyncUrl(raw);
+        if (result.error) {
+          showError(el.parentSyncError, result.error);
+        } else {
+          hideError(el.parentSyncError);
+          if (el.parentOpenPageBtn) el.parentOpenPageBtn.href = withRootSlash(result.url);
+        }
+      });
+    }
+    if (el.parentOpenPageBtn) {
+      el.parentOpenPageBtn.addEventListener("click", (event) => {
+        hideError(el.parentSyncError);
+        const info = parentSyncLinkInfo();
+        if (info.error) {
+          event.preventDefault();
+          showError(el.parentSyncError, info.error);
+          if (el.parentSyncUrlInput) el.parentSyncUrlInput.focus();
+          return;
+        }
+        el.parentOpenPageBtn.href = info.url;
+      });
+    }
+    if (el.parentCopyUrlBtn) {
+      el.parentCopyUrlBtn.addEventListener("click", copyParentSyncUrl);
+    }
+    if (el.parentSyncTokenToggleBtn && el.parentSyncTokenInput) {
+      el.parentSyncTokenToggleBtn.addEventListener("click", () => {
+        const nextVisible = el.parentSyncTokenInput.type === "password";
+        setParentSyncTokenVisible(nextVisible);
+        el.parentSyncTokenInput.focus();
+      });
+    }
+    if (el.parentSyncTokenInput) {
+      el.parentSyncTokenInput.addEventListener("input", () => hideError(el.parentSyncError));
+    }
+    if (el.parentSyncSaveBtn) {
+      el.parentSyncSaveBtn.addEventListener("click", saveParentSync);
+    }
+    if (el.parentSyncRunBtn) {
+      el.parentSyncRunBtn.addEventListener("click", runParentSync);
+    }
+
     // Settings close
-    el.settingsDialog.addEventListener("close", flushFontSave);
+    el.settingsDialog.addEventListener("close", () => {
+      flushFontSave();
+      stopParentSyncPolling();
+      clearParentSyncTokenInput();
+    });
 
     // Confirm dialog
     el.confirmOkBtn.addEventListener("click", () => resolveConfirm(true));

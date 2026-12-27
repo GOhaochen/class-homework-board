@@ -1516,6 +1516,7 @@ def main(argv: list[str] | None = None) -> int:
         settings_store=store,
         shutdown_callback=stop_event.set,
     )
+    parent_sync_service = app.extensions["homework_board"].get("parent_sync")
 
     try:
         server, http_thread = _start_http_server(app, args.host, port)
@@ -1536,6 +1537,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"UPLOAD_URL={upload_url or ''}", flush=True)
 
     try:
+        if parent_sync_service is not None:
+            try:
+                parent_sync_service.start()
+            except Exception:
+                LOGGER.exception("启动家长页后台同步失败（不影响本地使用）")
         if not _wait_for_server(port):
             LOGGER.error("HTTP 服务未能在限定时间内通过健康检查")
             if not args.no_window:
@@ -1621,6 +1627,11 @@ def main(argv: list[str] | None = None) -> int:
         _message_box(f"班级作业板运行出错：\n{exc}\n\n详细信息已写入日志。", error=True)
         return 1
     finally:
+        if parent_sync_service is not None:
+            try:
+                parent_sync_service.stop()
+            except Exception:
+                LOGGER.debug("停止家长页后台同步时出错", exc_info=True)
         try:
             server.close()
         except Exception:

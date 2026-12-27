@@ -544,6 +544,10 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg>
           <span>网络与数据</span>
         </button>
+        <button class="settings-tab" type="button" data-settings-tab="parent">
+          <svg class="icon" aria-hidden="true"><use href="#icon-phone"></use></svg>
+          <span>家长页</span>
+        </button>
         <button class="settings-tab" type="button" data-settings-tab="about">
           <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
           <span>关于</span>
@@ -765,6 +769,106 @@
             </button>
             <button class="btn btn-danger-ghost" id="quitBtn" type="button">退出软件</button>
           </div>
+        </section>
+
+        <!-- 家长页 -->
+        <section class="settings-panel" data-settings-panel="parent" hidden>
+          <h3 class="section-title">家长只读作业页</h3>
+          <p class="section-desc">
+            把作业安全地同步到一个固定家长只读链接（默认
+            <a class="text-link" href="https://homework.fire-tnt.cn/" target="_blank" rel="noopener noreferrer">https://homework.fire-tnt.cn/</a>）；
+            家长用微信打开，无需安装 App、免备案。当前为“一个班一条共享链接”，家长端仅查看、不可修改。
+          </p>
+          <p class="inline-note parent-sync-note">
+            <strong>仅同步未截止作业；已截止作业不会出现在家长端。</strong>
+            作业截止后会自动从家长页隐藏，家长端只展示仍需完成的作业。
+          </p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">同步设置</h3>
+          <div class="setting-row">
+            <div>
+              <strong>启用家长页同步</strong>
+              <p>启用后软件自动每 60 秒检查并同步，作业变更后尽快推送；关闭则不推送。</p>
+            </div>
+            <button class="switch" id="parentSyncEnabledSwitch" type="button" role="switch" aria-checked="false" aria-label="启用家长页同步">
+              <span></span>
+            </button>
+          </div>
+
+          <div class="parent-sync-block">
+            <div class="field">
+              <label class="field-label" for="parentSyncUrlInput">家长页地址</label>
+              <div class="parent-sync-inline-row">
+                <input class="text-input" id="parentSyncUrlInput" type="url" inputmode="url" maxlength="320" placeholder="https://homework.fire-tnt.cn" autocomplete="off" spellcheck="false">
+                <div class="parent-sync-inline-actions">
+                  <a class="btn btn-soft" id="parentOpenPageBtn" href="https://homework.fire-tnt.cn/" target="_blank" rel="noopener noreferrer">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-external"></use></svg>
+                    <span>打开家长页</span>
+                  </a>
+                  <button class="btn btn-soft" id="parentCopyUrlBtn" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
+                    <span>复制链接</span>
+                  </button>
+                </div>
+              </div>
+              <p class="field-hint">默认 https://homework.fire-tnt.cn；需以 http:// 或 https:// 开头，留空保存会恢复默认地址。“复制链接”复制的是根链接，可直接发到家长群置顶。</p>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="parentSyncTokenInput">推送令牌 <span class="optional">PUSH_TOKEN</span></label>
+              <div class="parent-sync-token-row">
+                <input class="text-input" id="parentSyncTokenInput" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="256" placeholder="粘贴推送令牌（PUSH_TOKEN）">
+                <button class="btn btn-soft parent-sync-token-toggle" id="parentSyncTokenToggleBtn" type="button" aria-pressed="false" aria-label="显示推送令牌" title="显示或隐藏输入的令牌">显示</button>
+              </div>
+              <p class="field-hint">令牌只保存在这台电脑，不会上传到家长页；家长群不要发令牌。已配置时留空表示不修改，输入新令牌可更换。</p>
+              <p class="field-hint parent-sync-token-state" id="parentSyncTokenState">尚未配置推送令牌。</p>
+            </div>
+          </div>
+
+          <p class="field-hint parent-sync-action-hint">“保存并同步”会保存地址与令牌、开启自动同步，并立即推送一次；保存成功后令牌输入框会自动清空。</p>
+          <div class="inline-actions parent-sync-actions">
+            <button class="btn btn-primary" id="parentSyncSaveBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+              <span id="parentSyncSaveBtnText">保存并同步</span>
+            </button>
+            <button class="btn btn-soft" id="parentSyncRunBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-rotate"></use></svg>
+              <span id="parentSyncRunBtnText">立即同步</span>
+            </button>
+          </div>
+          <p class="form-error" id="parentSyncError" role="alert" hidden></p>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">同步状态</h3>
+          <div class="parent-sync-status" id="parentSyncStatus" role="status" aria-live="polite">
+            <div class="parent-sync-status-head">
+              <span class="parent-sync-dot" id="parentSyncStatusDot" aria-hidden="true"></span>
+              <strong class="parent-sync-status-title" id="parentSyncStatusTitle">尚未同步</strong>
+              <span class="parent-sync-badge" id="parentSyncStatusBadge" hidden>
+                <span class="parent-sync-spinner" aria-hidden="true"></span>
+                <span id="parentSyncStatusBadgeText">正在同步…</span>
+              </span>
+            </div>
+            <p class="parent-sync-time" id="parentSyncStatusTime">最后同步：从未同步</p>
+            <div class="parent-sync-message-row" id="parentSyncMessageRow" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>
+              <p class="parent-sync-message" id="parentSyncStatusMessage"></p>
+            </div>
+            <div class="parent-sync-meta" id="parentSyncStatusMeta" hidden></div>
+            <p class="parent-sync-status-note" id="parentSyncStatusNote" hidden></p>
+          </div>
+
+          <div class="settings-divider"></div>
+          <h3 class="section-title">隐私与边界</h3>
+          <ul class="parent-sync-privacy">
+            <li><strong>仅同步未截止作业</strong>：只上传未截止作业的标题、正文、科目、截止时间与压缩后的预览图片；已截止作业不会出现在家长端。</li>
+            <li><strong>不上传个人信息与原始文件</strong>：不上传学生姓名、家长手机号、原始附件、设置与日志。</li>
+            <li><strong>关机后仍可查看</strong>：20:30 关机后，家长页保留最后一次成功同步的快照。</li>
+            <li><strong>不会自动发微信消息</strong>：个人微信不会收到自动消息，请把家长页链接发到家长群并置顶。</li>
+            <li><strong>自动刷新</strong>：家长页每 60 秒自动刷新；启用同步后软件每 60 秒检查一次，并在作业变更后尽快推送。</li>
+            <li><strong>开源</strong>：家长页服务端与班级作业板客户端均为 GPL 开源。</li>
+          </ul>
         </section>
 
         <!-- 关于 -->

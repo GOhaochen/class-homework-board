@@ -11,4 +11,6 @@ pages_build_output_dir = "public"
 
 [[kv_namespaces]]
 binding = "KV"
+# Deployment identifier for the KV namespace; not a secret/credential.
+# Self-hosters: create your own namespace and replace this ID.
 id = "f75ec208c39b4a0298334a8fb2d71c79"

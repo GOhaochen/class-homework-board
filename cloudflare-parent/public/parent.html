@@ -28,8 +28,6 @@
       </div>
       <div class="hero-stats">
         <span class="stat"><strong id="activeCount">0</strong> 项待完成</span>
-        <span class="stat-sep" aria-hidden="true">·</span>
-        <span class="stat"><strong id="historyCount">0</strong> 项已截止</span>
         <span class="sync-chip" id="syncChip"><span class="sync-dot" aria-hidden="true"></span><span id="syncText">正在同步…</span></span>
       </div>
       <div class="hero-glow" aria-hidden="true"></div>
@@ -57,32 +55,11 @@
         <div class="section-head">
           <div>
             <h2>待完成</h2>
-            <p>按截止时间从近到远排列</p>
+            <p>仅显示未截止作业，按截止时间从近到远排列</p>
           </div>
           <span class="count-badge" id="activeBadge">0</span>
         </div>
         <div class="cards" id="activeList"></div>
-      </section>
-
-      <section class="empty-strip" id="activeEmpty" hidden>
-        <span class="empty-check" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
-        </span>
-        <div>
-          <strong>目前没有待完成作业</strong>
-          <p>已截止的作业可在下方查看。</p>
-        </div>
-      </section>
-
-      <section class="section history-section" id="historySection" hidden>
-        <div class="section-head">
-          <div>
-            <h2>已截止</h2>
-            <p>按截止时间从近到远排列</p>
-          </div>
-          <span class="count-badge count-muted" id="historyBadge">0</span>
-        </div>
-        <div class="cards" id="historyList"></div>
       </section>
 
       <section class="state-card empty-state" id="emptySection" hidden>
@@ -96,7 +73,7 @@
     </main>
 
     <footer class="footer">
-      <p>仅查看 · 作业由班级作业板同步 · 不展示学生个人信息</p>
+      <p>仅查看 · 仅显示未截止作业 · 不展示学生个人信息</p>
       <p class="footer-sync" id="footerSync"></p>
     </footer>
   </div>

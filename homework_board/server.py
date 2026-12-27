@@ -34,13 +34,20 @@ from flask import (
 from . import APP_NAME, AUTHOR, LICENSE_NAME, VERSION
 from . import autostart, exporter, firewall, network
 from .weather import WeatherService
-from .config import DUE_TIME_RE, SettingsStore, sanitize_due_time
+from .config import (
+    DUE_TIME_RE,
+    SettingsStore,
+    sanitize_parent_sync_token,
+    sanitize_due_time,
+    validate_parent_sync_url,
+)
 from .constants import (
     ALLOWED_EXTENSIONS,
     CLASS_NAME_MAX_LENGTH,
     CONTENT_MAX_LENGTH,
     COUNTDOWN_TITLE_MAX_LENGTH,
     DEFAULT_DUE_TIME,
+    DEFAULT_PARENT_SYNC_URL,
     DESCRIPTION,
     FONT_SCALE_MAX,
     FONT_SCALE_MIN,
@@ -51,6 +58,8 @@ from .constants import (
     MAX_FILE_SIZE,
     MAX_FILES_PER_ASSIGNMENT,
     MAX_REQUEST_BYTES,
+    PARENT_SYNC_TOKEN_MAX_LENGTH,
+    PARENT_SYNC_TOKEN_MIN_LENGTH,
     PRESET_NAME_MAX_LENGTH,
     SUBJECT_BY_KEY,
     SUBJECTS,
@@ -60,6 +69,7 @@ from .constants import (
 )
 from .db import Database, now_iso
 from .holidays import next_workday
+from .parent_sync import ParentSyncService
 from .paths import DataPaths, resolve_data_dir
 from .qr import qr_svg
 
@@ -380,6 +390,7 @@ def create_app(
     ips_provider: Callable[[], Iterable[str]] | None = None,
     shutdown_callback: Callable[[], None] | None = None,
     weather_service: WeatherService | None = None,
+    parent_sync_service: ParentSyncService | None = None,
 ) -> Flask:
     """Build the Flask app.
 
@@ -407,6 +418,59 @@ def create_app(
         "db": db,
         "port": port,
     }
+
+    def import_legacy_parent_sync_config() -> None:
+        """Import URL/token from an old standalone sync kit (never enables it).
+
+        The legacy kit stored ``parent-sync.json`` in the app folder or data
+        folder.  Upgrading should not require retyping the token, but it must
+        not start uploading without the teacher explicitly enabling sync.
+        """
+        if str(store.snapshot().get("parent_sync_token") or "").strip():
+            return
+        for candidate in (
+            paths.root / "parent-sync.json",
+            paths.root.parent / "parent-sync.json",
+        ):
+            if not candidate.is_file():
+                continue
+            try:
+                raw = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            token = sanitize_parent_sync_token(
+                raw.get("push_token") or raw.get("token")
+            )
+            if not token:
+                continue
+            url = store.snapshot().get("parent_sync_url") or DEFAULT_PARENT_SYNC_URL
+            raw_url = raw.get("url")
+            if isinstance(raw_url, str) and raw_url.strip():
+                try:
+                    url = validate_parent_sync_url(raw_url)
+                except ValueError:
+                    continue
+            store.update({"parent_sync_url": url, "parent_sync_token": token})
+            logger.info(
+                "已从旧版同步配置导入家长页地址与令牌（未自动启用）：%s",
+                candidate.name,
+            )
+            return
+
+    import_legacy_parent_sync_config()
+    parent_sync = parent_sync_service or ParentSyncService(
+        paths, store, db, logger=logger
+    )
+    app.extensions["homework_board"]["parent_sync"] = parent_sync
+
+    def notify_parent_sync(force: bool = False) -> None:
+        """Wake the background sync thread without blocking the request."""
+        try:
+            parent_sync.notify(force=force)
+        except Exception:
+            logger.debug("通知家长页同步线程失败", exc_info=True)
 
     # -- request context helpers ----------------------------------------
     def _local_network_ips() -> list[str]:
@@ -462,6 +526,11 @@ def create_app(
     def settings_payload() -> dict[str, Any]:
         settings = store.snapshot()
         auto = autostart.status()
+        # Read last-sync status through the service so any accidentally stored
+        # token text is scrubbed before it can reach the local UI or API.
+        parent_sync_last = parent_sync.status().get("last")
+        if not isinstance(parent_sync_last, dict):
+            parent_sync_last = {}
         return {
             "font_scale": settings.get("font_scale", 1.0),
             "class_name": settings.get("class_name", ""),
@@ -477,6 +546,12 @@ def create_app(
             "autostart_supported": bool(auto.get("supported", False)),
             "window": settings.get("window", {"width": 1440, "height": 900}),
             "note_window": settings.get("note_window", {"width": 620, "height": 740}),
+            "parent_sync_enabled": bool(settings.get("parent_sync_enabled", False)),
+            "parent_sync_url": settings.get("parent_sync_url") or DEFAULT_PARENT_SYNC_URL,
+            "parent_sync_configured": bool(
+                str(settings.get("parent_sync_token") or "").strip()
+            ),
+            "parent_sync_last": parent_sync_last,
             "port": port,
         }
 
@@ -954,6 +1029,7 @@ def create_app(
             f" {fresh['level']}" if fresh["level"] else "",
             creator_address,
         )
+        notify_parent_sync()
         return jsonify(assignment_public(fresh)), 201
 
     @app.put("/api/assignments/<int:assignment_id>")
@@ -987,6 +1063,7 @@ def create_app(
         fresh = db.get_assignment(assignment_id)
         assert fresh is not None
         logger.info("修改作业 #%s《%s》", assignment_id, fresh["title"])
+        notify_parent_sync()
         return jsonify(assignment_public(fresh))
 
     @app.delete("/api/assignments/<int:assignment_id>")
@@ -1002,6 +1079,7 @@ def create_app(
             raise ApiError("这项作业不存在或已被删除。", 404)
         _unlink_refs(removed)
         logger.info("删除作业 #%s", assignment_id)
+        notify_parent_sync()
         return jsonify({"ok": True})
 
     @app.post("/api/assignments/<int:assignment_id>/lock")
@@ -1016,6 +1094,7 @@ def create_app(
         if updated is None:
             raise ApiError("这项作业不存在或已被删除。", 404)
         logger.info("%s作业 #%s", "锁定" if locked else "解锁", assignment_id)
+        notify_parent_sync()
         return jsonify(assignment_public(updated))
 
     # -- attachments ------------------------------------------------------
@@ -1223,9 +1302,74 @@ def create_app(
             )
             assert default_due_time is not None
             updates["default_due_time"] = default_due_time
+        parent_config_changed = False
+        if "parent_sync_enabled" in payload:
+            updates["parent_sync_enabled"] = _strict_bool(
+                payload["parent_sync_enabled"], "家长页同步开关"
+            )
+            parent_config_changed = True
+        if "parent_sync_url" in payload:
+            raw_url = payload["parent_sync_url"]
+            if not isinstance(raw_url, str):
+                raise ApiError("家长页地址格式不正确。")
+            if raw_url.strip():
+                try:
+                    updates["parent_sync_url"] = validate_parent_sync_url(raw_url)
+                except ValueError as exc:
+                    raise ApiError(str(exc)) from exc
+            else:
+                updates["parent_sync_url"] = DEFAULT_PARENT_SYNC_URL
+            parent_config_changed = True
+        if "parent_sync_token" in payload:
+            raw_token = payload["parent_sync_token"]
+            if not isinstance(raw_token, str):
+                raise ApiError("推送令牌格式不正确。")
+            token = raw_token.strip()
+            # Empty means "keep the existing token"; the UI never receives it.
+            if token:
+                if (
+                    len(token) < PARENT_SYNC_TOKEN_MIN_LENGTH
+                    or len(token) > PARENT_SYNC_TOKEN_MAX_LENGTH
+                    or any(character.isspace() for character in token)
+                ):
+                    raise ApiError("推送令牌格式不正确，请检查是否完整复制。")
+                updates["parent_sync_token"] = token
+                parent_config_changed = True
+        current_settings = store.snapshot()
+        effective_enabled = updates.get(
+            "parent_sync_enabled", current_settings.get("parent_sync_enabled", False)
+        )
+        effective_token = updates.get(
+            "parent_sync_token", current_settings.get("parent_sync_token", "")
+        )
+        if effective_enabled and not str(effective_token or "").strip():
+            raise ApiError("请先填写并保存推送令牌，再启用家长页同步。")
         if updates:
             store.update(updates)
+        if parent_config_changed:
+            if effective_enabled:
+                parent_sync.start()
+                notify_parent_sync(force=True)
+            else:
+                notify_parent_sync()
+        elif "class_name" in updates and effective_enabled:
+            notify_parent_sync()
         return jsonify(settings_payload())
+
+    @app.get("/api/parent-sync/status")
+    @local_only
+    def api_parent_sync_status():
+        return jsonify(parent_sync.status())
+
+    @app.post("/api/parent-sync/run")
+    @local_only
+    def api_parent_sync_run():
+        settings = store.snapshot()
+        if not settings.get("parent_sync_enabled"):
+            raise ApiError("家长页同步尚未启用，请先在“设置 → 家长页”中开启。")
+        if not str(settings.get("parent_sync_token") or "").strip():
+            raise ApiError("请先填写并保存推送令牌。")
+        return jsonify(parent_sync.sync_now(force=True))
 
     # -- local system helpers --------------------------------------------
     @app.post("/api/system/open-data")

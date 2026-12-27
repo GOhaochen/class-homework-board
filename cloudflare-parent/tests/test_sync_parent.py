@@ -92,8 +92,9 @@ def test_build_snapshot_shape_and_privacy(tmp_path):
     payload, summary = sync_parent.build_snapshot(Database, SettingsStore, paths, subject_map, levels)
     assert payload["schema"] == 1
     assert payload["class_name"] == "高二（3）班"
-    assert summary["assignments"] == 3 and summary["images"] == 1
+    assert summary["assignments"] == 2 and summary["images"] == 1
     by_title = {item["title"]: item for item in payload["assignments"]}
+    assert "已截止作业" not in by_title
     physics = by_title["物理实验报告"]
     assert physics["scope"] == "subject" and physics["subject_name"] == "物理"
     assert physics["due_date"] == "2026-12-28" and physics["due_time"] == "07:50"
@@ -129,6 +130,54 @@ def test_payload_hash_ignores_generated_at(tmp_path):
     second, _ = sync_parent.build_snapshot(Database, SettingsStore, paths, subject_map, levels)
     second["generated_at"] = "2030-01-01T00:00:00+08:00"
     assert sync_parent.payload_hash(first) == sync_parent.payload_hash(second)
+
+
+def test_expired_boundary_and_no_due_kept(tmp_path):
+    """Only unexpired homework is uploaded; date-only keeps the whole day."""
+    from datetime import datetime
+
+    data_dir, database = make_data_dir(tmp_path)
+    database.create_assignment(
+        title="今天稍晚截止", content="", scope="all", subject=None, level=None,
+        due_date="2026-12-27", due_time="21:00",
+    )
+    database.create_assignment(
+        title="今天已过截止", content="", scope="all", subject=None, level=None,
+        due_date="2026-12-27", due_time="15:00",
+    )
+    database.create_assignment(
+        title="只有日期今天", content="", scope="all", subject=None, level=None,
+        due_date="2026-12-27", due_time=None,
+    )
+    database.create_assignment(
+        title="无截止日期", content="", scope="all", subject=None, level=None,
+        due_date=None, due_time=None,
+    )
+    assert sync_parent.is_expired_assignment(
+        {"due_date": "2026-12-27", "due_time": "15:00"},
+        datetime(2026, 12, 27, 15, 0).astimezone(),
+    )
+    assert not sync_parent.is_expired_assignment(
+        {"due_date": "2026-12-27", "due_time": "15:01"},
+        datetime(2026, 12, 27, 15, 0).astimezone(),
+    )
+    assert not sync_parent.is_expired_assignment(
+        {"due_date": "2026-12-27", "due_time": ""},
+        datetime(2026, 12, 27, 23, 59).astimezone(),
+    )
+    assert sync_parent.is_expired_assignment(
+        {"due_date": "2026-12-27", "due_time": ""},
+        datetime(2026, 12, 28, 0, 0).astimezone(),
+    )
+    Database, SettingsStore, resolve_data_dir, subject_map, levels = sync_parent.load_app_modules(ROOT)
+    paths = resolve_data_dir(data_dir)
+    payload, summary = sync_parent.build_snapshot(
+        Database, SettingsStore, paths, subject_map, levels,
+        now=datetime(2026, 12, 27, 16, 0).astimezone(),
+    )
+    titles = {item["title"] for item in payload["assignments"]}
+    assert titles == {"今天稍晚截止", "只有日期今天", "无截止日期"}
+    assert summary["assignments"] == 3
 
 
 class _PushHandler(BaseHTTPRequestHandler):
@@ -184,7 +233,7 @@ def test_main_pushes_and_skips_unchanged(tmp_path, push_server, monkeypatch):
     assert len(handler.received) == 1
     assert handler.received[0]["path"] == "/api/push"
     assert handler.received[0]["auth"] == "Bearer test-push-token-123456"
-    assert len(handler.received[0]["body"]["assignments"]) == 3
+    assert len(handler.received[0]["body"]["assignments"]) == 2
     # Same content and fresh state: skip.
     assert sync_parent.main([a for a in args if a != "--force"]) == 0
     assert len(handler.received) == 1
@@ -222,4 +271,4 @@ def test_save_config_and_dry_run(tmp_path, capsys):
         "--app-root", str(ROOT), "--data-dir", str(data_dir), "--dry-run",
     ]) == 0
     output = capsys.readouterr().out
-    assert '"assignments": 3' in output and '"images": 1' in output
+    assert '"assignments": 2' in output and '"images": 1' in output

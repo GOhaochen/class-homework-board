@@ -41,6 +41,7 @@
     notSynced: false,
     error: "",
     refreshTimer: null,
+    dueTimer: null,
     lightbox: { images: [], index: 0, open: false },
     pointer: null,
   };
@@ -184,30 +185,24 @@
   // ------------------------------------------------------------------
   // Rendering
   // ------------------------------------------------------------------
+  // The parent portal deliberately shows only active (unexpired) homework.
+  // Expired assignments stay on the teacher's board; the Cloudflare API and
+  // the snapshot builder also filter them out, so this is a third safety net
+  // for cached/legacy snapshots and for deadlines that pass while the page is
+  // open.
   function sortedAssignments(assignments) {
     const now = Date.now();
-    const active = [];
-    const history = [];
-    assignments.forEach((item) => {
-      if (isOverdue(item, now)) history.push(item);
-      else active.push(item);
-    });
-    active.sort((a, b) => {
-      const at = dueTimestamp(a);
-      const bt = dueTimestamp(b);
-      if (at === null && bt === null) return Number(b.id) - Number(a.id);
-      if (at === null) return 1;
-      if (bt === null) return -1;
-      if (at !== bt) return at - bt;
-      return Number(b.id) - Number(a.id);
-    });
-    history.sort((a, b) => {
-      const at = dueTimestamp(a) || 0;
-      const bt = dueTimestamp(b) || 0;
-      if (at !== bt) return bt - at;
-      return Number(b.id) - Number(a.id);
-    });
-    return { active, history };
+    return assignments
+      .filter((item) => !isOverdue(item, now))
+      .sort((a, b) => {
+        const at = dueTimestamp(a);
+        const bt = dueTimestamp(b);
+        if (at === null && bt === null) return Number(b.id) - Number(a.id);
+        if (at === null) return 1;
+        if (bt === null) return -1;
+        if (at !== bt) return at - bt;
+        return Number(b.id) - Number(a.id);
+      });
   }
 
   function attachmentImages(item) {
@@ -222,7 +217,7 @@
     return /^#[0-9a-fA-F]{6}$/.test(String(value || "")) ? value : fallback;
   }
 
-  function cardHtml(item, index, isHistory) {
+  function cardHtml(item, index) {
     const due = dueInfo(item);
     const subjectColor = safeColor(item.subject_color, "#1d4e42");
     const subjectSoft = safeColor(item.subject_soft, "#e8f1ec");
@@ -250,7 +245,7 @@
       ? '<span class="card-files">' + icon("file") + "<span>另有 " + files.length + " 个文件（仅在校内查看）</span></span>"
       : "";
     return (
-      '<article class="card' + (isHistory ? " is-history" : "") + '" style="--subject-color:' + esc(subjectColor) +
+      '<article class="card" style="--subject-color:' + esc(subjectColor) +
       ";--subject-soft:" + esc(subjectSoft) + ";--card-index:" + index + '">' +
       '<div class="card-head"><div class="tags">' + tags.join("") + "</div>" +
       (due ? '<span class="due-badge ' + esc(due.cls) + '">' + esc(due.text) + "</span>" : "") +
@@ -296,36 +291,27 @@
     const title = $("#className");
     if (title) title.textContent = className;
     document.title = className + " · 作业";
-    const { active, history } = sortedAssignments(snapshot.assignments || []);
+    const active = sortedAssignments(snapshot.assignments || []);
     const activeCount = $("#activeCount");
-    const historyCount = $("#historyCount");
     if (activeCount) activeCount.textContent = String(active.length);
-    if (historyCount) historyCount.textContent = String(history.length);
     const activeSection = $("#activeSection");
-    const historySection = $("#historySection");
     const activeList = $("#activeList");
-    const historyList = $("#historyList");
-    const activeEmpty = $("#activeEmpty");
-    if (activeList) activeList.innerHTML = active.map((item, index) => cardHtml(item, index, false)).join("");
-    if (historyList) historyList.innerHTML = history.map((item, index) => cardHtml(item, index, true)).join("");
-    if (activeSection) activeSection.hidden = active.length === 0;
-    if (activeEmpty) activeEmpty.hidden = active.length !== 0 || history.length === 0;
-    if (historySection) historySection.hidden = history.length === 0;
     const activeBadge = $("#activeBadge");
-    const historyBadge = $("#historyBadge");
+    if (activeList) activeList.innerHTML = active.map((item, index) => cardHtml(item, index)).join("");
+    if (activeSection) activeSection.hidden = active.length === 0;
     if (activeBadge) activeBadge.textContent = String(active.length);
-    if (historyBadge) historyBadge.textContent = String(history.length);
-    if (!active.length && !history.length) {
+    if (active.length === 0) {
       const emptySection = $("#emptySection");
       const emptyTitle = $("#emptyTitle");
       const emptyMessage = $("#emptyMessage");
-      if (emptyTitle) emptyTitle.textContent = "目前没有作业";
-      if (emptyMessage) emptyMessage.textContent = "老师已同步，当前没有待完成或已截止的作业。页面会定时刷新。";
+      if (emptyTitle) emptyTitle.textContent = "目前没有待完成作业";
+      if (emptyMessage) emptyMessage.textContent = "已截止的作业不会在家长端显示；有新作业时会自动更新，页面也会定时刷新。";
       if (emptySection) emptySection.hidden = false;
     }
     updateSyncText(snapshot, false);
     const notice = $("#notice");
     if (notice) notice.hidden = true;
+    scheduleDueRefresh();
     scheduleAutoRefresh();
   }
 
@@ -333,11 +319,11 @@
     const opts = options || {};
     hideStateSections();
     const activeSection = $("#activeSection");
-    const historySection = $("#historySection");
-    const activeEmpty = $("#activeEmpty");
     if (activeSection) activeSection.hidden = true;
-    if (historySection) historySection.hidden = true;
-    if (activeEmpty) activeEmpty.hidden = true;
+    if (state.dueTimer) {
+      window.clearTimeout(state.dueTimer);
+      state.dueTimer = null;
+    }
     const errorSection = $("#errorSection");
     const errorTitle = $("#errorTitle");
     const errorMessage = $("#errorMessage");
@@ -355,11 +341,7 @@
   function showEmptySynced() {
     hideStateSections();
     const activeSection = $("#activeSection");
-    const historySection = $("#historySection");
-    const activeEmpty = $("#activeEmpty");
     if (activeSection) activeSection.hidden = true;
-    if (historySection) historySection.hidden = true;
-    if (activeEmpty) activeEmpty.hidden = true;
     const emptySection = $("#emptySection");
     const emptyTitle = $("#emptyTitle");
     const emptyMessage = $("#emptyMessage");
@@ -367,9 +349,7 @@
     if (emptyMessage) emptyMessage.textContent = "同步后这里会自动显示；页面会定时刷新，也可以点右上角“刷新”。";
     if (emptySection) emptySection.hidden = false;
     const activeCount = $("#activeCount");
-    const historyCount = $("#historyCount");
     if (activeCount) activeCount.textContent = "0";
-    if (historyCount) historyCount.textContent = "0";
     const notice = $("#notice");
     if (notice) notice.hidden = true;
     const syncText = $("#syncText");
@@ -490,6 +470,30 @@
         refreshBtn.classList.remove("is-loading");
       }
     }
+  }
+
+  // Re-render locally when the nearest deadline passes so an assignment
+  // disappears immediately even if the school computer is already off and the
+  // cloud snapshot has not been updated yet.
+  function scheduleDueRefresh() {
+    if (state.dueTimer) {
+      window.clearTimeout(state.dueTimer);
+      state.dueTimer = null;
+    }
+    if (!state.snapshot) return;
+    const now = Date.now();
+    let next = null;
+    (state.snapshot.assignments || []).forEach((item) => {
+      if (isOverdue(item, now)) return;
+      const at = dueTimestamp(item);
+      if (at !== null && at > now && (next === null || at < next)) next = at;
+    });
+    if (next === null) return;
+    const delay = Math.max(200, Math.min(next - now + 60, 24 * 3600 * 1000));
+    state.dueTimer = window.setTimeout(() => {
+      state.dueTimer = null;
+      if (state.snapshot) render();
+    }, delay);
   }
 
   function scheduleAutoRefresh() {

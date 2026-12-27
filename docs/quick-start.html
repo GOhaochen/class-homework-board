@@ -163,7 +163,7 @@
 
     <p class="lead">
       启动后，桌面右侧会出现一个便签小窗，<strong>占右半边屏幕（宽度最多一半、高度贴底）</strong>（4K 300% 约 620×656，1080p 约 620×1016），
-      <strong>不占满整个屏幕</strong>。顶部日期栏与倒计日栏<strong>同宽同高</strong>（620 下各 290×59.2px）并对齐卡片列；界面扁平无阴影；便签模式隐藏任务栏图标并<strong>驻留系统托盘</strong>。100% 字号首屏完整显示 <strong>8 张</strong>紧凑卡片；长标题自动缩小完整显示；有图附件在卡片右下角显示缩略图（最多 2 张 + “+N”）；左下角常驻<strong>紧凑上传二维码</strong>；首次启动自动弹出 4 步<strong>新手引导</strong>。
+      <strong>不占满整个屏幕</strong>。顶部日期栏与倒计日栏<strong>同宽同高</strong>（620 下各 290×59.2px）并对齐卡片列；界面扁平无阴影；便签模式隐藏任务栏图标并<strong>驻留系统托盘</strong>。100% 字号首屏完整显示 <strong>8 张</strong>紧凑卡片；长标题自动缩小完整显示；有图附件在卡片右下角显示缩略图（最多 2 张 + “+N”）；左下角常驻<strong>紧凑上传二维码</strong>；首次启动自动弹出 4 步<strong>新手引导</strong>。1.3.0 新增可选的<strong>家长只读作业页</strong>（设置 → 家长页）：家长在微信里查看未截止作业，已截止作业留在老师本地。
     </p>
 
     <div class="quick-row">
@@ -174,7 +174,7 @@
 
     <figure class="board-shot">
       <img src="screenshots/desktop.png" alt="桌面右侧的班级作业板右半边全高便签小窗">
-      <figcaption>示意图（v1.2.0）：4K 300% 时便签约 620×656，位于右侧、占右半边全高；顶部日期栏/倒计日栏同宽同高；100% 字号首屏 8 张紧凑卡片，长标题自动缩小完整显示，带图附件显示内联缩略图；左下角常驻紧凑二维码（约 60px），工具条贴屏幕底。背景与示例作业为示意。</figcaption>
+      <figcaption>示意图（v1.3.0）：4K 300% 时便签约 620×656，位于右侧、占右半边全高；顶部日期栏/倒计日栏同宽同高；100% 字号首屏 8 张紧凑卡片，长标题自动缩小完整显示，带图附件显示内联缩略图；左下角常驻紧凑二维码（约 60px），工具条贴屏幕底。背景与示例作业为示意。</figcaption>
     </figure>
 
     <div class="chips">
@@ -184,11 +184,12 @@
       <span>全科通用预设不改范围</span>
       <span>默认时间可设</span>
       <span>历史与导出 PNG</span>
+      <span>家长只读页（可选）</span>
     </div>
 
     <div class="cover-tip">
       <b>第一次使用：</b>如果 Windows 防火墙弹出提示，请允许访问。安装版可在向导中勾选桌面快捷方式和开机自启；便携版可以双击一次“创建桌面快捷方式.bat”。
-      缺少 WebView2 时会自动用浏览器打开普通窗口。首次启动自动弹出 4 步新手引导；空状态可点“记第一条作业”或“新手引导”。便签左下角常驻紧凑二维码，点击可放大；工具条“二维码”仍保留。1.2.0 修复启动白边、置顶卡死与显示方式切换；切换宽度/显示方式会自动重启（约 1–3 秒）。
+      缺少 WebView2 时会自动用浏览器打开普通窗口。首次启动自动弹出 4 步新手引导；空状态可点“记第一条作业”或“新手引导”。便签左下角常驻紧凑二维码，点击可放大；工具条“二维码”仍保留。1.3.0 新增可选的家长只读作业页（设置 → 家长页，默认关闭）；保留 1.2.0 的 DWM 透明、置顶与自动重启等改进。切换宽度/显示方式会自动重启（约 1–3 秒）。
     </div>
 
     <div class="two-col" style="margin-top:3.5mm">
@@ -202,7 +203,7 @@
       </div>
     </div>
 
-    <div class="page-foot"><span class="foot-brand"><a href="https://fire-tnt.cn" target="_blank" rel="noopener"><img class="foot-logo" src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a> · GNU GPL v3.0 或更高版本</span><span>1 / 7</span></div>
+    <div class="page-foot"><span class="foot-brand"><a href="https://fire-tnt.cn" target="_blank" rel="noopener"><img class="foot-logo" src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a> · GNU GPL v3.0 或更高版本</span><span>1 / 8</span></div>
   </section>
 
   <section class="page">
@@ -234,7 +235,7 @@
       到“设置 → 预设作业”里可以新增、修改或删除。便签占右半边全高、使用紧凑卡片：100% 字号下 620×656 一次完整显示 8 张（2 列 × 4 行，1080p 约 12 张）；115% 约 6 张、130% 约 4 张；作业更多时在便签区滚动。
       想看完整正文/附件、按科目筛选或一次看更多，请切换到“普通窗口”。左下角常驻紧凑二维码，点击可放大；工具条“二维码”仍保留。
     </div>
-    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 7</span></div>
+    <div class="page-foot"><span>班级作业板 · 教师快速上手</span><span>2 / 8</span></div>
   </section>
 
   <section class="page">
@@ -270,7 +271,7 @@
       <b>手机打不开？</b>先确认不是“访客 Wi‑Fi”；再到“设置 → 网络与数据”点“刷新地址”，或换一个“用于扫码的网络地址”；
       仍不行时点“允许手机访问（修复防火墙）”，在 Windows 的权限弹窗里点“是”。
     </div>
-    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 7</span></div>
+    <div class="page-foot"><span>同一局域网内扫码即用，不需要给手机安装软件</span><span>3 / 8</span></div>
   </section>
 
   <section class="page">
@@ -310,7 +311,7 @@
         <h3>天气与倒计日</h3>
         <p>日期与天气同一行显示（如“2026年12月23日 星期三 北京 晴 -6°C”）；留空按 IP 自动定位，也可填写“天气城市”；断网或失败时自动隐藏。倒计日：顶部倒计日栏与右侧卡片列等宽，默认显示最近一项；点工具条图标管理全部。</p>
         <h3 style="margin-top:3.2mm">作业记录与备份</h3>
-        <p>作业、图片和设置都在数据文件夹里（安装版默认在安装目录的 <b>data</b>，便携版在解压目录的 <b>data</b>）。先退出软件，再复制这个文件夹即可备份。默认截止时间在“设置 → 显示与便签”修改；历史与导出见第 6 页。</p>
+        <p>作业、图片和设置都在数据文件夹里（安装版默认在安装目录的 <b>data</b>，便携版在解压目录的 <b>data</b>）。先退出软件，再复制这个文件夹即可备份。默认截止时间在“设置 → 显示与便签”修改；历史与导出见第 6 页；可选的家长只读作业页见第 7 页。</p>
       </div>
       <div>
         <h3>普通窗口模式</h3>
@@ -333,7 +334,7 @@
       <b>小提示：</b>便签只占右半边屏幕，不会自动全屏；退出请点底部工具条最右边的“退出”，先退出再复制 data 文件夹备份。
       入口：<b>设置 → 关于</b> 可查看版本、BD1BWG 字标（点击访问 fire-tnt.cn）；反馈在设置左侧栏“反馈与支持”（关于页无反馈项）。
     </div>
-    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 7</span></div>
+    <div class="page-foot"><span>把作业贴在桌面右侧，让每天的任务一眼可见</span><span>4 / 8</span></div>
   </section>
 
   <section class="page">
@@ -385,7 +386,7 @@
       <b>会重启的操作：</b>便签切“紧凑小窗 / 较宽便签”或切换“桌面便签 ↔ 普通窗口”都会保存后自动重启（约 1–3 秒，设置弹窗关闭并提示“正在重启…”）；同宽不重启、连点合并；普通窗口内原地缩放；数据、端口与参数不变。
     </div>
 
-    <div class="page-foot"><span>新手引导、锁定与删除入口，一页看懂</span><span>5 / 7</span></div>
+    <div class="page-foot"><span>新手引导、锁定与删除入口，一页看懂</span><span>5 / 8</span></div>
   </section>
 
   <section class="page">
@@ -434,69 +435,129 @@
     <div class="callout" style="margin-top:4mm">
       <b>内联图片：</b>编辑或普通窗口仍显示完整附件缩略图；便签卡片最多显示 2 张缩略图，其余用“+N”提示；点击缩略图可放大预览。
     </div>
-    <div class="page-foot"><span>历史、内联图片与导出，归档和分享都方便</span><span>6 / 7</span></div>
+    <div class="page-foot"><span>历史、内联图片与导出，归档和分享都方便</span><span>6 / 8</span></div>
   </section>
 
   <section class="page">
     <div class="page-head">
       <div class="page-no">06</div>
       <div>
-        <h2>1.2.0 其他更新与排障</h2>
-        <p>默认时间、2027 假期、系统托盘、触控与稳定性修复。</p>
+        <h2>家长只读作业页（可选）</h2>
+        <p>家长微信打开固定链接，随时查看本班“未截止”作业；默认关闭，不启用时软件仍完全本地运行。</p>
       </div>
     </div>
 
-    <div class="two-col" style="margin-top:4mm">
+    <ol class="steps short-steps">
+      <li>向管理员获取本班推送令牌（<b>PUSH_TOKEN</b>）；不要发到家长群，不要提交到 Git 或截图。旧版 <code>parent-sync.json</code> 只会导入地址/令牌、不会自动启用，仍需在此打开开关。</li>
+      <li>打开 <b>设置 → 家长页</b>：家长页地址默认 <code>https://homework.fire-tnt.cn/</code>；粘贴推送令牌（<b>只写不回显</b>，保存后输入框清空、仅显示“已配置”）。</li>
+      <li>点 <b>“保存并同步”</b>（保存地址与令牌、开启自动同步并立即推送）；状态区显示上次同步时间、结果与作业/图片数量。</li>
+      <li>点 <b>“复制链接”</b> 发到家长群并置顶，或点“打开家长页”预览；需要补推时点“立即同步”。</li>
+    </ol>
+
+    <div class="figure-row" style="margin-top:3mm; gap:7mm">
+      <figure>
+        <img src="screenshots/parent-settings.png" alt="设置 → 家长页" style="height:90mm">
+        <figcaption>设置 → 家长页（示意；默认地址、空令牌占位；实际窗口内可上下滚动，为完整展示面板此处展开）。</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/parent-page-mobile.jpg" alt="家长页手机端" style="height:90mm">
+        <figcaption>家长页手机端（示例）：只显示未截止作业，无“已截止”区块，无学生信息与令牌。</figcaption>
+      </figure>
+    </div>
+
+    <div class="two-col" style="margin-top:2.8mm">
       <div>
-        <figure style="margin:0">
-          <img src="screenshots/settings-default-time.png" alt="默认截止时间与重新查看新手引导" style="display:block;width:100%;height:auto;border:.35mm solid rgba(109,93,67,.18);border-radius:2.5mm">
-          <figcaption style="text-align:left">设置底部：默认截止时间（示例 08:30，初始 07:50）与“重新查看新手引导”。</figcaption>
-        </figure>
+        <h3>自动同步与 20:30 关机</h3>
+        <ul>
+          <li>启动时立即同步；运行期间约每 <b>60 秒</b>检查；作业新增/修改/删除/锁定后约 1.5 秒防抖推送；内容未变且 4 小时内已同步则跳过；失败约 60 秒后重试；“立即同步”强制推送。</li>
+          <li>学校电脑 <b>20:30 自动关机</b>后无法继续同步，云端保留最后一次快照，家长当晚仍可查看；次日开机自动继续，20:30 后的改动次日同步。</li>
+          <li>家长页每 60 秒自动刷新，断网显示上次缓存，链接无效会明确提示。</li>
+        </ul>
       </div>
       <div>
-        <h3>默认截止时间与 2027 假期</h3>
+        <h3>只显示未截止作业 · 隐私边界</h3>
         <ul>
-          <li>设置 → 显示与便签 → 默认截止时间：初始 07:50，可改如 08:30；保存后新作业与手机页默认采用。</li>
-          <li>2027 年节假日已核对国办发明电〔2026〕10号（2026-11-05）；数据在 <code>homework_board/holidays/</code>，新增 2028.txt 无需改代码。</li>
-          <li>日期限 2000–2100 且须真实，时间限 00:00–23:59；前后端双重校验。</li>
-        </ul>
-        <h3 style="margin-top:2.6mm">托盘与任务栏</h3>
-        <ul>
-          <li>便签模式隐藏任务栏图标/Alt+Tab，驻留系统托盘：左键显示便签，右键“显示便签/退出”。</li>
-          <li>普通窗口恢复任务栏图标；Explorer 重启后自动重加托盘图标。</li>
+          <li><b>已截止作业不在家长端显示</b>：留在老师本地便签与历史中，不上传、不展示；旧快照里已截止的也会被过滤；无截止日期保留，仅日期保留到当天结束。</li>
+          <li>只上传未截止作业与压缩图片；不上传学生/家长信息、原始附件、设置与日志；非图片附件只显示数量。</li>
+          <li>令牌只保存在本机 <code>data</code>，界面只写不回显、不写入日志；家长链接是全班共享只读凭证，外泄请联系管理员更换。</li>
         </ul>
       </div>
     </div>
 
-    <div class="two-col" style="margin-top:3mm">
+    <div class="callout" style="margin-top:3mm">
+      <b>开源与自托管：</b>Cloudflare Pages 服务端（<code>functions/</code>）、家长页 H5（<code>public/</code>）与同步客户端（<code>scripts/sync_parent.py</code>、<code>windows/</code>）全部开源于仓库 <code>cloudflare-parent/</code>（GPL-3.0-or-later）；部署步骤与 Secrets 配置见 <code>cloudflare-parent/README.md</code>，自托管后把“家长页地址”改成自己的域名即可。仓库、发布包与文档不含真实 PUSH_TOKEN / CLASS_TOKEN、账号邮箱、OAuth / API Token、<code>.dev.vars</code> 或含令牌的 <code>parent-sync.json</code> / 本地同步配置包；<code>wrangler.toml</code> 仅保留项目名与非敏感 KV 绑定标识（KV 命名空间 ID 不是密钥或凭证）。旧版独立同步脚本仍可用，但推荐使用内置“设置 → 家长页”。
+    </div>
+    <div class="page-foot"><span>家长只读页：只显示未截止作业，令牌只写不回显</span><span>7 / 8</span></div>
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div class="page-no">07</div>
       <div>
-        <h3>稳定性修复</h3>
+        <h2>1.3.0 升级、更新与排障</h2>
+        <p>从 1.2.0 升级保留全部数据；家长页配置按说明填写或导入；常见问题一页速查。</p>
+      </div>
+    </div>
+
+    <div class="two-col" style="margin-top:3.4mm">
+      <div>
+        <h3>怎么升级到 1.3.0</h3>
         <ul>
-          <li><b>启动白边</b>：改用 DWM 透明合成并延迟重放样式，剥离 caption/thickframe，保留 PMv2。</li>
-          <li><b>置顶卡死</b>：置顶改 Win32 SetWindowPos，不再跨线程写 WinForms TopMost。</li>
-          <li><b>切换模式</b>：便签↔普通窗口、切宽度均自动重启（约 1–3 秒）；不再需要手动退出重开。</li>
-          <li><b>触控悬停</b>：hover 仅鼠标生效，触屏改为按压缩放；引导支持滑动/圆点/方向键。</li>
+          <li><b>安装版</b>：运行 <code>班级作业板-更新包-v1.3.0-win64.exe</code>；先尝试关闭旧程序，只替换程序文件，保留 <code>data</code>。</li>
+          <li><b>便携版</b>：解压 <code>班级作业板-便携升级包-v1.3.0-win64.zip</code>，双击 <code>升级到1.3.0.bat</code> 并指向旧目录；不复制、不删除 <code>data</code>。</li>
+          <li><b>从 v1.2.0 升级</b>：作业、附件、设置、历史全部保留。<b>v1.2.0 没有内置家长页配置</b>，升级后请在“设置 → 家长页”填入管理员给的 <code>PUSH_TOKEN</code> 并点“保存并同步”（或打开开关）。若旧目录有独立同步脚本的 <code>parent-sync.json</code>，启动时只导入地址与令牌、<b>不会自动启用</b>；旧版每 2 分钟同步任务建议卸载。</li>
+          <li>此前安装过独立“每 2 分钟同步任务”的，建议运行 <code>卸载同步任务.bat</code>，改用内置同步。</li>
+          <li>更新/卸载都不会删 <code>data</code>；升级前建议先备份 <code>data</code>。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>家长页排障</h3>
+        <ul>
+          <li>“老师还没有同步作业”：在“设置 → 家长页”确认已启用、地址与令牌正确，点“立即同步”看状态。</li>
+          <li>“链接无效”：班级链接已更换或抄错；使用根链接 <code>https://homework.fire-tnt.cn/</code> 或最新链接。</li>
+          <li>看不到已截止作业：设计如此，家长端只显示未截止作业；已截止留在老师本地便签与历史。</li>
+          <li>20:30 后改了作业：学校电脑关机后无法同步，云端保留最后快照；次日开机自动继续，或再点“立即同步”。</li>
+          <li>自托管/换地址：部署 <code>cloudflare-parent/</code> 后在“设置 → 家长页”改地址并保存；仓库与文档不含真实令牌。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="two-col" style="margin-top:2.6mm">
+      <div>
+        <h3>1.3.0 变更速览</h3>
+        <ul>
+          <li><b>新增</b>：设置 → 家长页（启用开关、地址、令牌只写不回显、保存并同步/立即同步、状态、打开家长页/复制链接）；启动即同步、60 秒轮询、变更防抖、4 小时跳过、失败重试。</li>
+          <li><b>家长端</b>：只显示未截止作业（同步端 + API + 前端三层过滤）；旧快照中已截止的也会被过滤；不再有“已截止”区块。</li>
+          <li><b>隐私</b>：只上传作业与压缩图片；不上传学生/家长信息、原始附件、设置；令牌只存本机、不进日志。</li>
+          <li><b>开源</b>：Cloudflare 服务端 + 家长页 H5 + 同步客户端全部开源（<code>cloudflare-parent/</code>）。</li>
+          <li><b>保留</b>：1.2.0 的 DWM 透明、置顶、自动重启、托盘、历史/导出、内联图片、默认时间、2027 节假日、引导与触控。</li>
         </ul>
       </div>
       <div>
         <h3>版本与发布</h3>
         <ul>
-          <li>当前版本 <b>1.2.0</b>；普通窗口左上角不显示版本号，版本只在“设置 → 关于”显示。</li>
-          <li>普通窗口窗口按钮为“小窗口 / 最大化 / 全屏”；便签仍为“紧凑小窗 / 较宽便签”。</li>
-          <li>GitHub：<a href="https://github.com/GOhaochen/class-homework-board">github.com/GOhaochen/class-homework-board</a>；Release：<a href="https://github.com/GOhaochen/class-homework-board/releases/tag/v1.2.0">v1.2.0</a>。</li>
-          <li>真机 4K@300%（DWM 透明、托盘、自动重启、PMv2）仍需教室设备确认；详见 README“验证范围说明”。</li>
+          <li>当前版本 <b>1.3.0</b>（2026-12-27）；普通窗口左上角不显示版本号，版本只在“设置 → 关于”显示。</li>
+          <li>安装包/更新包 manifest 含 PerMonitorV2 与 Win10/11 supportedOS；启动器版本 1.3.0。</li>
+          <li>GitHub：<a href="https://github.com/GOhaochen/class-homework-board">github.com/GOhaochen/class-homework-board</a>；Release：<a href="https://github.com/GOhaochen/class-homework-board/releases/tag/v1.3.0">v1.3.0</a>。</li>
+          <li>真机 4K@300% 的 DWM 透明、托盘、自动重启与 PMv2 仍建议教室设备确认；详见 README“验证范围说明”。</li>
+          <li>作业提醒仍未实现，方案草案见 <code>docs/作业提醒方案.md</code>。</li>
         </ul>
       </div>
+    </div>
+
+    <div class="callout" style="margin-top:3mm">
+      <b>安全提醒：</b>推送令牌只保存在本机 <code>data</code>，界面只写不回显、不写入日志；不要发到家长群，不要提交到 Git 或截图。家长链接是全班共享只读凭证，请勿公开转发；如泄露请联系管理员更换 <code>CLASS_TOKEN</code>（必要时同时更换 <code>PUSH_TOKEN</code>）。公开仓库、安装包、源码包与文档不含真实 PUSH_TOKEN / CLASS_TOKEN、账号邮箱、OAuth / API Token、<code>.dev.vars</code> 或含令牌的配置；<code>wrangler.toml</code> 仅保留项目名与非敏感 KV 绑定标识。自托管时按 <code>cloudflare-parent/README.md</code> 在 Cloudflare Pages 配置 Secrets，并把“家长页地址”改成自己的域名。
     </div>
 
     <div class="contact">
       <a class="contact-logo" href="https://fire-tnt.cn" target="_blank" rel="noopener" aria-label="BD1BWG，访问 fire-tnt.cn"><img src="../homework_board/static/img/bd1bwg-wordmark.svg" alt="BD1BWG"></a>
       <div>
-        <b>班级作业板</b> · 版本 1.2.0（2026-12-26）· 作者 BD1BWG · GNU GPL v3.0 或更高版本<br>
+        <b>班级作业板</b> · 版本 1.3.0（2026-12-27）· 作者 BD1BWG · GNU GPL v3.0 或更高版本<br>
         反馈与支持：<a href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener">https://support.fire-tnt.cn/class</a>（外部站点）· GitHub：<a href="https://github.com/GOhaochen/class-homework-board">GOhaochen/class-homework-board</a> · 内置 Python 运行环境
       </div>
     </div>
-    <div class="page-foot"><span>1.2.0 更新与排障，快速上手到此结束</span><span>7 / 7</span></div>
+    <div class="page-foot"><span>1.3.0 升级与排障，快速上手到此结束</span><span>8 / 8</span></div>
   </section>
+
 </body>
 </html>

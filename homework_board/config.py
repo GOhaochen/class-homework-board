@@ -14,8 +14,14 @@ import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import urlparse
 
-from .constants import DEFAULT_DUE_TIME
+from .constants import (
+    DEFAULT_DUE_TIME,
+    DEFAULT_PARENT_SYNC_URL,
+    PARENT_SYNC_TOKEN_MAX_LENGTH,
+    PARENT_SYNC_URL_MAX_LENGTH,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +41,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "weather_city": "",
     "onboarding_seen": False,
     "default_due_time": DEFAULT_DUE_TIME,
+    "parent_sync_enabled": False,
+    "parent_sync_url": DEFAULT_PARENT_SYNC_URL,
+    "parent_sync_token": "",
+    "parent_sync_last": {},
     "window": {"width": 1440, "height": 900},
     "note_window": {"width": 620, "height": 740},
 }
@@ -47,6 +57,80 @@ def sanitize_due_time(value: Any, default: str = DEFAULT_DUE_TIME) -> str:
         if DUE_TIME_RE.fullmatch(candidate):
             return candidate
     return default
+
+
+def validate_parent_sync_url(value: Any) -> str:
+    """Return a normalized parent portal base URL or raise ``ValueError``.
+
+    The URL is stored in settings and used for ``POST {url}/api/push``.  Only
+    plain HTTP(S) endpoints are accepted: no embedded credentials, query or
+    fragment, so a mistyped URL cannot silently leak the push token elsewhere.
+    """
+    if not isinstance(value, str):
+        raise ValueError("家长页地址格式不正确。")
+    raw = value.strip()
+    if not raw:
+        raise ValueError("请填写家长页地址。")
+    if len(raw) > PARENT_SYNC_URL_MAX_LENGTH:
+        raise ValueError("家长页地址过长。")
+    if any(character.isspace() for character in raw):
+        raise ValueError("家长页地址不能包含空格。")
+    parsed = urlparse(raw)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("家长页地址需为 http:// 或 https:// 开头的完整地址。")
+    return raw.rstrip("/")
+
+
+def sanitize_parent_sync_url(value: Any, default: str = DEFAULT_PARENT_SYNC_URL) -> str:
+    """Best-effort URL normalization for hand-edited settings files."""
+    try:
+        return validate_parent_sync_url(value)
+    except ValueError:
+        return default
+
+
+def sanitize_parent_sync_token(value: Any) -> str:
+    """Keep a local push token without ever logging or echoing it."""
+    if not isinstance(value, str):
+        return ""
+    token = value.strip()
+    if len(token) > PARENT_SYNC_TOKEN_MAX_LENGTH:
+        return ""
+    return token
+
+
+def sanitize_parent_sync_last(value: Any) -> dict[str, Any]:
+    """Normalize the non-sensitive last-sync status persisted for the UI."""
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    at = value.get("at")
+    if isinstance(at, str) and at.strip():
+        result["at"] = at.strip()[:40]
+    if isinstance(value.get("ok"), bool):
+        result["ok"] = value["ok"]
+    message = value.get("message")
+    if isinstance(message, str):
+        result["message"] = message.strip()[:300]
+    for key in ("assignments", "images"):
+        raw = value.get(key)
+        if isinstance(raw, bool):
+            continue
+        try:
+            number = int(raw)
+        except (TypeError, ValueError):
+            continue
+        result[key] = max(0, min(100000, number))
+    if isinstance(value.get("skipped"), bool):
+        result["skipped"] = value["skipped"]
+    return result
 
 
 def _deep_merge(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
@@ -125,6 +209,16 @@ class SettingsStore:
         weather_city = data.get("weather_city", "")
         data["weather_city"] = (
             weather_city.strip()[:40] if isinstance(weather_city, str) else ""
+        )
+        data["parent_sync_enabled"] = data.get("parent_sync_enabled") is True
+        data["parent_sync_url"] = sanitize_parent_sync_url(
+            data.get("parent_sync_url"), DEFAULT_PARENT_SYNC_URL
+        )
+        data["parent_sync_token"] = sanitize_parent_sync_token(
+            data.get("parent_sync_token")
+        )
+        data["parent_sync_last"] = sanitize_parent_sync_last(
+            data.get("parent_sync_last")
         )
         # The uploader/author field was removed from the product; drop stale
         # values so the settings file reflects the new schema.

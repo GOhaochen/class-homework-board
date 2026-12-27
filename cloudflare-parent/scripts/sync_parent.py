@@ -160,6 +160,27 @@ def image_bytes(path: Path) -> tuple[bytes, str] | None:
         return None
 
 
+def is_expired_assignment(assignment: dict[str, Any], now: datetime) -> bool:
+    """Expired homework is never uploaded to the parent portal."""
+    due_date = str(assignment.get("due_date") or "")
+    try:
+        day = datetime.strptime(due_date, "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    due_time = str(assignment.get("due_time") or "")
+    local_now = now if now.tzinfo is not None else now.astimezone()
+    if due_time:
+        try:
+            clock = datetime.strptime(due_time, "%H:%M").time()
+        except ValueError:
+            clock = None
+        if clock is not None:
+            due_at = datetime.combine(day, clock, tzinfo=local_now.tzinfo)
+            return local_now >= due_at
+    # Date-only deadlines stay visible until the end of that local day.
+    return local_now.date() > day
+
+
 def build_snapshot(
     Database: Any,
     SettingsStore: Any,
@@ -171,7 +192,12 @@ def build_snapshot(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     database = Database(paths.db)
     settings = SettingsStore(paths.settings).snapshot()
-    assignments = database.list_assignments()
+    reference_now = now or datetime.now().astimezone()
+    assignments = [
+        item
+        for item in database.list_assignments()
+        if not is_expired_assignment(item, reference_now)
+    ]
     level_names = {item["key"]: item["name"] for item in LEVELS}
     class_name = str(settings.get("class_name") or "").strip() or "班级作业板"
 
@@ -234,7 +260,7 @@ def build_snapshot(
             "attachments": attachments,
         })
 
-    generated_at = (now or datetime.now()).astimezone().isoformat(timespec="seconds")
+    generated_at = reference_now.astimezone().isoformat(timespec="seconds")
     payload = {
         "schema": 1,
         "class_name": class_name,

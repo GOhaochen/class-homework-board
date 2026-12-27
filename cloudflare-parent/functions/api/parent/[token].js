@@ -7,6 +7,38 @@ import {
   methodNotAllowed,
 } from "../../_shared.js";
 
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * Expired homework is never shown to parents. The desktop app already filters
+ * expired items when building a snapshot, but older snapshots (or a deadline
+ * that passed while the school PC was off) may still contain them, so the
+ * public API filters again using Asia/Shanghai wall-clock time.
+ */
+function isExpired(item, nowMs) {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(item.due_date || ""));
+  if (!dateMatch) return false;
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(item.due_time || ""));
+  if (timeMatch) {
+    const dueMs = Date.UTC(
+      year,
+      month - 1,
+      day,
+      Number(timeMatch[1]),
+      Number(timeMatch[2]),
+      0,
+      0,
+    ) - SHANGHAI_OFFSET_MS;
+    return nowMs >= dueMs;
+  }
+  // Date-only deadlines remain visible through the end of that local day.
+  const nextDayStartMs = Date.UTC(year, month - 1, day + 1, 0, 0, 0, 0) - SHANGHAI_OFFSET_MS;
+  return nowMs >= nextDayStartMs;
+}
+
 export async function onRequestGet(context) {
   const { request, env, params } = context;
   const token = decodeURIComponent(String(params.token || ""));
@@ -30,7 +62,10 @@ export async function onRequestGet(context) {
     return json({ error: "not_synced", message: "老师尚未同步作业，请稍后再试。" }, 404);
   }
   const imageBase = `/api/parent/${encodeURIComponent(token)}/image/`;
-  const assignments = snapshot.assignments.map((item) => ({
+  const nowMs = Date.now();
+  const assignments = snapshot.assignments
+    .filter((item) => item && typeof item === "object" && !isExpired(item, nowMs))
+    .map((item) => ({
     ...item,
     attachments: Array.isArray(item.attachments)
       ? item.attachments.map((attachment) => ({
@@ -40,7 +75,7 @@ export async function onRequestGet(context) {
             : null,
         }))
       : [],
-  }));
+    }));
   const body = {
     schema: snapshot.schema || 1,
     class_name: snapshot.class_name || "班级作业板",

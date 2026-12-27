@@ -31,3 +31,10 @@ Thumbs.db
 
 # Wrangler local state
 .wrangler/
+
+# Local secrets / deployment artifacts (never commit; release bundles must exclude them)
+.dev.vars
+**/.dev.vars
+**/parent-sync.json
+**/cf-token.txt
+.tmp-cf-tools/

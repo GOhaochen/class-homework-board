@@ -6,11 +6,12 @@
 
 - 作者 / 版权：**BD1BWG**（[fire-tnt.cn](https://fire-tnt.cn)）
 - 许可证：**GNU GPL v3.0 或更高版本**（见 [LICENSE](LICENSE)）
-- 当前版本：**1.2.0**（2026-12-26）
+- 当前版本：**1.3.0**（2026-12-27）
 - 运行平台：Windows 10 22H2 x64（Windows 11 x64 通常也可用）；桌面便签小窗依赖 Microsoft Edge WebView2
 - 反馈与支持：<https://support.fire-tnt.cn/class>（外部页面，见[反馈与支持](#反馈与支持)）
-- GitHub 仓库：<https://github.com/GOhaochen/class-homework-board>；v1.2.0 发布页：<https://github.com/GOhaochen/class-homework-board/releases/tag/v1.2.0>
-  - GitHub Release 资产使用 ASCII 文件名：`ClassHomeworkBoard-Setup-v1.2.0-win64.exe`、`ClassHomeworkBoard-Update-v1.2.0-win64.exe`、`ClassHomeworkBoard-Portable-v1.2.0-win64.zip`、`ClassHomeworkBoard-PortableUpgrade-v1.2.0-win64.zip`、`class-homework-board-v1.2.0-src.zip`、`class-homework-board-v1.2.0.bundle`、`SHA256SUMS-GitHub.txt`、`Delivery-Guide-zh.md`、`RELEASE-NOTES-v1.2.0-zh.md`；与本地 `dist/` 中文文件名一一对应、字节相同。
+- GitHub 仓库：<https://github.com/GOhaochen/class-homework-board>；v1.3.0 发布页：<https://github.com/GOhaochen/class-homework-board/releases/tag/v1.3.0>
+  - GitHub Release 资产使用 ASCII 文件名：`ClassHomeworkBoard-Setup-v1.3.0-win64.exe`、`ClassHomeworkBoard-Update-v1.3.0-win64.exe`、`ClassHomeworkBoard-Portable-v1.3.0-win64.zip`、`ClassHomeworkBoard-PortableUpgrade-v1.3.0-win64.zip`、`class-homework-board-v1.3.0-src.zip`、`class-homework-board-v1.3.0.bundle`、`SHA256SUMS-GitHub.txt`、`Delivery-Guide-zh.md`、`RELEASE-NOTES-v1.3.0-zh.md`；与本地 `dist/` 中文文件名一一对应、字节相同。
+  - 家长只读作业页服务端（Cloudflare Pages Functions + 家长 H5 + 同步客户端）全部开源：见 [cloudflare-parent/](cloudflare-parent/README.md)；仓库与发布包不包含任何真实令牌、Cloudflare 凭证或私有配置。
 - 教师打印版快速上手：[docs/班级作业板-教师快速上手.pdf](docs/班级作业板-教师快速上手.pdf)
 - 其他文档：[教师使用说明](docs/教师使用说明.md) · [开发说明](docs/开发说明.md) · [作业提醒方案（尚未实现）](docs/作业提醒方案.md) · [更新记录](CHANGELOG.md)
 
@@ -18,7 +19,28 @@
 
 > 示意图（v1.2.0）：在 3840×2160 @ 300% 的教室大屏上，逻辑工作区约为 1280×680；便签小窗占屏幕右半边（宽约 620、高 656，顶部留 24px、底部贴屏幕底部）；顶部日期栏与倒计日栏同宽同高（各 290×59.2px）；100% 字号下首屏完整显示 8 张紧凑卡片（2 列 × 4 行），带图片附件的卡片右下角直接显示缩略图，长标题自动缩小完整显示；左下角常驻紧凑上传二维码（约 60px），工具条贴屏幕底。图中桌面背景与示例作业均为示意内容。
 
-## 1.2.0 主要变化（2026-12-26）
+## 1.3.0 主要变化（2026-12-27）
+
+> 版本 **1.3.0**，聚焦**家长只读作业页集成、配置简化与脱敏安全**。家长页服务端/客户端全部开源；不包含任何真实令牌、Cloudflare 凭证或本地私有配置。
+
+### 家长页：直接集成进软件
+
+- **设置 → 家长页**：新增标签页，支持启用开关、家长页地址（默认 `https://homework.fire-tnt.cn`）、推送令牌（只写不回显）、**保存并同步**、**立即同步**、状态/错误提示、打开/复制家长链接；无需再手动安装独立脚本或每 2 分钟计划任务。
+- **自动同步**：启用后后台线程约每 60 秒检查；作业新增/修改/删除/锁定后约 1.5 秒防抖推送；启动时立即同步一次；内容未变且 4 小时内已同步则跳过；失败自动重试；手动“立即同步”强制推送。
+- **20:30 关机**：应用内不依赖 20:30 定时逻辑；学校电脑关机前最后一次同步保留在云端，次日开机后自动继续。云端 KV 传播最长约 60 秒。
+- **只显示未截止作业**：同步端不上传已截止作业；Cloudflare 家长 API 会过滤旧快照中的已截止项；家长页再过滤并在截止时刻本地自动隐藏；无截止日期作业保留，仅日期截止保留到当天结束。家长端不再有“已截止/历史”区块。
+- **旧版兼容**：如程序目录或数据目录存在旧版 `parent-sync.json`（独立同步配置包），启动时只导入 URL 与令牌、**不自动启用**；升级后请在“设置 → 家长页”确认并开启，并卸载旧版计划任务。独立同步脚本仍保留用于 v1.2.0 或手动部署。
+- **隐私与脱敏**：推送令牌仅保存在本机 `data/settings.json`（旧脚本为 `parent-sync.json`）；`/api/settings`、`/api/board`、状态、错误消息、日志均不回显令牌（错误消息中若意外出现会替换为 `***`）；公开仓库、源码包、安装包、文档与截图不含任何真实令牌或 Cloudflare 凭证。推送接口拒绝默认 Python-urllib UA，客户端必须带自定义 User-Agent。
+- **服务端开源**：`cloudflare-parent/` 包含 Cloudflare Pages Functions（推送/家长快照/图片/健康检查）、家长 H5、独立同步客户端与测试；源码包和 git bundle 均包含该目录（排除 `.dev.vars`、`.wrangler`、本地工具与任何令牌配置）。
+- **家长端体验**：仅显示未截止作业、按截止时间从近到远、到期本地立即隐藏；保留图片网格/灯箱、60 秒自动刷新、断网缓存提示、空状态、移动端/桌面端适配。
+
+### 升级与兼容
+
+- 数据库结构不变（仍为 `user_version = 3`）；旧作业、附件、预设、倒计日、设置全部保留。
+- 从 v1.2.0 升级：安装版运行更新包，便携版使用便携升级包或新版便携包并保留 `data`；旧家长页独立同步配置会自动导入 URL/令牌（不自动启用）。
+- 版本号升 **1.3.0**（应用、启动器、Setup/更新包、包名、源码 tag `v1.3.0`）。
+
+## 1.2.0 主要变化（历史，2026-12-26）
 
 > 版本 1.2.0，聚焦**稳定性、触控大屏与作业归档/导出**。测试 **154 passed**，Chromium 冒烟 `BROWSER_SMOKE_OK`；全部截图已按 1.2.0 新界面重拍，并新增 `history.png`、`inline-images.png`、`settings-default-time.png`、`export.png`。
 
@@ -147,39 +169,41 @@
 
 ## 家长端（可选，Cloudflare Pages）
 
-如果需要让家长在**学校电脑 20:30 自动关机后**仍能随时查看作业，可启用可选的家长只读页：
+如果希望家长在**学校电脑 20:30 自动关机后**仍能随时查看作业，可启用可选的家长只读页：
 
-- 地址：<https://homework.fire-tnt.cn/>（免备案，Cloudflare Pages + KV，一个班免费额度足够）
-- 家长用微信打开固定链接即可：待完成/已截止、截止时间、图片预览；只读、不展示学生个人信息
-- 学校电脑通过独立脚本 `sync_parent.py` 每 2 分钟/变更后推送只读快照与压缩图片；20:30 关机后云端保留最后快照
-- 需要在学校电脑上安装同步任务、配置同步令牌；部署与安全说明见 [cloudflare-parent/README.md](cloudflare-parent/README.md)
+- 地址：<https://homework.fire-tnt.cn/>（免备案，Cloudflare Pages + Pages Functions + KV；一个班免费额度足够）
+- **仅在“设置 → 家长页”配置一次**：填写管理员提供的推送令牌，点“保存并同步”；之后软件自动每 60 秒/变更后推送。家长用微信打开固定链接即可查看。
+- **只展示未截止作业**：已截止作业留在老师本地，不上传、不展示；无截止日期作业保留，仅日期截止保留到当天结束；到截止时刻家长页会自动隐藏。
+- **只读、不展示学生个人信息**：仅同步班级名、未截止作业的标题/正文/科目/层级/截止时间/锁定状态与压缩图片；不上传学生姓名、家长手机号、原始附件、设置与日志。
+- **令牌脱敏**：推送令牌只存本机，界面只写不回显；API、日志、错误消息、公开仓库与发布包都不含令牌；状态区如出现异常文本会替换为 `***`。
+- **服务端与客户端全部开源**：Cloudflare Pages Functions、家长 H5、独立同步客户端、本地软件源码均在仓库；源码包/git bundle 包含 `cloudflare-parent/`，但不含 `.dev.vars`、`.wrangler`、本地工具或令牌配置。部署与自托管说明见 [cloudflare-parent/README.md](cloudflare-parent/README.md)。
 
 > 该功能为可选组件，不影响原有本地功能；不配置同步时软件仍完全本地运行。
 
 ## 安装、更新与源码
 
-### 1.2.0 交付包
+### 1.3.0 交付包
 
 | 文件 | 用途 | 是否含应用源码 | 数据文件夹 |
 | --- | --- | --- | --- |
-| `班级作业板-Setup-v1.2.0-win64.exe` | **完整安装包**（NSIS，按用户安装，不需要管理员权限） | 不含 `.py` 应用源码和安装器构建脚本；程序以 `.pyc` 交付 | 重装、卸载都保留 `<安装目录>\data` |
-| `班级作业板-更新包-v1.2.0-win64.exe` | **更新包**：只替换已安装版本的程序文件 | 同上 | 永不修改、覆盖或删除 `data` |
-| `班级作业板-v1.2.0-win64-无源码.zip` | **便携无源码包**：完整解压即用，不写注册表 | 不含 `.py` 应用源码和安装器构建脚本 | 保存在解压目录的 `data` 文件夹 |
-| `班级作业板-便携升级包-v1.2.0-win64.zip` | **旧便携版就地升级包**：内含 `payload/`、`升级到1.2.0.bat`、`升级说明.txt`；已实测保留 `data`、删除旧源码/测试 | 不含应用源码（payload 为 `.pyc` 程序文件与运行期助手） | 不复制、不覆盖、不删除旧目录 `data` |
-| `class-homework-board-v1.2.0-src.zip` | **源码 ZIP**：源码、测试、`scripts/installer/` 安装器构建脚本等 | 含完整源码 | 不含数据 |
-| `class-homework-board-v1.2.0.bundle` | **git bundle**：完整源码与版本历史 | 含完整源码 | 不含数据 |
+| `班级作业板-Setup-v1.3.0-win64.exe` | **完整安装包**（NSIS，按用户安装，不需要管理员权限） | 不含 `.py` 应用源码和安装器构建脚本；程序以 `.pyc` 交付 | 重装、卸载都保留 `<安装目录>\data` |
+| `班级作业板-更新包-v1.3.0-win64.exe` | **更新包**：只替换已安装版本的程序文件 | 同上 | 永不修改、覆盖或删除 `data` |
+| `班级作业板-v1.3.0-win64-无源码.zip` | **便携无源码包**：完整解压即用，不写注册表 | 不含 `.py` 应用源码和安装器构建脚本 | 保存在解压目录的 `data` 文件夹 |
+| `班级作业板-便携升级包-v1.3.0-win64.zip` | **旧便携版就地升级包**：内含 `payload/`、`升级到1.3.0.bat`、`升级说明.txt`；保留 `data`、删除旧源码/测试 | 不含应用源码（payload 为 `.pyc` 程序文件与运行期助手） | 不复制、不覆盖、不删除旧目录 `data` |
+| `class-homework-board-v1.3.0-src.zip` | **源码 ZIP**：源码、测试、`scripts/installer/` 安装器构建脚本、`cloudflare-parent/` 家长页服务端源码等 | 含完整源码 | 不含数据 |
+| `class-homework-board-v1.3.0.bundle` | **git bundle**：完整源码与版本历史 | 含完整源码 | 不含数据 |
 | `SHA256SUMS.txt` | 交付物校验和清单 | — | — |
 | `交付说明.md` | 交付清单、校验和使用说明 | — | — |
 
-> **源码发布状态**：源码随交付的源码包 / git bundle 提供，并发布于 GitHub 仓库 <https://github.com/GOhaochen/class-homework-board>；v1.2.0 Release 页为 <https://github.com/GOhaochen/class-homework-board/releases/tag/v1.2.0>。
+> **源码发布状态**：源码随交付的源码包 / git bundle 提供，并发布于 GitHub 仓库 <https://github.com/GOhaochen/class-homework-board>；v1.3.0 Release 页为 <https://github.com/GOhaochen/class-homework-board/releases/tag/v1.3.0>。家长只读作业页的 Cloudflare 服务端（Pages Functions）、家长 H5 与同步客户端全部开源（`cloudflare-parent/`），源码包与 bundle 均包含；**不包含**任何真实令牌、`.dev.vars`、`.wrangler`、`parent-sync.json`、OAuth 配置或本地工具。
 >
-> 便携版升级：旧版是 1.1.0、1.0.0 或其他便携包时，**首选 `班级作业板-便携升级包-v1.2.0-win64.zip`**：先关闭旧程序，把它解压到新空文件夹，运行 `升级到1.2.0.bat` 并指向旧版目录（或把旧文件夹拖进窗口）；脚本会只替换程序文件、删除旧源码/测试，**不会复制、覆盖或删除 `data`**。也可以改为解压新的 `班级作业板-v1.2.0-win64-无源码.zip`，再把旧 `data` 复制进新目录。
+> 便携版升级：旧版是 1.2.0、1.1.0、1.0.0 或其他便携包时，**首选 `班级作业板-便携升级包-v1.3.0-win64.zip`**：先关闭旧程序，把它解压到新空文件夹，运行 `升级到1.3.0.bat` 并指向旧版目录（或把旧文件夹拖进窗口）；脚本会只替换程序文件、删除旧源码/测试，**不会复制、覆盖或删除 `data`**。也可以改为解压新的 `班级作业板-v1.3.0-win64-无源码.zip`，再把旧 `data` 复制进新目录。
 >
-> 便携升级包、安装包和更新包都不包含应用源码；需要源码请使用 `class-homework-board-v1.2.0-src.zip` 或 `class-homework-board-v1.2.0.bundle`。
+> 便携升级包、安装包和更新包都不包含应用源码；需要源码请使用 `class-homework-board-v1.3.0-src.zip` 或 `class-homework-board-v1.3.0.bundle`。
 
 ### 完整安装包（Setup）
 
-1. 双击 `班级作业板-Setup-v1.2.0-win64.exe`。
+1. 双击 `班级作业板-Setup-v1.3.0-win64.exe`。
 2. 按向导选择安装目录：默认 `%LOCALAPPDATA%\Programs\ClassHomeworkBoard`（按当前用户安装，不需要管理员权限）。**选择路径后安装器会自动补全软件文件夹**：例如选 `C:\Program Files` 会变成 `C:\Program Files\ClassHomeworkBoard`；已含 `\ClassHomeworkBoard` 或 `\班级作业板` 不重复追加；盘符、根目录、UNC 与尾斜杠都会处理；默认旧目录不变。安装到 `C:\Program Files` 等受保护目录需以管理员身份运行安装包（更新包不涉及）。
 3. 可选择是否创建**桌面快捷方式**、是否**开机自动启动**（以后都可在软件设置里更改）。
 4. 安装完成后会创建开始菜单文件夹（班级作业板、普通窗口模式、教师快速上手、卸载），并启动软件。
@@ -198,22 +222,22 @@
 
 ### 无源码便携包
 
-1. 把 `班级作业板-v1.2.0-win64-无源码.zip` **完整解压**到一个可写的位置（例如桌面或 D 盘）。
+1. 把 `班级作业板-v1.3.0-win64-无源码.zip` **完整解压**到一个可写的位置（例如桌面或 D 盘）。
 2. 双击 `班级作业板.exe`；备选 `启动班级作业板.bat`。
 3. 数据默认保存在解压目录的 `data` 文件夹；如果该目录不可写，会自动改用 `%LOCALAPPDATA%\ClassHomeworkBoard`。
 4. 便携包没有卸载程序；退出软件后删除整个文件夹即可（`data` 也在其中，请先备份）。
 5. 启动器、开机自启和批处理脚本都已支持 `app.pyc`（无源码构建）。首次启动若出现“Windows 已保护你的电脑”，请点“更多信息 → 仍要运行”。
 
-### 从 1.1.0 / 1.0.0 升级
+### 从 1.2.0 / 1.1.0 / 1.0.0 升级
 
-- 1.2.0 不改变数据库结构（仍为 `user_version = 3`）；旧作业、附件、预设、倒计日、设置全部保留。`default_due_time` 未设置时默认 07:50；`onboarding_seen` 未设置时保持 false（首次打开会显示引导）。
-- 1.0.0 → 1.2.0：数据库会在首次启动时自动迁移，为 `assignments` 增加 `due_time` 与 `locked` 列并把 `PRAGMA user_version` 设为 3；旧作业、附件、预设、倒计日全部保留。
-- 1.1.0 → 1.2.0：直接用更新包或 `班级作业板-便携升级包-v1.2.0-win64.zip`；设置、数据、端口与 `data` 保留。
+- **1.2.0 → 1.3.0**：数据库结构不变（仍为 `user_version = 3`）；作业、附件、预设、倒计日、设置全部保留。安装版运行更新包，便携版用 `班级作业板-便携升级包-v1.3.0-win64.zip` 或新版便携包并保留 `data`。
+- **家长页配置迁移**：若旧程序目录或 `data` 中存在独立同步配置 `parent-sync.json`，v1.3.0 启动时会自动导入 URL 与推送令牌，但**不会自动启用**；请打开“设置 → 家长页”确认后打开开关并点“保存并同步”，并卸载旧版“每 2 分钟同步任务”避免重复推送。
+- 1.2.0 不改变数据库结构；1.0.0 → 1.2.0/1.3.0 会在首次启动时自动补齐 `due_time`、`locked` 列并设 `user_version = 3`；旧作业、附件、预设、倒计日全部保留。
 - 旧作业没有截止时间，升级后仍显示原截止日期（不显示时间）；编辑时可补填截止时间。
 - 旧的“发布人”设置 `uploader_name` 会在读取设置时自动丢弃；数据库中的旧 `author` 列仅作兼容保留（默认 `老师`），界面和 API 不再展示或接受发布人。
 - 旧版保存的半高或超大宽度会在启动时自动改为“右半边全高贴底”，dock 回到屏幕底部。
-- 便携版迁移数据最简单的办法：退出软件 → 把旧目录的 `data` 整个复制到新解压的 1.2.0 目录 → 启动。
-- 旧便携版升级首选 `班级作业板-便携升级包-v1.2.0-win64.zip`：它会就地替换程序文件、清理旧版源码/测试，保留 `data`；已在发布前做过就地升级验证。
+- 便携版迁移数据最简单的办法：退出软件 → 把旧目录的 `data` 整个复制到新解压的 1.3.0 目录 → 启动。
+- 旧便携版升级首选 `班级作业板-便携升级包-v1.3.0-win64.zip`：就地替换程序文件、清理旧版源码/测试，保留 `data`。
 
 ### 发布包里有什么（无源码运行目录）
 
@@ -235,13 +259,13 @@
 └─ 交付说明.md / SHA256SUMS.txt（位于交付压缩包/发布目录；源码包中另有 requirements.txt、pytest.ini、tests/）
 ```
 
-源码包（`class-homework-board-v1.2.0-src.zip` / `class-homework-board-v1.2.0.bundle`）额外包含 `app.py`、`homework_board/*.py`、`tests/`、`scripts/installer/`（`full.nsi`、`update.nsi`、`portable-update.bat`、构建说明）和 `scripts/stop_running_app.ps1`；无源码包、便携升级包不包含这些构建脚本和测试。
+源码包（`class-homework-board-v1.3.0-src.zip` / `class-homework-board-v1.3.0.bundle`）额外包含 `app.py`、`homework_board/*.py`、`tests/`、`scripts/installer/`（`full.nsi`、`update.nsi`、`portable-update.bat`、构建说明）、`scripts/stop_running_app.ps1` 与 `cloudflare-parent/`（家长页 Cloudflare 服务端、H5、独立同步客户端；均开源，排除 `.dev.vars`/本地工具/令牌配置）；无源码包、便携升级包不包含这些构建脚本和测试。
 
 ## 快速开始（Windows 10 22H2）
 
 1. 选择一种安装方式：
-   - **安装版**：运行 `班级作业板-Setup-v1.2.0-win64.exe`（按用户安装，不需要管理员权限）。
-   - **便携版**：把 `班级作业板-v1.2.0-win64-无源码.zip` 完整解压到可写位置，双击 `班级作业板.exe`。
+   - **安装版**：运行 `班级作业板-Setup-v1.3.0-win64.exe`（按用户安装，不需要管理员权限）。
+   - **便携版**：把 `班级作业板-v1.3.0-win64-无源码.zip` 完整解压到可写位置，双击 `班级作业板.exe`。
    - 不要只把启动文件复制出来；`runtime/`、`assets/`、`homework_board/` 等需要在同一目录。
 2. 启动后，桌面右侧会出现透明背景的便签小窗（4K 300% 下约 620×656，1080p 下约 620×1016），宽度最多半屏、高度贴到屏幕底部。100% 字号下首屏完整显示约 8 张紧凑卡片，底部是一条贴屏幕底的工具条。
 3. 第一次打开时，如果 Windows 防火墙弹出提示，请允许访问（至少允许专用网络）；也可稍后在“设置 → 网络与数据 → 允许手机访问（修复防火墙）”处理。
@@ -799,7 +823,7 @@ runtime/                        发布版专用（不替代源码开发环境）
 
 ### 再次打包
 
-- **Windows 启动器**：`scripts/build_launcher.sh`（需要 Go；资源文件 `rsrc_windows_amd64.syso` 已包含图标、PerMonitorV2 manifest 与 1.2.0 版本信息）。
+- **Windows 启动器**：`scripts/build_launcher.sh`（需要 Go；资源文件 `rsrc_windows_amd64.syso` 已包含图标、PerMonitorV2 manifest 与 1.3.0 版本信息）。
 - **便携运行时**：按依赖清单准备 Python 3.12.10 embeddable 并安装到 `runtime/`。发布时删除 `runtime` 中所有 `__pycache__` 目录和临时 `*.pyc`（不影响运行，只减小体积）。
 - **无源码构建**：把 `app.py` 与 `homework_board/*.py` 编译为 `.pyc`（`compileall -b`），删除 `.py` 与 `tests/`、`scripts/installer/`、`scripts/stop_running_app.ps1`；启动器、批处理与开机自启都优先/回退支持 `app.pyc`。`.pyc` 可反编译，不是加密。
 - **安装包 / 更新包**：使用 `scripts/installer/full.nsi` 与 `update.nsi`，由 NSIS 生成到 `dist/`；具体命令和 payload 目录约定见 [scripts/installer/README.md](scripts/installer/README.md)。完整安装包写入默认安装目录与当前用户开始菜单/桌面快捷方式；更新包只替换程序文件。两者都不会复制或删除 `data`。
@@ -816,6 +840,6 @@ runtime/                        发布版专用（不替代源码开发环境）
 你可以按照许可证自由使用、研究、分享和改进本软件；分发修改版本时请遵守 GPLv3。
 完整许可证见 [LICENSE](LICENSE)，或在软件内打开“设置 → 关于 → 查看完整许可证”。
 
-**源码可用性**：对应源码随 `class-homework-board-v1.2.0-src.zip` / `class-homework-board-v1.2.0.bundle` 提供（含 `app.py`、`homework_board/`、`tests/`、`scripts/installer/` 等），并发布于 <https://github.com/GOhaochen/class-homework-board>（Release：<https://github.com/GOhaochen/class-homework-board/releases/tag/v1.2.0>）。无源码运行包中的 `.pyc` 只是编译字节码，不构成加密；接收者在 GPLv3 下仍享有获取对应源码的权利。分发本软件或其修改版本时，请随附 LICENSE、THIRD_PARTY_NOTICES.md、本说明以及源码获取方式。
+**源码可用性**：对应源码随 `class-homework-board-v1.3.0-src.zip` / `class-homework-board-v1.3.0.bundle` 提供（含 `app.py`、`homework_board/`、`tests/`、`scripts/installer/`、`cloudflare-parent/` 等），并发布于 <https://github.com/GOhaochen/class-homework-board>（Release：<https://github.com/GOhaochen/class-homework-board/releases/tag/v1.3.0>）。无源码运行包中的 `.pyc` 只是编译字节码，不构成加密；接收者在 GPLv3 下仍享有获取对应源码的权利。分发本软件或其修改版本时，请随附 LICENSE、THIRD_PARTY_NOTICES.md、本说明以及源码获取方式。
 
 第三方组件的版权和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
