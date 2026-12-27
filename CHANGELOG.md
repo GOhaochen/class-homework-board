@@ -1,5 +1,14 @@
 # 更新记录
 
+## 未发布 — 家长只读作业页（Cloudflare Pages）
+
+- 新增可选组件 `cloudflare-parent/`：一个班的家长只读作业页，部署于 <https://homework.fire-tnt.cn/>（Cloudflare Pages + Pages Functions + KV，免备案）。
+- 家长端 H5：待完成/已截止分组、截止时间标签、科目颜色/层级、正文换行、图片网格与大图预览（左右切换/键盘/滑动）、60 秒自动刷新、断网缓存提示、链接失效提示、移动端/桌面端适配；根路径跳转到本班令牌链接。
+- 服务端：`POST /api/push` 接收学校端只读快照与压缩图片（独立 `PUSH_TOKEN`；请求体 ≤25MB、单图 ≤3MB、最多 60 图）；`GET /api/parent/<CLASS_TOKEN>` 与图片接口只读校验；`DELETE /api/push` 清空快照；健康检查；CSP / noindex / no-referrer / no-store 等安全头。
+- 学校端同步：`cloudflare-parent/scripts/sync_parent.py` 读取现有 SQLite 与上传目录，图片自动压缩为 JPEG，内容未变化跳过，每 4 小时或 `--force` 重推；配套 Windows 手动/后台/每 2 分钟计划任务/配置批处理，以及 `dist/家长页同步/` 配置包。
+- 测试：`cloudflare-parent/tests/test_sync_parent.py` 6 passed；本地 Pages dev 与生产域名端到端验证（推送、家长 API、图片、HTTPS、空状态、无效链接、断网缓存、图片灯箱）；生产部署完成并绑定 `homework.fire-tnt.cn`。
+- 说明：不启用同步时软件仍完全本地运行；启用后只上传只读作业快照与压缩图片，不上传学生/家长个人信息、原始附件、设置与日志。该组件不改变本地 Flask/SQLite 主流程，也不包含个人微信自动推送。
+
 ## 1.2.0 — 2026-12-26
 
 > 版本 **1.2.0**：稳定性修复（DWM 透明启动、置顶、模式切换自动重启、到期自动刷新、触控悬停、日期/时间校验）+ 大屏/触控体验（等大顶栏、托盘、引导滑动、版本隐藏、1.2.0 打包、锁定移入编辑窗、安装路径自动补全、紧凑二维码恢复、设置文案正式化、普通窗口按钮）+ 新功能（设置重看引导、导出 PNG、内联图片、历史时间轴、默认截止时间、2027 节假日、动效、快捷日期/时间）。

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BD1BWG
+# Cloudflare Pages project for the read-only parent homework portal.
+# Deploy from this directory with Wrangler 4:
+#   wrangler pages deploy --project-name class-homework-parent
+# Secrets (CLASS_TOKEN, PUSH_TOKEN) are stored in the Pages project, not here.
+
+name = "class-homework-parent"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "public"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "f75ec208c39b4a0298334a8fb2d71c79"

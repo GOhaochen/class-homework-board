@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#173f36">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>班级作业板 · 家长查看</title>
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="stylesheet" href="/parent.css">
+</head>
+<body>
+  <div class="app">
+    <header class="hero">
+      <div class="hero-top">
+        <span class="brand"><img src="/icon.png" alt="" width="28" height="28"><span>班级作业板 · 家长查看</span></span>
+        <button class="refresh-btn" id="refreshBtn" type="button" aria-label="刷新作业">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.7-3.5L3 10M4 13a8 8 0 0 0 14.7 3.5L21 14"/><path d="M3 5v5h5M21 19v-5h-5"/></svg>
+          <span>刷新</span>
+        </button>
+      </div>
+      <div class="hero-main">
+        <p class="hero-kicker">今日作业</p>
+        <h1 id="className">班级作业板</h1>
+        <p class="hero-date" id="heroDate">正在读取日期…</p>
+      </div>
+      <div class="hero-stats">
+        <span class="stat"><strong id="activeCount">0</strong> 项待完成</span>
+        <span class="stat-sep" aria-hidden="true">·</span>
+        <span class="stat"><strong id="historyCount">0</strong> 项已截止</span>
+        <span class="sync-chip" id="syncChip"><span class="sync-dot" aria-hidden="true"></span><span id="syncText">正在同步…</span></span>
+      </div>
+      <div class="hero-glow" aria-hidden="true"></div>
+    </header>
+
+    <div class="notice" id="notice" role="status" hidden></div>
+
+    <main id="main" aria-live="polite">
+      <section class="state-card" id="loadingSection" aria-label="加载中">
+        <span class="spinner" aria-hidden="true"></span>
+        <strong>正在读取作业…</strong>
+        <p>请稍候，作业会很快显示。</p>
+      </section>
+
+      <section class="state-card error-state" id="errorSection" hidden>
+        <span class="state-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 4l9 16H3Z"/><path d="M12 10v4M12 17h.01"/></svg>
+        </span>
+        <strong id="errorTitle">暂时无法读取作业</strong>
+        <p id="errorMessage">请检查网络后重试。</p>
+        <button class="btn" id="retryBtn" type="button">重新加载</button>
+      </section>
+
+      <section class="section" id="activeSection" hidden>
+        <div class="section-head">
+          <div>
+            <h2>待完成</h2>
+            <p>按截止时间从近到远排列</p>
+          </div>
+          <span class="count-badge" id="activeBadge">0</span>
+        </div>
+        <div class="cards" id="activeList"></div>
+      </section>
+
+      <section class="empty-strip" id="activeEmpty" hidden>
+        <span class="empty-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
+        </span>
+        <div>
+          <strong>目前没有待完成作业</strong>
+          <p>已截止的作业可在下方查看。</p>
+        </div>
+      </section>
+
+      <section class="section history-section" id="historySection" hidden>
+        <div class="section-head">
+          <div>
+            <h2>已截止</h2>
+            <p>按截止时间从近到远排列</p>
+          </div>
+          <span class="count-badge count-muted" id="historyBadge">0</span>
+        </div>
+        <div class="cards" id="historyList"></div>
+      </section>
+
+      <section class="state-card empty-state" id="emptySection" hidden>
+        <span class="state-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
+        </span>
+        <strong id="emptyTitle">老师还没有同步作业</strong>
+        <p id="emptyMessage">同步后这里会自动显示；页面会定时刷新，也可以点右上角“刷新”。</p>
+        <button class="btn btn-ghost" id="emptyRetryBtn" type="button">再试一次</button>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>仅查看 · 作业由班级作业板同步 · 不展示学生个人信息</p>
+      <p class="footer-sync" id="footerSync"></p>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="查看作业图片">
+    <div class="lightbox-backdrop" data-lightbox-close="1"></div>
+    <div class="lightbox-panel">
+      <div class="lightbox-bar">
+        <span class="lightbox-caption" id="lightboxCaption"></span>
+        <button class="lightbox-close" id="lightboxClose" type="button" aria-label="关闭图片预览">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="lightbox-stage">
+        <button class="lightbox-nav prev" id="lightboxPrev" type="button" aria-label="上一张">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <img id="lightboxImage" alt="">
+        <button class="lightbox-nav next" id="lightboxNext" type="button" aria-label="下一张">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+      <p class="lightbox-hint" id="lightboxHint">左右滑动或点击两侧箭头切换</p>
+    </div>
+  </div>
+
+  <script src="/parent.js"></script>
+</body>
+</html>

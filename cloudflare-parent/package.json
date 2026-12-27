@@ -1,0 +1,14 @@
+{
+  "name": "class-homework-parent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Read-only parent homework portal for 班级作业板 (Cloudflare Pages + Pages Functions + KV)",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "wrangler pages dev --ip 127.0.0.1 --port 8788",
+    "deploy": "wrangler pages deploy --project-name class-homework-parent"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}
