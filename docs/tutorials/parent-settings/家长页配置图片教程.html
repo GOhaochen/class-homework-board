@@ -1,0 +1,76 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>家长页配置图片教程 · 班级作业板 v1.3.0</title><style>
+@page { size: A4; margin: 14mm 12mm 15mm; }
+* { box-sizing: border-box; }
+body { font-family: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; color:#24322d; background:#fbf7ef; margin:0; padding:32px 36px; font-size:14px; line-height:1.7; }
+h1 { font-size:30px; color:#173f36; margin:0 0 8px; letter-spacing:.02em; }
+h2 { font-size:20px; color:#173f36; margin:30px 0 10px; padding-bottom:6px; border-bottom:2px solid #e7dcc8; break-after: avoid; }
+h3 { font-size:16px; color:#2c5148; margin:20px 0 8px; }
+p { margin:9px 0; }
+a { color:#1d6b5a; text-decoration:none; border-bottom:1px solid #bcd8cf; }
+code { font-family:"DejaVu Sans Mono","Consolas",monospace; background:#eef5f1; color:#175142; padding:2px 6px; border-radius:5px; font-size:.9em; }
+pre { background:#173f36; color:#f9f5eb; padding:12px 14px; border-radius:10px; overflow:hidden; white-space:pre-wrap; word-break:break-all; }
+blockquote { margin:12px 0; padding:10px 14px; background:#f3f8f5; border-left:4px solid #4c8a79; border-radius:0 10px 10px 0; color:#334842; font-size:13.5px; }
+blockquote p { margin:0; }
+table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13px; background:#fffdf8; break-inside:avoid; }
+th,td { border:1px solid #e3d8c4; padding:7px 9px; vertical-align:top; text-align:left; }
+th:first-child, td:first-child { width:20%; }
+th:nth-child(2), td:nth-child(2) { width:15%; }
+th { background:#eef5f1; color:#173f36; font-weight:700; }
+figure { margin:16px auto 10px; text-align:center; break-inside:avoid; }
+figure img { max-width:100%; height:auto; border-radius:12px; border:1px solid #e3d8c4; box-shadow:0 6px 22px rgba(50,60,50,.10); }
+figcaption { margin-top:6px; color:#7b877f; font-size:12px; }
+ul { margin:8px 0; padding-left:22px; }
+li { margin:4px 0; }
+hr { border:0; border-top:1px solid #e3d8c4; margin:26px 0 14px; }
+strong { color:#173f36; }
+.tutorial-meta { color:#7b877f; font-size:12px; margin:0 0 14px; }
+@media print {
+  body { background:#fff; padding:0; font-size:12.5px; }
+  h1 { font-size:24px; } h2 { font-size:17px; margin-top:20px; }
+  figure img { max-height: 190mm; width:auto; max-width:100%; }
+  h2, h3 { break-after: avoid; }
+  figure, table, blockquote { break-inside: avoid; }
+  table { font-size:11.5px; } blockquote { font-size:12px; }
+}
+</style></head><body><h1>家长页配置图片教程（v1.3.0）</h1>
+<blockquote>3 分钟完成：升级到 v1.3.0 → 设置 → 家长页 → 粘贴推送令牌 → 保存并同步 → 把链接发家长群。</blockquote>
+
+<blockquote>本教程使用示例班级“高二（3）班”和示例作业；不包含任何真实推送令牌。</blockquote>
+<h2>先看重点：你需要输入什么？</h2>
+<table><thead><tr><th>项目</th><th>是否需要填写</th><th>填什么 / 说明</th></tr></thead><tbody><tr><td><strong>家长页地址</strong></td><td>默认已填好</td><td><code>https://homework.fire-tnt.cn</code>（不用改；留空保存会恢复默认）</td></tr><tr><td><strong>推送令牌 <code>PUSH_TOKEN</code></strong></td><td><strong>需要粘贴一次</strong></td><td>由管理员单独提供（见私密令牌卡）；输入时显示为圆点；保存后输入框会自动清空，只显示“已配置”</td></tr><tr><td>启用家长页同步开关</td><td>可不手动开</td><td>点“保存并同步”会自动开启；也可在已配置令牌后手动打开</td></tr><tr><td><code>CLASS_TOKEN</code> 班级令牌</td><td><strong>不需要输入</strong></td><td>已包含在家长页链接里；点“复制链接”复制根链接即可</td></tr><tr><td>账号密码 / Cloudflare API Token / KV ID</td><td><strong>不需要输入</strong></td><td>这些只属于部署者；不要填进软件</td></tr></tbody></table>
+<blockquote>如果“推送令牌”下方已经显示 <strong>“已配置推送令牌（不会回显）”</strong>：说明之前保存过，或从旧版 <code>parent-sync.json</code> 自动导入；此时可以留空，直接打开开关或点“保存并同步”。</blockquote>
+<h2>开始前</h2>
+<p>1. 确认软件已升级到 <strong>v1.3.0</strong>（安装版运行 <code>班级作业板-更新包-v1.3.0-win64.exe</code>；便携版用便携升级包或新版便携包并保留 <code>data</code>）。<br>2. 学校电脑能正常上网。<br>3. 如果之前装过旧版“每 2 分钟同步任务”，建议在旧程序目录运行 <code>卸载同步任务.bat</code>，避免重复推送。<br>4. 当前家长页是空的（显示“老师还没有同步作业”）是正常的：完成下面首次同步后会显示真实作业。</p>
+<h2>第 1 步：打开“设置”</h2>
+<p>在班级作业板右上角点击 <strong>设置</strong>（齿轮/滑杆图标）。</p>
+<figure><img src="images/step1-open-settings.png" alt="第 1 步：打开设置"><figcaption>第 1 步：打开设置</figcaption></figure>
+<blockquote>图中 ① 是设置入口；普通窗口/桌面便签右上角都有。</blockquote>
+<h2>第 2 步：进入“家长页”，确认地址</h2>
+<p>在设置左侧点击 <strong>家长页</strong>；确认“家长页地址”为默认的 <code>https://homework.fire-tnt.cn</code>。  <br>启用开关先不用管：下一步点“保存并同步”会自动打开。</p>
+<figure><img src="images/step2-choose-parent.png" alt="第 2 步：选择家长页"><figcaption>第 2 步：选择家长页</figcaption></figure>
+<blockquote>① 点左侧“家长页”；② 确认地址默认；③ 开关可先不动。</blockquote>
+<h2>第 3 步：粘贴推送令牌</h2>
+<p>把管理员给你的 <strong><code>PUSH_TOKEN</code></strong> 粘贴到“推送令牌”输入框（输入后显示为圆点，属正常）。  <br>不要发到家长群、不要截图外传；如需核对，可点右侧“显示”，核对完再点“隐藏”。</p>
+<figure><img src="images/step3-paste-token.png" alt="第 3 步：粘贴推送令牌"><figcaption>第 3 步：粘贴推送令牌</figcaption></figure>
+<blockquote>① 在“推送令牌”框粘贴 <code>PUSH_TOKEN</code>；② 点“保存并同步”。</blockquote>
+<h2>第 4 步：保存并同步，等待成功</h2>
+<p>点击 <strong>保存并同步</strong>。按钮会短暂显示“正在保存/正在同步”；随后状态区出现 <strong>同步成功</strong>，并显示最后同步时间、作业数量和图片数量。  <br>保存成功后令牌输入框会自动清空，改为“已配置，留空表示不修改”，这是正常的。</p>
+<figure><img src="images/step4-save-sync.png" alt="第 4 步：保存并同步"><figcaption>第 4 步：保存并同步</figcaption></figure>
+<blockquote>① 状态区显示同步成功、时间、作业与图片数；② 复制链接；③ 打开家长页预览。</blockquote>
+<ul><li>如果显示 <strong>“内容未变化，已跳过同步”</strong>：表示云端已经是最新，不是失败。</li><li>如果显示 <strong>失败</strong>：看状态区的错误信息，常见原因是令牌复制不完整、网络不通或地址写错；重新粘贴令牌再点“保存并同步”。</li></ul>
+<h2>第 5 步：把家长链接发到家长群</h2>
+<p>点 <strong>复制链接</strong>（或在浏览器打开）复制：</p>
+<p><strong>https://homework.fire-tnt.cn/</strong></p>
+<p>把根链接发到家长微信群并置顶即可；根路径会自动跳转到本班链接。家长不需要安装 App。</p>
+<figure><img src="images/step5-parent-view.png" alt="第 5 步：家长端看到的效果"><figcaption>第 5 步：家长端看到的效果</figcaption></figure>
+<blockquote>① 待完成作业；② 只显示未截止作业；③ 页脚提示仅查看、不展示学生个人信息。</blockquote>
+<p>家长端说明：</p>
+<ul><li>只显示<strong>未截止</strong>作业；已截止作业留在老师本地，不上传、不显示；到截止时刻会自动从家长页隐藏。</li><li>无截止日期的作业保留；只有日期没有具体时间的作业保留到当天结束。</li><li>每 60 秒自动刷新；断网时可显示上次缓存；家长不会收到微信自动消息，请用置顶链接。</li><li>学校电脑 20:30 关机后，家长仍可查看最后一次成功同步的快照；次日开机自动继续。</li><li>一个班一条共享只读链接；不要公开转发。</li></ul>
+<h2>后续自动同步与状态</h2>
+<ul><li><strong>自动同步</strong>：启用后启动时立即同步一次；运行期间约每 60 秒检查；作业新增/修改/删除/锁定/解锁后约 1.5 秒防抖推送；内容未变且 4 小时内已同步则跳过；失败在下一轮自动重试。</li><li><strong>立即同步</strong>：想立刻推送时点“立即同步”（内容未变时会提示已跳过；这是正常的）。</li><li><strong>关闭同步</strong>：关闭“启用家长页同步”开关即可；不会再上传。</li><li><strong>查看状态</strong>：设置 → 家长页的“同步状态”会显示最后同步时间、成功/失败原因与作业/图片数量。</li></ul>
+<h2>常见问题</h2>
+<table><thead><tr><th>现象</th><th>处理</th></tr></thead><tbody><tr><td>提示“请先填写并保存推送令牌”</td><td>在第 3 步粘贴 <code>PUSH_TOKEN</code>；若已配置仍提示，点“保存并同步”重新保存一次</td></tr><tr><td>状态显示“同步失败 / 401 / 令牌无效”</td><td>令牌不完整或已更换；重新粘贴正确的 <code>PUSH_TOKEN</code> 再点“保存并同步”</td></tr><tr><td>状态显示“同步失败 / 无法连接”</td><td>检查学校电脑网络，确认家长页地址未被改错；稍后点“立即同步”重试</td></tr><tr><td>提示“内容未变化，已跳过同步”</td><td>正常：云端已是最新；有作业变化后会自动推送</td></tr><tr><td>家长打开显示“老师还没有同步作业”</td><td>还没有成功同步；回到设置点“立即同步”，或检查状态区</td></tr><tr><td>家长打开显示“链接无效或已更新”</td><td>家长链接已更换；在设置里点“复制链接”重新发最新根链接</td></tr><tr><td>家长页看不到已截止作业</td><td>设计如此：已截止作业不在家长端显示；老师本地仍可查看/导出</td></tr><tr><td>升级后令牌已存在</td><td>旧版 <code>parent-sync.json</code> 会自动导入地址与令牌（不会自动启用）；打开开关或点“保存并同步”即可</td></tr><tr><td>想更换令牌/链接</td><td>更换令牌：在设置里输入新令牌并保存；家长链接外泄：由管理员在 Cloudflare Pages 更换 <code>CLASS_TOKEN</code> 后重新分享</td></tr></tbody></table>
+<h2>安全提醒</h2>
+<ul><li><strong><code>PUSH_TOKEN</code> 只保存在学校电脑</strong>（<code>data/settings.json</code>），不会上传到家长页；界面只写不回显、不写入日志；不要发到家长群、不要提交 Git、不要截图公开。</li><li>家长页只上传<strong>未截止作业</strong>的标题/正文/科目/截止时间与压缩图片；不上传学生姓名、家长手机号、原始附件、设置与日志。</li><li>公开仓库、安装包、源码包、文档与截图不含任何真实令牌、账号或 Cloudflare 凭证。</li><li>家长页服务端、H5 与同步客户端全部开源（<code>cloudflare-parent/</code>，GPL-3.0-or-later）；部署/自托管见仓库 <code>cloudflare-parent/README.md</code>。</li></ul>
+<hr>
+<p>班级作业板 v1.3.0 · 家长页配置图片教程 · 示例数据仅用于演示</p></body></html>

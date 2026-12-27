@@ -177,6 +177,7 @@
 - **只读、不展示学生个人信息**：仅同步班级名、未截止作业的标题/正文/科目/层级/截止时间/锁定状态与压缩图片；不上传学生姓名、家长手机号、原始附件、设置与日志。
 - **令牌脱敏**：推送令牌只存本机，界面只写不回显；API、日志、错误消息、公开仓库与发布包都不含令牌；状态区如出现异常文本会替换为 `***`。
 - **服务端与客户端全部开源**：Cloudflare Pages Functions、家长 H5、独立同步客户端、本地软件源码均在仓库；源码包/git bundle 包含 `cloudflare-parent/`，但不含 `.dev.vars`、`.wrangler`、本地工具或令牌配置。部署与自托管说明见 [cloudflare-parent/README.md](cloudflare-parent/README.md)。
+- **图文步骤**：[家长页配置图片教程（PDF）](docs/tutorials/parent-settings/家长页配置图片教程.pdf) · [长图版](docs/tutorials/parent-settings/家长页配置图片教程.png)
 
 > 该功能为可选组件，不影响原有本地功能；不配置同步时软件仍完全本地运行。
 
