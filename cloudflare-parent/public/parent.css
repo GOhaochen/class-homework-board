@@ -498,6 +498,42 @@ button { font-family: inherit; }
 .footer p { margin: 0; }
 .footer-sync { margin-top: 2px !important; }
 
+/* 品牌署名：与只读说明分层，居中排列，移动端不溢出 */
+.footer-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(160, 140, 105, .16);
+  color: var(--muted);
+  font-size: .7rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  line-height: 1;
+}
+
+.footer-brand-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 5px;
+  border-radius: 8px;
+  transition: background-color .16s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.footer-brand-link:hover { background: rgba(29, 78, 66, .07); }
+.footer-brand-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.footer-brand-link img {
+  display: block;
+  width: auto;
+  height: 20px;
+  max-width: min(100%, 8.5rem);
+}
+
 /* ---------- Lightbox ---------- */
 .lightbox {
   position: fixed;

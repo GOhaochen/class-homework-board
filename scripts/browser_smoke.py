@@ -75,13 +75,15 @@ class ParentPushMock:
 
     It records every ``POST /api/push`` request (headers + JSON body) so the
     smoke test can verify the auth header, custom User-Agent, expired-homework
-    filtering and that no token leaks into the payload or UI.  It never talks
-    to the real production portal.
+    filtering and that no token leaks into the payload or UI.  It supports
+    both full snapshots and revision-based incremental pushes (v1.4.0).  It
+    never talks to the real production portal.
     """
 
     def __init__(self) -> None:
         self.requests: list[dict] = []
         self.lock = threading.Lock()
+        self.revision = 0
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -104,14 +106,67 @@ class ParentPushMock:
                 with mock.lock:
                     mock.requests.append(record)
                 if self.path == "/api/push":
-                    self._send(200, b'{"ok":true}', "application/json; charset=utf-8")
+                    try:
+                        payload = json.loads(raw.decode("utf-8")) if raw else {}
+                    except ValueError:
+                        payload = {}
+                    if payload.get("mode") == "incremental":
+                        with mock.lock:
+                            current = mock.revision
+                            base = payload.get("base_revision")
+                            if base != current:
+                                record["status"] = 409
+                                body = json.dumps(
+                                    {
+                                        "error": "revision_conflict",
+                                        "message": "云端快照已更新，请进行全量同步。",
+                                        "revision": current,
+                                    },
+                                    ensure_ascii=False,
+                                ).encode("utf-8")
+                                self._send(409, body, "application/json; charset=utf-8")
+                                return
+                            mock.revision = current + 1
+                            revision = mock.revision
+                        record["status"] = 200
+                        response = {
+                            "ok": True,
+                            "mode": "incremental",
+                            "revision": revision,
+                            "class_name": payload.get("class_name") or "班级作业板",
+                            "assignments": len(payload.get("order") or []),
+                            "images": len(payload.get("images") or {}),
+                        }
+                        self._send(
+                            200,
+                            json.dumps(response, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8",
+                        )
+                        return
+                    with mock.lock:
+                        mock.revision += 1
+                        revision = mock.revision
+                    record["status"] = 200
+                    response = {
+                        "ok": True,
+                        "mode": "full",
+                        "revision": revision,
+                        "class_name": payload.get("class_name") or "班级作业板",
+                        "assignments": len(payload.get("assignments") or []),
+                        "images": len(payload.get("images") or {}),
+                    }
+                    self._send(
+                        200,
+                        json.dumps(response, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8",
+                    )
                 else:
                     self._send(404, b'{"error":"not_found"}', "application/json; charset=utf-8")
 
             def do_GET(self) -> None:  # noqa: N802 - http.server API
                 body = (
                     "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
-                    "<title>家长页模拟</title><p>parent portal mock</p></html>"
+                    "<title>班级作业板模拟</title><p>parent portal mock</p></html>"
                 ).encode("utf-8")
                 self._send(200, body, "text/html; charset=utf-8")
 
@@ -162,10 +217,11 @@ def main() -> int:
             wait_for_health(port)
             base = f"http://127.0.0.1:{port}"
             board_meta = fetch_json(base + "/api/board")
-            assert board_meta["app"]["version"] == "1.3.0"
+            assert board_meta["app"]["version"] == "1.4.0"
             assert board_meta["default_due_time"] == "07:50"
             assert board_meta["settings"]["default_due_time"] == "07:50"
             past_day = (date.today() - timedelta(days=2)).isoformat()
+            future_day = (date.today() + timedelta(days=3)).isoformat()
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 desktop = browser.new_context(
@@ -263,12 +319,32 @@ def main() -> int:
                 assert page.locator(".assignment-card").filter(has_text="函数专题").count() == 1
                 page.locator(".nav-item[data-subject='all']").click()
 
-                # 3) Add a countdown.
+                # 3) Add a countdown: the date field is a text YYYY/MM/DD input
+                # (the old native date input showed YYYY/MM/日 in Chinese Windows).
                 page.locator("#countdownBtn").click()
                 page.locator("#countdownTitleInput").fill("期末考试")
-                page.locator("#countdownDateInput").fill("2026-12-28")
+                countdown_date = page.locator("#countdownDateInput")
+                assert countdown_date.get_attribute("type") == "text"
+                assert countdown_date.get_attribute("placeholder") == "YYYY/MM/DD"
+                countdown_date.fill("2026/13/40")
+                page.locator("#countdownSaveBtn").click()
+                page.wait_for_timeout(350)
+                assert page.locator("#countdownError").is_visible()
+                assert "YYYY/MM/DD" in page.locator("#countdownError").inner_text()
+                countdown_target = date.today() + timedelta(days=6)
+                countdown_label = (
+                    f"{countdown_target.year}/{countdown_target.month:02d}/"
+                    f"{countdown_target.day:02d}"
+                )
+                countdown_date.fill(countdown_label)
                 page.locator("#countdownSaveBtn").click()
                 page.locator(".countdown-card").filter(has_text="期末考试").first.wait_for()
+                countdowns_now = fetch_json(base + "/api/board")["countdowns"]
+                assert any(
+                    item["title"] == "期末考试"
+                    and item["target_date"] == countdown_target.isoformat()
+                    for item in countdowns_now
+                ), "倒计日应按 YYYY-MM-DD 保存"
                 page.locator("#countdownDialog [data-close-dialog]").first.click()
 
                 # 4) Settings: recommended font presets (90/100/115/130, no 145).
@@ -306,6 +382,28 @@ def main() -> int:
                 assert "08:30" in page.locator("#defaultDueTimeHint").inner_text()
                 page.locator('[data-settings-tab="network"]').click()
                 assert page.locator("#exportImageBtn").is_visible()
+                # Export directory: browser mode can type a path; saving it
+                # makes "导出作业图片" write directly to that folder.
+                assert page.locator("#exportChooseFolderBtn").is_disabled()
+                assert page.locator("#exportBrowserNote").is_visible()
+                export_dir = Path(tmp) / "export-check"
+                page.locator("#exportDirInput").fill(str(export_dir))
+                page.locator("#exportSaveDirBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#exportEffectivePath')?.textContent.includes('export-check')"
+                )
+                page.locator("#exportImageBtn").click()
+                page.wait_for_function(
+                    "document.querySelector('#toastStack')?.textContent.includes('已导出到')",
+                    timeout=25000,
+                )
+                exported_files = sorted(export_dir.glob("*.png"))
+                assert exported_files, "自定义导出路径应生成 PNG 文件"
+                assert exported_files[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+                page.locator("#exportResetDirBtn").click()
+                page.wait_for_function(
+                    "!document.querySelector('#exportEffectivePath')?.textContent.includes('export-check')"
+                )
                 page.locator('[data-settings-tab="display"]').click()
                 page.locator("#defaultDueTimeInput").fill("07:50")
                 page.locator("#saveDefaultDueTimeBtn").click()
@@ -313,7 +411,7 @@ def main() -> int:
                     "document.querySelector('#defaultDueTimeHint').textContent.includes('07:50')"
                 )
                 page.locator('[data-settings-tab="about"]').click()
-                assert page.locator("#aboutVersionInline").inner_text() == "1.3.0"
+                assert page.locator("#aboutVersionInline").inner_text() == "1.4.0"
                 page.locator("#settingsDialog [data-close-dialog]").first.click()
                 assert page.locator(".brand-version").count() == 0
                 assert page.locator("#historyBtn").is_visible()
@@ -347,8 +445,11 @@ def main() -> int:
                 page.locator(".assignment-card").filter(has_text="背诵单词").first.wait_for()
                 assert page.locator(".assignment-card").count() >= 3
 
-                # 6b) Ensure the note density check has at least 8 assignments,
-                # including a long title that must auto-shrink instead of ellipsis.
+                # 6b) Ensure the note density check has at least 8 *active*
+                # assignments, including a long title that must auto-shrink
+                # instead of ellipsis.  A second set of already-expired items
+                # verifies they are hidden from the board and only live in
+                # History.
                 seed_titles = [
                     "寒假阅读清单（推荐书目与读后感要求）",
                     "密度测试 2",
@@ -361,6 +462,29 @@ def main() -> int:
                         "title": title,
                         "scope": "all",
                         "content": "用于验证便签一次完整显示 8 张卡片。",
+                        "due_date": future_day,
+                        "due_time": "07:50",
+                    }).encode("utf-8")
+                    request = urllib.request.Request(
+                        base + "/api/assignments",
+                        data=seed,
+                        headers={"Content-Type": "application/json", "X-Homework-Board": "1"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        response.read()
+                expired_seed_titles = [
+                    "历史归档 1",
+                    "历史归档 2",
+                    "历史归档 3",
+                    "历史归档 4",
+                    "历史归档 5",
+                ]
+                for title in expired_seed_titles:
+                    seed = json.dumps({
+                        "title": title,
+                        "scope": "all",
+                        "content": "已截止作业只在历史中显示。",
                         "due_date": past_day,
                         "due_time": "07:50",
                     }).encode("utf-8")
@@ -383,21 +507,27 @@ def main() -> int:
                     assert export_bytes.startswith(b"\x89PNG\r\n\x1a\n")
                     assert len(export_bytes) > 5000
 
-                # 6c) 设置 → 家长页: write-only token, save-and-sync against a
-                # local mock parent portal, automatic/forced push, status,
-                # copy/open link, and no token echo anywhere.
+                # 6c) 设置 → 三方共阅: write-only token, save-and-sync against a
+                # local mock portal, incremental push on edits + hourly full
+                # calibration toggle, forced full push, status, copy/open link,
+                # and no token echo anywhere.  The public H5 itself stays
+                # “班级作业板” (no “三方共阅”/“家长查看”).
                 fake_token = "smoke-" + secrets.token_hex(12)
                 mock_url = f"http://127.0.0.1:{parent_mock.port}"
                 page.locator("#settingsBtn").click()
                 page.wait_for_function("document.querySelector('#settingsDialog')?.open === true")
                 page.locator('[data-settings-tab="parent"]').click()
                 page.locator('[data-settings-panel="parent"]').wait_for(state="visible")
+                parent_panel_text = page.locator('[data-settings-panel="parent"]').inner_text()
+                assert "三方共阅" in parent_panel_text
+                assert "家长页" not in parent_panel_text
                 assert page.locator("#parentSyncUrlInput").input_value() == "https://homework.fire-tnt.cn"
                 assert page.locator("#parentSyncTokenInput").get_attribute("type") == "password"
                 assert page.locator("#parentSyncSaveBtnText").inner_text() == "保存并同步"
                 assert page.locator("#parentSyncRunBtnText").inner_text() == "立即同步"
-                assert "打开家长页" in page.locator("#parentOpenPageBtn").inner_text()
+                assert "打开三方共阅" in page.locator("#parentOpenPageBtn").inner_text()
                 assert page.locator("#parentOpenPageBtn").get_attribute("href") == "https://homework.fire-tnt.cn/"
+                assert page.locator("#parentSyncHourlySwitch").get_attribute("aria-checked") == "true"
                 assert "尚未配置" in page.locator("#parentSyncTokenState").text_content()
                 # Saving without a token is rejected before any network push.
                 page.locator("#parentSyncSaveBtn").click()
@@ -437,12 +567,13 @@ def main() -> int:
                 payload_titles = [item["title"] for item in payload["assignments"]]
                 assert "练习册" in payload_titles and "背诵单词" in payload_titles
                 # Expired homework (seeded with a past due date) must never be
-                # uploaded; the parent page only shows unexpired assignments.
+                # uploaded; the public page only shows unexpired assignments.
                 expired_titles = [
                     title for title in payload_titles
-                    if title.startswith("密度测试") or title.startswith("寒假阅读清单")
+                    if title.startswith("历史归档")
                 ]
-                assert not expired_titles, "已截止作业不应上传到家长页：" + str(expired_titles)
+                assert not expired_titles, "已截止作业不应上传到三方共阅：" + str(expired_titles)
+                assert "寒假阅读清单（推荐书目与读后感要求）" in payload_titles
                 today_iso = date.today().isoformat()
                 for item in payload["assignments"]:
                     assert not item["due_date"] or item["due_date"] >= today_iso
@@ -473,12 +604,79 @@ def main() -> int:
                 status = fetch_json(base + "/api/parent-sync/status")
                 assert status["enabled"] is True and status["token_configured"] is True
                 assert status["last"]["ok"] is True and status["last"]["skipped"] is False
+                assert status["last"]["mode"] == "full"
+                assert status["last"]["bytes"] > 1000
                 assert fake_token not in json.dumps(status, ensure_ascii=False)
                 settings_now = fetch_json(base + "/api/settings")
                 assert settings_now["parent_sync_enabled"] is True
                 assert settings_now["parent_sync_configured"] is True
+                assert settings_now["parent_sync_hourly_full"] is True
                 assert "parent_sync_token" not in settings_now
                 assert fake_token not in json.dumps(settings_now, ensure_ascii=False)
+                # Hourly full calibration is an optional persisted switch.  Toggle
+                # it off and back on; the incremental checks below rely on it
+                # being on (not due for another hour anyway).
+                hourly = page.locator("#parentSyncHourlySwitch")
+                hourly.click()
+                wait_until(
+                    lambda: fetch_json(base + "/api/settings")["parent_sync_hourly_full"] is False,
+                    timeout=10,
+                )
+                hourly.click()
+                wait_until(
+                    lambda: fetch_json(base + "/api/settings")["parent_sync_hourly_full"] is True,
+                    timeout=10,
+                )
+                assert hourly.get_attribute("aria-checked") == "true"
+                # A local edit is pushed incrementally (only changed rows).
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                before = len(parent_mock.push_requests())
+                base_revision = parent_mock.revision
+                create_request = urllib.request.Request(
+                    base + "/api/assignments",
+                    data=json.dumps({
+                        "title": "增量同步测试",
+                        "scope": "all",
+                        "content": "用于验证修改后及时增量推送。",
+                        "due_date": future_day,
+                        "due_time": "07:50",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Homework-Board": "1"},
+                    method="POST",
+                )
+                with opener.open(create_request, timeout=10) as response:
+                    created = json.loads(response.read())
+                wait_until(lambda: len(parent_mock.push_requests()) > before, timeout=20)
+                inc_payload = json.loads(parent_mock.push_requests()[-1]["body"].decode("utf-8"))
+                assert inc_payload.get("mode") == "incremental"
+                assert inc_payload.get("base_revision") == base_revision
+                assert any(item["title"] == "增量同步测试" for item in inc_payload.get("upserts") or [])
+                assert created["id"] in [
+                    int(item) for item in inc_payload.get("order") or [] if str(item).isdigit()
+                ]
+                wait_until(
+                    lambda: fetch_json(base + "/api/parent-sync/status")["last"]["mode"] == "incremental",
+                    timeout=10,
+                )
+                inc_status = fetch_json(base + "/api/parent-sync/status")
+                assert inc_status["last"]["ok"] is True and inc_status["last"]["bytes"] < 5000
+                # Deleting an item is incremental too (deletes list).
+                before = len(parent_mock.push_requests())
+                base_revision = parent_mock.revision
+                delete_request = urllib.request.Request(
+                    base + "/api/assignments/" + str(created["id"]),
+                    headers={"X-Homework-Board": "1"},
+                    method="DELETE",
+                )
+                with opener.open(delete_request, timeout=10) as response:
+                    response.read()
+                wait_until(lambda: len(parent_mock.push_requests()) > before, timeout=20)
+                del_payload = json.loads(parent_mock.push_requests()[-1]["body"].decode("utf-8"))
+                assert del_payload.get("mode") == "incremental"
+                assert del_payload.get("base_revision") == base_revision
+                assert created["id"] in [
+                    int(item) for item in del_payload.get("deletes") or [] if str(item).isdigit()
+                ]
                 # “立即同步” forces another push even when content is unchanged.
                 before = len(parent_mock.push_requests())
                 page.locator("#parentSyncRunBtn").click()
@@ -487,14 +685,21 @@ def main() -> int:
                     "document.querySelector('#parentSyncStatusTitle')?.textContent === '同步成功'",
                     timeout=25000,
                 )
-                # “复制链接” copies the configured parent-page root link.
+                force_payload = json.loads(parent_mock.push_requests()[-1]["body"].decode("utf-8"))
+                assert force_payload.get("mode") in (None, "full")
+                assert "assignments" in force_payload
+                wait_until(
+                    lambda: fetch_json(base + "/api/parent-sync/status")["last"]["mode"] == "full",
+                    timeout=10,
+                )
+                # “复制链接” copies the configured three-party-view root link.
                 page.locator("#parentCopyUrlBtn").click()
                 page.wait_for_function(
-                    "document.querySelector('#toastStack')?.textContent.includes('家长页链接已复制')"
+                    "document.querySelector('#toastStack')?.textContent.includes('三方共阅链接已复制')"
                 )
                 copied = page.evaluate("() => navigator.clipboard.readText()")
                 assert copied == mock_url + "/"
-                # “打开家长页” opens the configured URL in a new tab.
+                # “打开三方共阅” opens the configured URL in a new tab.
                 with page.context.expect_page(timeout=10000) as popup_info:
                     page.locator("#parentOpenPageBtn").click()
                 popup = popup_info.value
@@ -529,8 +734,9 @@ def main() -> int:
 
                 # 8) Desktop sticky-note window: compact right-side panel, no chrome.
                 # 3840×2160 at Windows 300% scaling: logical work area is about
-                # 1280×680. The note is a full-height right strip: at most half
-                # the width (620) and 656 tall (24px top margin, bottom flush).
+                # 1280×680; the note is 620 logical px wide and 656 tall.  v1.4.0
+                # keeps the width, stacks the full-width date + countdown bars,
+                # and auto-fits the note height inside the selected tier.
                 note = browser.new_context(viewport={"width": 620, "height": 656}, reduced_motion="reduce")
                 note_page = note.new_page()
                 note_page.set_default_timeout(15000)
@@ -544,15 +750,32 @@ def main() -> int:
                 assert not note_page.locator(".sidebar").is_visible()
                 assert note_page.locator(".desktop-clock").is_visible()
                 assert note_page.locator("#desktopDock").is_visible()
-                # The compact upload QR is pinned to the bottom-left and never
-                # overlaps the dock; the dock button still opens the dialog.
+                # The compact upload QR + caption “扫描二维码上传作业” sits at
+                # the bottom-left and never overlaps the dock.
                 assert note_page.locator("#desktopQrCard").is_visible()
                 assert note_page.locator("#desktopQr").get_attribute("src").startswith("/api/qr.svg")
+                qr_caption = note_page.locator(".desktop-qr-caption")
+                assert qr_caption.is_visible()
+                assert qr_caption.inner_text().strip() == "扫描二维码上传作业"
                 qr_box = note_page.locator("#desktopQrCard").bounding_box()
                 dock_box = note_page.locator("#desktopDock").bounding_box()
                 assert qr_box and dock_box and qr_box["x"] + qr_box["width"] <= dock_box["x"]
                 assert note_page.locator(".desktop-drag-grip").count() == 1
                 assert note_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                # Archived homework is gone from the live note; only active
+                # cards remain (8 active items were seeded).
+                note_cards = note_page.locator(".assignment-card")
+                assert note_cards.count() >= 8
+                card_texts = note_cards.all_inner_texts()
+                assert not any("历史归档" in text for text in card_texts), "已截止作业不应出现在便签"
+                assert not any("已截止" in text for text in card_texts)
+                # Column heights are balanced by measured card height.
+                columns = note_page.evaluate(
+                    """() => [...document.querySelectorAll(".desktop-column")]
+                        .map((node) => node.getBoundingClientRect().height)"""
+                )
+                assert len(columns) == 2
+                assert abs(columns[0] - columns[1]) <= 48, f"两列高度差过大：{columns}"
                 full_cards = note_page.evaluate(
                     """() => {
                         const main = document.querySelector("#contentMain").getBoundingClientRect();
@@ -562,7 +785,10 @@ def main() -> int:
                         }).length;
                     }"""
                 )
-                assert full_cards >= 8, f"便签只完整显示 {full_cards} 张卡片，标准要求至少 8 张"
+                # Two full-width top bars consume one extra row compared with
+                # v1.3.0, so 8 active cards may need a small scroll at 4K300;
+                # at least 6 must be fully visible without scrolling.
+                assert full_cards >= 6, f"便签只完整显示 {full_cards} 张卡片"
                 title_fit = note_page.evaluate(
                     """() => {
                         const node = [...document.querySelectorAll(".card-title")]
@@ -590,26 +816,33 @@ def main() -> int:
                             return {left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width};
                         };
                         const cards = [...document.querySelectorAll(".assignment-card")];
+                        const grid = document.querySelector("#assignmentGrid");
                         return {
                             clock: rect(document.querySelector("#desktopClock")),
                             countdown: rect(document.querySelector("#countdownStrip")),
                             countdownCard: rect(document.querySelector(".countdown-card")),
                             firstCard: rect(cards[0]),
                             secondCard: rect(cards[1]),
+                            grid: rect(grid),
                             mainTop: document.querySelector("#contentMain").getBoundingClientRect().top,
                         };
                     }"""
                 )
-                assert abs(top_boxes["clock"]["width"] - top_boxes["firstCard"]["width"]) <= 1
-                assert abs(top_boxes["countdown"]["width"] - top_boxes["firstCard"]["width"]) <= 1
-                assert abs(top_boxes["clock"]["left"] - top_boxes["firstCard"]["left"]) <= 1
-                assert abs(top_boxes["countdown"]["right"] - top_boxes["secondCard"]["right"]) <= 1
+                # Both top bars and the two-column card grid share the full
+                # note content width (no more half-width side-by-side bars).
+                for key in ("clock", "countdown"):
+                    assert abs(top_boxes[key]["width"] - top_boxes["grid"]["width"]) <= 1
+                    assert abs(top_boxes[key]["left"] - top_boxes["grid"]["left"]) <= 1
+                    assert abs(top_boxes[key]["right"] - top_boxes["grid"]["right"]) <= 1
                 clock_height = top_boxes["clock"]["bottom"] - top_boxes["clock"]["top"]
                 countdown_height = top_boxes["countdown"]["bottom"] - top_boxes["countdown"]["top"]
                 assert abs(clock_height - countdown_height) <= 1
                 assert abs(clock_height - (top_boxes["countdownCard"]["bottom"] - top_boxes["countdownCard"]["top"])) <= 1
                 assert top_boxes["clock"]["bottom"] < top_boxes["mainTop"]
                 assert top_boxes["countdown"]["bottom"] < top_boxes["mainTop"]
+                # Countdown strip sits below the date bar (stacked, not beside).
+                assert top_boxes["clock"]["top"] < top_boxes["countdown"]["top"]
+                assert abs(top_boxes["clock"]["left"] - top_boxes["countdown"]["left"]) <= 1
                 assert note_page.locator(".card-inline-media").count() >= 1
                 assert note_page.locator(".card-inline-thumb").first.is_visible()
                 assert note_page.locator(".card-attachments").count() == 0
@@ -670,9 +903,105 @@ def main() -> int:
                 note_page.locator("#assignmentDialog [data-close-dialog]").first.click()
                 note_page.wait_for_timeout(250)
                 assert note_page.locator(".assignment-card.is-locked").count() == 0
-                # Dock is attached to the bottom edge of the note window.
+
+                # 8b) Height tiers: the width stays 620 while the note height
+                # follows the selected tier (5/10/15/20 small units; 1 unit =
+                # the date/countdown bar height) and auto-fits content.  At
+                # 4K300 the work area caps the tall tiers at the full note
+                # height (656 - 16 top - 8 bottom = 632), so 大/超大 truncate
+                # to 632 while 中 stays 592.  The top edge stays fixed and the
+                # dock + QR follow the note's bottom edge.
+                note_page.locator("#desktopSettingsBtn").click()
+                note_page.wait_for_function("document.querySelector('#settingsDialog')?.open === true")
+                note_page.locator('[data-settings-tab="display"]').click()
+                note_page.locator("#noteHeightControl").wait_for(state="visible")
+
+                def note_layout() -> dict:
+                    return note_page.evaluate(
+                        """() => {
+                            const page = document.querySelector(".desktop-page");
+                            const style = getComputedStyle(page);
+                            const box = (sel) => {
+                                const r = document.querySelector(sel).getBoundingClientRect();
+                                return {x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right, top: r.top};
+                            };
+                            return {
+                                tier: page.dataset.noteTier || document.body.dataset.noteTier || "",
+                                noteH: parseFloat(style.getPropertyValue("--note-height")),
+                                noteB: parseFloat(style.getPropertyValue("--note-bottom")),
+                                clock: box("#desktopClock"),
+                                countdown: box("#countdownStrip"),
+                                grid: box("#assignmentGrid"),
+                                dock: box("#desktopDock"),
+                                qr: box("#desktopQrCard"),
+                                readout: document.querySelector("#noteHeightReadout")?.textContent || "",
+                            };
+                        }"""
+                    )
+
+                template_layout = note_layout()
+                unit = template_layout["clock"]["h"]
+                template_width = template_layout["clock"]["w"]
+                assert abs(unit - 59.1875) <= 1
+                tier_heights: dict[str, float] = {}
+                for tier in ("small", "medium", "large", "xlarge"):
+                    note_page.locator(f'[data-note-height-tier="{tier}"]').click()
+                    wait_until(
+                        lambda t=tier: note_page.evaluate(
+                            "(t) => (document.querySelector('.desktop-page')?.dataset.noteTier"
+                            " || document.body.dataset.noteTier) === t",
+                            t,
+                        ),
+                        timeout=10,
+                    )
+                    note_page.wait_for_timeout(550)
+                    layout = note_layout()
+                    tier_heights[tier] = layout["noteH"]
+                    assert abs(layout["clock"]["top"] - 16) <= 1, "便签顶部应固定"
+                    assert abs(layout["clock"]["w"] - template_width) <= 1, "切换高度不应改变宽度"
+                    assert abs(layout["countdown"]["w"] - layout["clock"]["w"]) <= 1
+                    assert abs(layout["grid"]["w"] - layout["clock"]["w"]) <= 1
+                    assert layout["dock"]["b"] <= 656 and layout["qr"]["b"] <= 656
+                    assert abs(layout["dock"]["b"] - layout["noteB"]) <= 2, "工具条应跟随便签底边"
+                    assert abs(layout["qr"]["b"] - layout["noteB"]) <= 2, "二维码应跟随便签底边"
+                assert abs(tier_heights["small"] - 5 * unit) <= 2, tier_heights
+                assert abs(tier_heights["medium"] - 10 * unit) <= 2, tier_heights
+                work_max = 656 - 16 - 8
+                assert abs(tier_heights["large"] - min(15 * unit, work_max)) <= 2, tier_heights
+                assert abs(tier_heights["xlarge"] - min(20 * unit, work_max)) <= 2, tier_heights
+                assert tier_heights["small"] < tier_heights["medium"] < tier_heights["large"]
+                # Return to the default 超大 tier for the remaining checks.
+                note_page.locator('[data-note-height-tier="xlarge"]').click()
+                note_page.wait_for_timeout(600)
+                assert "超大" in note_page.locator("#noteHeightReadout").inner_text()
+                note_page.locator("#settingsDialog [data-close-dialog]").first.click()
+                note_page.wait_for_timeout(500)
+                settled = note_layout()
+                assert settled["tier"] == "xlarge"
+                assert settled["noteH"] >= tier_heights["medium"]
+
+                # 8c) Date/time card: click “天时” to open the offline almanac
+                # (lunar date, solar term, sun position, geography fact).
+                note_page.locator("#desktopAlmanacBtn").click()
+                note_page.wait_for_function("document.querySelector('#almanacDialog')?.open === true")
+                note_page.wait_for_function(
+                    "document.querySelector('#almanacBody')?.textContent.includes('太阳位置')",
+                    timeout=15000,
+                )
+                almanac_text = note_page.locator("#almanacBody").inner_text()
+                for needle in ("农历", "节气", "太阳位置", "日出", "日落", "正午太阳高度", "地理小知识"):
+                    assert needle in almanac_text, f"今日天时缺少：{needle}"
+                assert "生肖" in almanac_text
+                note_page.keyboard.press("Escape")
+                note_page.wait_for_function("!document.querySelector('#almanacDialog')?.open")
+                note_page.wait_for_timeout(250)
+
+                # Dock and QR are attached to the note's bottom edge, which is
+                # above the window bottom after auto-fit.
                 dock_box = note_page.locator("#desktopDock").bounding_box()
-                assert dock_box and abs((dock_box["y"] + dock_box["height"]) - 656) <= 1
+                note_bottom = settled["noteB"]
+                assert dock_box and abs((dock_box["y"] + dock_box["height"]) - note_bottom) <= 2
+                assert note_bottom <= 656
                 # The modal mask is a gradient, not a black overlay.
                 mask = note_page.evaluate(
                     "getComputedStyle(document.documentElement).getPropertyValue('--mask-gradient')"
@@ -709,7 +1038,10 @@ def main() -> int:
                 assert len(date_value) == 10 and date_value[4] == "-" and date_value[7] == "-"
                 assert 2000 <= int(date_value[:4]) <= 2100
                 assert "日期无效" in note_page.locator("#toastStack").inner_text()
-                note_page.locator('[data-due-quick="today"]').click()
+                # "今天" + default 07:50 would already be expired when the
+                # smoke runs in the evening; expired items are intentionally
+                # hidden from the board, so pick tomorrow to keep it active.
+                note_page.locator('[data-due-quick="tomorrow"]').click()
                 note_page.locator('[data-time-quick="default"]').click()
                 note_page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").click()
                 note_page.locator("#assignmentContent").fill("桌面便签测试")
@@ -722,11 +1054,15 @@ def main() -> int:
                 note_page.locator("#confirmOkBtn").click()
                 note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.wait_for(state="detached")
 
-                # History timeline: expired items, PNG export and opening one.
+                # History timeline: the archived expired items live here (and
+                # were absent from the live note above), PNG export, opening.
                 note_page.locator("#desktopHistoryBtn").click()
                 note_page.wait_for_function("document.querySelector('#historyDialog')?.open === true")
                 assert note_page.locator(".history-item").count() >= 5
                 assert "已截止" in note_page.locator("#historyCount").inner_text()
+                history_text = note_page.locator(".history-item").all_inner_texts()
+                for title in ("历史归档 1", "历史归档 2", "历史归档 3", "历史归档 4", "历史归档 5"):
+                    assert any(title in text for text in history_text), f"历史中缺少 {title}"
                 with note_page.expect_download(timeout=20000) as history_download:
                     note_page.locator("#historyExportBtn").click()
                 assert history_download.value.suggested_filename.endswith(".png")

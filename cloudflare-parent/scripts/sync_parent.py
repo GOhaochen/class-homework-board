@@ -55,11 +55,11 @@ def log(message: str) -> None:
 
 def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="把班级作业板快照推送到 Cloudflare 家长页",
+        description="把班级作业板快照推送到 Cloudflare 作业查看页",
     )
     parser.add_argument("--app-root", help="班级作业板程序目录（默认自动查找）")
     parser.add_argument("--data-dir", help="数据目录（默认自动查找 data 文件夹）")
-    parser.add_argument("--url", help=f"家长页地址（默认 {DEFAULT_URL}）")
+    parser.add_argument("--url", help=f"作业查看页地址（默认 {DEFAULT_URL}）")
     parser.add_argument("--token", help="推送令牌 PUSH_TOKEN（建议写入配置或环境变量）")
     parser.add_argument("--config", help="配置文件路径（默认 <data>/parent-sync.json）")
     parser.add_argument("--state-file", help="同步状态文件（默认 <data>/parent-sync-state.json）")
@@ -307,7 +307,7 @@ def push_payload(url: str, token: str, payload: dict[str, Any], timeout: float) 
             pass
         raise RuntimeError(f"推送失败 HTTP {error.code}：{detail or error.reason}") from error
     except urllib.error.URLError as error:
-        raise RuntimeError(f"无法连接家长页服务：{error.reason}") from error
+        raise RuntimeError(f"无法连接作业查看页服务：{error.reason}") from error
 
 
 def main(argv: Iterable[str] | None = None) -> int:
@@ -374,7 +374,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         })
         if not args.quiet:
             log(
-                "已同步到家长页："
+                "已同步到作业查看页："
                 f"作业 {summary['assignments']} 项，图片 {summary['images']} 张"
                 f"（响应：{json.dumps(response, ensure_ascii=False)[:160]}）"
             )

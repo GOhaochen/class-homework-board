@@ -388,6 +388,127 @@ def suggested_filename(scope: str = "all", now: datetime | None = None) -> str:
     return f"{label}-{_local_naive(now):%Y%m%d-%H%M}.png"
 
 
+# -- export folder helpers ---------------------------------------------------
+def _home_dir() -> Path:
+    """Return the user's home folder (a seam for tests)."""
+    return Path.home()
+
+
+def default_export_dir() -> Path:
+    """Preferred export folder: ``~/Downloads``, then ``~/Pictures``, then home."""
+    home = _home_dir()
+    for name in ("Downloads", "Pictures"):
+        candidate = home / name
+        if candidate.is_dir():
+            return candidate
+    return home
+
+
+def resolve_export_dir(configured: str | None) -> Path:
+    """Resolve the configured export folder to an absolute path.
+
+    An empty/missing value selects :func:`default_export_dir`.  Tilde and
+    environment-variable references (``~``, ``$VAR``) are expanded, relative
+    paths are resolved against the user's home folder, and the folder is not
+    required to exist yet.
+    """
+    if not isinstance(configured, str) or not configured.strip():
+        return default_export_dir()
+    raw = configured.strip()
+    expanded = os.path.expandvars(raw)
+    home = _home_dir()
+    if expanded == "~":
+        expanded = str(home)
+    elif expanded.startswith("~/") or expanded.startswith("~\\"):
+        expanded = str(home / expanded[2:])
+    candidate = Path(expanded)
+    if not candidate.is_absolute():
+        candidate = home / candidate
+    return Path(os.path.normpath(str(candidate)))
+
+
+def unique_export_path(directory: str | os.PathLike[str], filename: str) -> Path:
+    """Return a free path for *filename* inside *directory*.
+
+    Existing names are never overwritten: collisions get ``-2``, ``-3`` ...
+    inserted before the suffix (for example ``作业总览-20261228-1730-2.png``).
+    """
+    folder = Path(directory)
+    raw_name = str(filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not raw_name or raw_name in {".", ".."}:
+        raw_name = "export.png"
+    stem = Path(raw_name).stem
+    suffix = Path(raw_name).suffix
+    candidate = folder / raw_name
+    counter = 2
+    while candidate.exists():
+        candidate = folder / f"{stem}-{counter}{suffix}"
+        counter += 1
+        if counter > 100000:  # pragma: no cover - defensive
+            raise OSError("导出文件名冲突过多，无法保存。")
+    return candidate
+
+
+def save_export_png(
+    scope: str = "all",
+    export_dir: str = "",
+    now: datetime | None = None,
+    *,
+    assignments: Sequence[Mapping[str, Any]] | None = None,
+    class_name: str = "",
+    image_bytes: bytes | None = None,
+) -> dict[str, Any]:
+    """Render the overview PNG and save it under the resolved export folder.
+
+    ``export_dir`` is the configured setting (empty means the default folder).
+    When ``image_bytes`` is omitted the PNG is rendered from ``assignments`` and
+    ``class_name`` exactly like :func:`render_overview_png`.  The folder is
+    created when missing and existing files are never overwritten.  Returns
+    ``{ok, filename, path, directory}`` with absolute path strings.
+    """
+    normalized_scope = normalize_scope(scope)
+    moment = now if now is not None else datetime.now().astimezone()
+    directory = Path(os.path.abspath(str(resolve_export_dir(export_dir))))
+    if image_bytes is None:
+        image_bytes = render_overview_png(
+            assignments or [],
+            class_name=class_name,
+            scope=normalized_scope,
+            now=moment,
+        )
+    filename = suggested_filename(scope=normalized_scope, now=moment)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OSError(f"无法创建导出文件夹：{directory}") from exc
+    if not directory.is_dir():
+        raise OSError(f"导出路径不是文件夹：{directory}")
+    candidate: Path | None = None
+    for _attempt in range(8):
+        try:
+            candidate = unique_export_path(directory, filename)
+        except OSError:
+            raise
+        try:
+            with open(candidate, "xb") as handle:
+                handle.write(image_bytes)
+            break
+        except FileExistsError:
+            # Another writer won the race; try the next free suffix.
+            candidate = None
+            continue
+        except OSError as exc:
+            raise OSError(f"无法写入导出文件：{candidate}") from exc
+    if candidate is None:  # pragma: no cover - extremely unlikely race
+        raise OSError("导出文件写入失败，请稍后重试。")
+    return {
+        "ok": True,
+        "filename": candidate.name,
+        "path": str(candidate),
+        "directory": str(directory),
+    }
+
+
 # -- drawing primitives ------------------------------------------------------
 @dataclass(frozen=True)
 class _Fonts:

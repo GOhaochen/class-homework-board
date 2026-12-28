@@ -43,10 +43,10 @@ export async function onRequestGet(context) {
   const { request, env, params } = context;
   const token = decodeURIComponent(String(params.token || ""));
   if (env.CLASS_TOKEN && !classTokenMatches(env, token)) {
-    return json({ error: "invalid_link", message: "链接无效或已更新，请联系老师获取新的家长链接。" }, 401);
+    return json({ error: "invalid_link", message: "链接无效或已更新，请联系老师获取新的链接。" }, 401);
   }
   if (!env.CLASS_TOKEN) {
-    return json({ error: "class_not_configured", message: "家长端尚未配置班级链接。" }, 503);
+    return json({ error: "class_not_configured", message: "尚未配置班级链接。" }, 503);
   }
   if (!env.KV || typeof env.KV.get !== "function") {
     return json({ error: "storage_not_configured", message: "服务端未绑定存储。" }, 500);

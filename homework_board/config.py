@@ -29,6 +29,12 @@ logger = logging.getLogger(__name__)
 #: in 00:00-23:59 is accepted; values such as 24:00, 07:60 or 7:50 are rejected.
 DUE_TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
 
+#: Allowed desktop note height tiers (see also ``settings_payload``).
+NOTE_HEIGHT_TIERS = ("small", "medium", "large", "xlarge")
+DEFAULT_NOTE_HEIGHT_TIER = "xlarge"
+#: Maximum stored length of the optional export folder override.
+EXPORT_DIR_MAX_LENGTH = 260
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "schema": 1,
     "font_scale": 1.0,
@@ -45,6 +51,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "parent_sync_url": DEFAULT_PARENT_SYNC_URL,
     "parent_sync_token": "",
     "parent_sync_last": {},
+    "parent_sync_hourly_full": True,
+    "export_dir": "",
+    "note_height_tier": DEFAULT_NOTE_HEIGHT_TIER,
     "window": {"width": 1440, "height": 900},
     "note_window": {"width": 620, "height": 740},
 }
@@ -67,14 +76,14 @@ def validate_parent_sync_url(value: Any) -> str:
     fragment, so a mistyped URL cannot silently leak the push token elsewhere.
     """
     if not isinstance(value, str):
-        raise ValueError("家长页地址格式不正确。")
+        raise ValueError("三方共阅地址格式不正确。")
     raw = value.strip()
     if not raw:
-        raise ValueError("请填写家长页地址。")
+        raise ValueError("请填写三方共阅地址。")
     if len(raw) > PARENT_SYNC_URL_MAX_LENGTH:
-        raise ValueError("家长页地址过长。")
+        raise ValueError("三方共阅地址过长。")
     if any(character.isspace() for character in raw):
-        raise ValueError("家长页地址不能包含空格。")
+        raise ValueError("三方共阅地址不能包含空格。")
     parsed = urlparse(raw)
     if (
         parsed.scheme not in {"http", "https"}
@@ -84,7 +93,7 @@ def validate_parent_sync_url(value: Any) -> str:
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError("家长页地址需为 http:// 或 https:// 开头的完整地址。")
+        raise ValueError("三方共阅地址需为 http:// 或 https:// 开头的完整地址。")
     return raw.rstrip("/")
 
 
@@ -131,6 +140,54 @@ def sanitize_parent_sync_last(value: Any) -> dict[str, Any]:
     if isinstance(value.get("skipped"), bool):
         result["skipped"] = value["skipped"]
     return result
+
+
+def sanitize_parent_sync_hourly_full(value: Any) -> bool:
+    """Whether the optional hourly full recalibration is enabled (default on)."""
+    return value if isinstance(value, bool) else True
+
+
+def sanitize_export_dir(value: Any) -> str:
+    """Best-effort cleanup for a hand-edited ``export_dir`` setting."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = value.replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+    if len(cleaned) > EXPORT_DIR_MAX_LENGTH:
+        cleaned = cleaned[:EXPORT_DIR_MAX_LENGTH].strip()
+    return cleaned
+
+
+def validate_export_dir(value: Any) -> str:
+    """Return a normalized export directory string or raise ``ValueError``.
+
+    An empty string means "use the default export folder".  Surrounding
+    whitespace and CR/LF/NUL characters are stripped; other control characters
+    and values longer than 260 characters are rejected so the directory can be
+    handed safely to the operating system.
+    """
+    if not isinstance(value, str):
+        raise ValueError("导出路径格式不正确。")
+    cleaned = value.replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+    if len(cleaned) > EXPORT_DIR_MAX_LENGTH:
+        raise ValueError(f"导出路径过长（最多 {EXPORT_DIR_MAX_LENGTH} 个字符）。")
+    if any(ord(character) < 32 or ord(character) == 127 for character in cleaned):
+        raise ValueError("导出路径包含不可用的控制字符。")
+    return cleaned
+
+
+def sanitize_note_height_tier(value: Any) -> str:
+    """Best-effort note height tier for hand-edited settings files."""
+    if isinstance(value, str) and value.strip() in NOTE_HEIGHT_TIERS:
+        return value.strip()
+    return DEFAULT_NOTE_HEIGHT_TIER
+
+
+def validate_note_height_tier(value: Any) -> str:
+    """Validate a PUT ``note_height_tier`` value or raise ``ValueError``."""
+    if isinstance(value, str) and value.strip() in NOTE_HEIGHT_TIERS:
+        return value.strip()
+    allowed = "、".join(NOTE_HEIGHT_TIERS)
+    raise ValueError(f"便签高度档位不正确，只能是 {allowed}。")
 
 
 def _deep_merge(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
@@ -219,6 +276,13 @@ class SettingsStore:
         )
         data["parent_sync_last"] = sanitize_parent_sync_last(
             data.get("parent_sync_last")
+        )
+        data["parent_sync_hourly_full"] = sanitize_parent_sync_hourly_full(
+            data.get("parent_sync_hourly_full")
+        )
+        data["export_dir"] = sanitize_export_dir(data.get("export_dir"))
+        data["note_height_tier"] = sanitize_note_height_tier(
+            data.get("note_height_tier")
         )
         # The uploader/author field was removed from the product; drop stale
         # values so the settings file reflects the new schema.

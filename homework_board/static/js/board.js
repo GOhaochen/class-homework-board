@@ -20,6 +20,17 @@
   const DEFAULT_PARENT_SYNC_URL = "https://homework.fire-tnt.cn";
   const PARENT_SYNC_POLL_MS = 2000;
   const PARENT_SYNC_RUN_TIMEOUT = 45000;
+  const NOTE_HEIGHT_TIERS = {
+    small: { units: 5, label: "小" },
+    medium: { units: 10, label: "中" },
+    large: { units: 15, label: "大" },
+    xlarge: { units: 20, label: "超大" },
+  };
+  const NOTE_DEFAULT_TIER = "xlarge";
+  const NOTE_MIN_UNITS = 5;
+  const NOTE_BOTTOM_MARGIN = 8;
+  const NOTE_LAYOUT_DELAY = 50;
+  const COUNTDOWN_DATE_ERROR = "请输入有效日期，格式 YYYY/MM/DD（如 2026/12/31）。";
 
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -83,6 +94,49 @@
     return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ""));
   }
 
+  // Countdown dates are typed as YYYY/MM/DD (text + numeric input mask) while
+  // the API keeps using ISO YYYY-MM-DD internally.
+  function isoToCountdownDisplay(value) {
+    const text = String(value || "").trim();
+    if (!isValidDateValue(text)) return "";
+    return text.replace(/-/g, "/");
+  }
+
+  function maskCountdownDigits(raw) {
+    const digits = String(raw || "").replace(/\D/g, "").slice(0, 8);
+    if (digits.length <= 4) return digits;
+    if (digits.length <= 6) return digits.slice(0, 4) + "/" + digits.slice(4);
+    return digits.slice(0, 4) + "/" + digits.slice(4, 6) + "/" + digits.slice(6);
+  }
+
+  function formatCountdownInput(raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!text) return "";
+    // Keep a slash the user just typed so the year/month parts stay visible
+    // while they are still filling in the remaining digits.
+    const yearSep = /^(\d{4})[\/\-.]$/.exec(text);
+    if (yearSep) return yearSep[1] + "/";
+    const monthSep = /^(\d{4})[\/\-.](\d{1,2})[\/\-.]$/.exec(text);
+    if (monthSep) return monthSep[1] + "/" + monthSep[2] + "/";
+    // Pasting 2026-12-31 / 2026/12/31 (or 2026/1/5) keeps the intended parts
+    // instead of collapsing into an ambiguous digit stream.
+    const separated = /^(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})$/.exec(text);
+    if (separated) {
+      return separated[1] + "/" + separated[2] + "/" + separated[3];
+    }
+    return maskCountdownDigits(text);
+  }
+
+  function parseCountdownInput(raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!text) return { error: COUNTDOWN_DATE_ERROR };
+    const match = /^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/.exec(text);
+    if (!match) return { error: COUNTDOWN_DATE_ERROR };
+    const iso = match[1] + "-" + pad2(match[2]) + "-" + pad2(match[3]);
+    if (!isValidDateValue(iso)) return { error: COUNTDOWN_DATE_ERROR };
+    return { iso };
+  }
+
   function dueTimestamp(assignment) {
     if (!assignment || !isValidDateValue(assignment.due_date)) return null;
     const day = parseDateOnly(assignment.due_date);
@@ -114,6 +168,12 @@
         const delta = (dueTimestamp(b) || 0) - (dueTimestamp(a) || 0);
         return delta !== 0 ? delta : (b.id || 0) - (a.id || 0);
       });
+  }
+
+  // The main board (desktop note and classic window) only shows homework that
+  // is still pending; expired items live in the History timeline only.
+  function activeAssignments() {
+    return state.assignments.filter((item) => !isExpiredAssignment(item));
   }
 
   function dueStatusSignature() {
@@ -169,6 +229,14 @@
     if (size < 1024) return size + " B";
     if (size < 1024 * 1024) return (size / 1024).toFixed(0) + " KB";
     return (size / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function formatApproxBytes(bytes) {
+    const size = Number(bytes) || 0;
+    if (size <= 0) return "";
+    const kb = Math.max(1, Math.round(size / 1024));
+    if (kb >= 1024) return "约 " + (kb / 1024).toFixed(1) + " MB";
+    return "约 " + kb + " KB";
   }
 
   function extensionOf(name) {
@@ -241,6 +309,19 @@
     pollStarted: false,
     desktopRegionSignature: "",
     desktopRegionScheduled: false,
+    noteHeightTierOverride: null,
+    noteHeightBusy: false,
+    desktopLayoutTimer: null,
+    desktopLayoutBusy: false,
+    desktopLayoutPending: false,
+    desktopLayoutInfo: null,
+    desktopBalanceKey: "",
+    desktopForceBalance: false,
+    desktopResizeObserver: null,
+    exportDirBusy: false,
+    exportDirDirty: false,
+    almanacRequestSeq: 0,
+    almanacReturnFocus: null,
   };
 
   // ---------------------------------------------------------------------
@@ -257,6 +338,9 @@
       timeText: $("#timeText"),
       clockWeather: $("#clockWeather"),
       desktopWeather: $("#desktopWeather"),
+      clockBox: $("#clockBox"),
+      clockAlmanacBtn: $("#clockAlmanacBtn"),
+      desktopAlmanacBtn: $("#desktopAlmanacBtn"),
       addAssignmentBtn: $("#addAssignmentBtn"),
       historyBtn: $("#historyBtn"),
       countdownBtn: $("#countdownBtn"),
@@ -265,6 +349,7 @@
       fullscreenIcon: $("#fullscreenIcon"),
       emptyAddBtn: $("#emptyAddBtn"),
       emptyGuideBtn: $("#emptyGuideBtn"),
+      emptyHistoryBtn: $("#emptyHistoryBtn"),
       emptyState: $("#emptyState"),
       emptyKicker: $("#emptyKicker"),
       emptyTitle: $("#emptyTitle"),
@@ -287,6 +372,8 @@
       desktopQrImage: $("#desktopQrImage"),
       desktopQrOffline: $("#desktopQrOffline"),
       desktopUploadUrl: $("#desktopUploadUrl"),
+      desktopClock: $("#desktopClock"),
+      desktopDock: $("#desktopDock"),
       desktopAddBtn: $("#desktopAddBtn"),
       desktopQrBtn: $("#desktopQrBtn"),
       desktopHistoryBtn: $("#desktopHistoryBtn"),
@@ -366,6 +453,8 @@
       windowLargeBtn: $("#windowLargeBtn"),
       windowFullscreenBtn: $("#windowFullscreenBtn"),
       browserModeNote: $("#browserModeNote"),
+      noteHeightControl: $("#noteHeightControl"),
+      noteHeightReadout: $("#noteHeightReadout"),
       topmostSwitch: $("#topmostSwitch"),
       autostartSwitch: $("#autostartSwitch"),
       autostartNote: $("#autostartNote"),
@@ -377,6 +466,15 @@
       defaultDueTimeError: $("#defaultDueTimeError"),
       settingsGuideBtn: $("#settingsGuideBtn"),
       exportImageBtn: $("#exportImageBtn"),
+      exportDirInput: $("#exportDirInput"),
+      exportChooseFolderBtn: $("#exportChooseFolderBtn"),
+      exportDefaultDirHint: $("#exportDefaultDirHint"),
+      exportEffectivePath: $("#exportEffectivePath"),
+      exportBrowserNote: $("#exportBrowserNote"),
+      exportSaveDirBtn: $("#exportSaveDirBtn"),
+      exportResetDirBtn: $("#exportResetDirBtn"),
+      exportOpenDirBtn: $("#exportOpenDirBtn"),
+      exportDirError: $("#exportDirError"),
       saveClassInfoBtn: $("#saveClassInfoBtn"),
       classInfoError: $("#classInfoError"),
       presetNameInput: $("#presetNameInput"),
@@ -394,6 +492,7 @@
       settingsUploadUrl: $("#settingsUploadUrl"),
       settingsNetworkState: $("#settingsNetworkState"),
       parentSyncEnabledSwitch: $("#parentSyncEnabledSwitch"),
+      parentSyncHourlySwitch: $("#parentSyncHourlySwitch"),
       parentSyncUrlInput: $("#parentSyncUrlInput"),
       parentOpenPageBtn: $("#parentOpenPageBtn"),
       parentCopyUrlBtn: $("#parentCopyUrlBtn"),
@@ -429,6 +528,9 @@
       confirmIcon: $("#confirmIcon"),
       confirmOkBtn: $("#confirmOkBtn"),
       confirmCancelBtn: $("#confirmCancelBtn"),
+      almanacDialog: $("#almanacDialog"),
+      almanacBody: $("#almanacBody"),
+      almanacDateLine: $("#almanacDateLine"),
       imageLightbox: $("#imageLightbox"),
       lightboxImage: $("#lightboxImage"),
       lightboxName: $("#lightboxName"),
@@ -467,13 +569,14 @@
   }
 
   function subjectCount(key) {
-    if (key === "all") return state.assignments.length;
-    return state.assignments.filter((item) => item.scope === "all" || item.subject === key).length;
+    const visible = activeAssignments();
+    if (key === "all") return visible.length;
+    return visible.filter((item) => item.scope === "all" || item.subject === key).length;
   }
 
   function layerCount(subject, layer) {
     if (!subjectHasLevels(subject) || layer === "all") return subjectCount(subject);
-    return state.assignments.filter((item) => {
+    return activeAssignments().filter((item) => {
       if (item.scope === "all") return true;
       return item.subject === subject && (item.level === layer || item.level === "AB");
     }).length;
@@ -630,7 +733,7 @@
   }
 
   function closeOtherDialogs(except) {
-    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog].forEach((dialog) => {
+    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog, el.almanacDialog].forEach((dialog) => {
       if (dialog && dialog !== except && dialog.open) dialog.close();
     });
   }
@@ -723,17 +826,22 @@
     if (key !== state.dateKey) {
       state.dateKey = key;
       if (state.loaded) {
+        renderSubjectNav();
         renderCountdownStrip();
         renderBoardContent();
         rerendered = true;
         if (el.countdownDialog && el.countdownDialog.open) renderCountdownList();
       }
+      if (el.almanacDialog && el.almanacDialog.open) loadAlmanac();
     }
     if (state.loaded) {
       const nextDue = dueStatusSignature();
       if (nextDue !== state.dueSignature) {
         state.dueSignature = nextDue;
-        if (!rerendered) renderBoardContent();
+        if (!rerendered) {
+          renderSubjectNav();
+          renderBoardContent();
+        }
         if (el.historyDialog && el.historyDialog.open) renderHistoryTimeline();
       }
     }
@@ -809,6 +917,235 @@
   }
 
   // ---------------------------------------------------------------------
+  // "今日天时" card: local /api/almanac only, nothing is stored
+  // ---------------------------------------------------------------------
+  function almanacQueryString() {
+    const params = new URLSearchParams();
+    params.set("date", localDateKey(new Date()));
+    const weather = state.weather;
+    if (weather && weather.available !== false) {
+      const lat = Number(weather.latitude);
+      const lon = Number(weather.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+        params.set("lat", String(lat));
+        params.set("lon", String(lon));
+        const place = String(weather.city || "").trim();
+        if (place) params.set("place", place);
+      }
+    }
+    return params.toString();
+  }
+
+  function formatAlmanacCoord(lat, lon) {
+    const latNum = Number(lat);
+    const lonNum = Number(lon);
+    const parts = [];
+    if (Number.isFinite(latNum)) {
+      parts.push((latNum >= 0 ? "北纬 " : "南纬 ") + Math.abs(latNum).toFixed(2) + "°");
+    }
+    if (Number.isFinite(lonNum)) {
+      parts.push((lonNum >= 0 ? "东经 " : "西经 ") + Math.abs(lonNum).toFixed(2) + "°");
+    }
+    return parts.join(" · ");
+  }
+
+  function compassDirection(deg) {
+    const value = Number(deg);
+    if (!Number.isFinite(value)) return "";
+    const names = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+    const index = Math.round((((value % 360) + 360) % 360) / 45) % 8;
+    return names[index];
+  }
+
+  function formatAlmanacAltitude(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return "—";
+    if (num < 0) return "地平线下 " + Math.abs(num).toFixed(1) + "°（夜间）";
+    return num.toFixed(1) + "°";
+  }
+
+  function formatAlmanacAzimuth(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return "—";
+    const rounded = Math.round(((num % 360) + 360) % 360);
+    const dir = compassDirection(num);
+    return rounded + "°" + (dir ? "（" + dir + "）" : "");
+  }
+
+  function formatAlmanacDegrees(value) {
+    const num = Number(value);
+    return Number.isFinite(num) ? num.toFixed(1) + "°" : "—";
+  }
+
+  function almanacCountdownLabel(dateKey, targetDate) {
+    if (!targetDate) return "";
+    const days = diffDays(dateKey, targetDate);
+    if (!Number.isFinite(days)) return "";
+    if (days <= 0) return "就是今天";
+    if (days === 1) return "明天";
+    return "还有 " + days + " 天";
+  }
+
+  function almanacFactItem(label, value) {
+    return '<div class="almanac-fact-item"><dt>' + esc(label) + "</dt><dd>" + esc(value || "—") + "</dd></div>";
+  }
+
+  function renderAlmanacLoading() {
+    if (!el.almanacBody) return;
+    if (el.almanacDateLine) el.almanacDateLine.textContent = "农历、节气与太阳位置";
+    el.almanacBody.innerHTML =
+      '<div class="almanac-loading" role="status">' +
+      '<span class="almanac-spinner" aria-hidden="true"></span>' +
+      "<span>正在读取今日天时…</span>" +
+      "</div>";
+  }
+
+  function renderAlmanacError(error) {
+    if (!el.almanacBody) return;
+    const message = error && error.status === 404
+      ? "当前版本暂不支持今日天时，请更新软件后再试。"
+      : ((error && error.message) || "无法读取今日天时，请稍后重试。");
+    el.almanacBody.innerHTML =
+      '<div class="almanac-error" role="alert">' +
+      '<span class="almanac-error-icon" aria-hidden="true">' + icon("alert") + "</span>" +
+      "<strong>暂时看不到今日天时</strong>" +
+      "<p>" + esc(message) + "</p>" +
+      '<button class="btn btn-soft" type="button" data-almanac-retry="1">' + icon("rotate") + "<span>重试</span></button>" +
+      "</div>";
+  }
+
+  function renderAlmanacContent(data) {
+    if (!el.almanacBody) return;
+    const lunar = data.lunar || {};
+    const term = data.solar_term || {};
+    const sun = data.sun || {};
+    const current = term.current || null;
+    const next = term.next || null;
+    const dateText = formatFullDate(data.date) || String(data.date || "");
+    if (el.almanacDateLine) el.almanacDateLine.textContent = dateText + (data.is_today ? " · 今天" : "");
+
+    const lunarMain = [lunar.month_name, lunar.day_name].filter(Boolean).join("") || (lunar.text || "—");
+    const lunarSub = [
+      lunar.year_ganzhi ? lunar.year_ganzhi + "年" : "",
+      lunar.zodiac ? "生肖" + lunar.zodiac : "",
+      lunar.leap ? "闰月" : "",
+    ].filter(Boolean).join(" · ");
+    const termCurrent = current ? (current.name || "—") : "—";
+    const termCurrentSub = current && current.date
+      ? "当前节气 · " + current.date + (current.time ? " " + current.time : "")
+      : "当前节气";
+    let termNextText = "";
+    if (next && next.name) {
+      const countdown = almanacCountdownLabel(data.date, next.date);
+      termNextText = "下一节气：" + next.name +
+        (next.date ? " · " + next.date : "") +
+        (next.time ? " " + next.time : "") +
+        (countdown ? "（" + countdown + "）" : "");
+    }
+    const termToday = term.today || (term.is_term_day && current ? current : null);
+    const termTodayHtml = termToday
+      ? '<span class="almanac-badge is-term">今日交节' + (termToday.name ? " · " + esc(termToday.name) : "") + "</span>"
+      : "";
+
+    const placeText = data.location_source || sun.place || "北京（默认）";
+    const coords = formatAlmanacCoord(sun.latitude, sun.longitude);
+    const currentAlt = formatAlmanacAltitude(sun.current_altitude);
+    const currentAz = formatAlmanacAzimuth(sun.current_azimuth);
+    let dayNote = "";
+    if (sun.is_day === false) {
+      dayNote = '<p class="almanac-night-note">' + icon("moon") + "<span>当前太阳在地平线下（夜间）。</span></p>";
+    } else if (sun.is_day === true) {
+      dayNote = '<p class="almanac-day-note">' + icon("sun") + "<span>当前太阳位于地平线上（白天）。</span></p>";
+    }
+    const directPoint = String(sun.direct_point || "—") +
+      (Number.isFinite(Number(sun.declination)) ? "（赤纬 " + Number(sun.declination).toFixed(1) + "°）" : "");
+    const factHtml = data.fact
+      ? '<section class="almanac-block almanac-fact">' +
+        '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("spark") + "<span>地理小知识</span></span></div>" +
+        "<p>" + esc(data.fact) + "</p>" +
+        "</section>"
+      : "";
+
+    el.almanacBody.innerHTML =
+      '<div class="almanac-hero">' +
+        '<div class="almanac-hero-main">' +
+          '<strong class="almanac-hero-date">' + esc(dateText) + "</strong>" +
+          (data.is_today ? '<span class="almanac-badge is-today">今天</span>' : "") +
+        "</div>" +
+        '<p class="almanac-hero-lunar">' + esc(lunar.text || ("农历" + lunarMain)) + "</p>" +
+      "</div>" +
+      '<div class="almanac-grid">' +
+        '<section class="almanac-block">' +
+          '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("calendar") + "<span>农历</span></span>" +
+            (lunar.leap ? '<span class="almanac-badge is-soft">闰月</span>' : "") +
+          "</div>" +
+          '<strong class="almanac-big">' + esc(lunarMain) + "</strong>" +
+          '<p class="almanac-block-sub">' + esc(lunarSub || "—") + "</p>" +
+        "</section>" +
+        '<section class="almanac-block">' +
+          '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("spark") + "<span>节气</span></span>" + termTodayHtml + "</div>" +
+          '<strong class="almanac-big">' + esc(termCurrent) + "</strong>" +
+          '<p class="almanac-block-sub">' + esc(termCurrentSub) + "</p>" +
+          (termNextText ? '<p class="almanac-block-sub is-next">' + esc(termNextText) + "</p>" : "") +
+        "</section>" +
+      "</div>" +
+      '<section class="almanac-block almanac-sun">' +
+        '<div class="almanac-block-head almanac-sun-head">' +
+          '<span class="almanac-block-label">' + icon("sun") + "<span>太阳位置</span></span>" +
+          '<span class="almanac-place">' + icon("location") + "<span>观测点：" + esc(placeText) + (coords ? " · " + esc(coords) : "") + "</span></span>" +
+        "</div>" +
+        '<div class="almanac-sun-now">' +
+          '<div class="almanac-now"><span>当前高度角</span><strong>' + esc(currentAlt) + "</strong></div>" +
+          '<div class="almanac-now"><span>当前方位角</span><strong>' + esc(currentAz) + "</strong></div>" +
+        "</div>" +
+        dayNote +
+        '<dl class="almanac-facts">' +
+          almanacFactItem("正午太阳高度", formatAlmanacDegrees(sun.noon_altitude)) +
+          almanacFactItem("日出", sun.sunrise || "—") +
+          almanacFactItem("日落", sun.sunset || "—") +
+          almanacFactItem("太阳正午", sun.solar_noon || "—") +
+          almanacFactItem("昼长", sun.day_length || "—") +
+          almanacFactItem("太阳直射点", directPoint) +
+          almanacFactItem("季节", data.season || "—") +
+          almanacFactItem("观测时刻", sun.observed_at || "—") +
+        "</dl>" +
+      "</section>" +
+      factHtml;
+  }
+
+  async function loadAlmanac() {
+    if (!el.almanacDialog || !el.almanacBody) return;
+    const seq = ++state.almanacRequestSeq;
+    renderAlmanacLoading();
+    try {
+      const data = await apiRequest("/api/almanac?" + almanacQueryString(), { timeout: 10000 });
+      if (seq !== state.almanacRequestSeq) return;
+      if (!el.almanacDialog.open) return;
+      if (!data || typeof data !== "object" || !data.date) throw new Error("返回数据不完整，请稍后重试。");
+      renderAlmanacContent(data);
+    } catch (error) {
+      if (seq !== state.almanacRequestSeq) return;
+      if (!el.almanacDialog.open) return;
+      renderAlmanacError(error);
+    }
+  }
+
+  function openAlmanac() {
+    if (!el.almanacDialog) return;
+    if (el.almanacDialog.open) return;
+    closeOtherDialogs(el.almanacDialog);
+    const active = document.activeElement;
+    state.almanacReturnFocus = active && typeof active.focus === "function" ? active : null;
+    el.almanacBody.innerHTML = "";
+    el.almanacDialog.showModal();
+    loadAlmanac();
+  }
+
+  function closeAlmanac() {
+    if (el.almanacDialog && el.almanacDialog.open) el.almanacDialog.close();
+  }
+
+  // ---------------------------------------------------------------------
   // Board fetch / apply
   // ---------------------------------------------------------------------
   async function fetchBoardData() {
@@ -840,10 +1177,14 @@
 
   function applyBoard(data) {
     const previousSignature = state.boardSignature;
+    const previousNoteTier = currentNoteHeightTier();
     state.app = data.app || state.app || { name: APP_NAME, version: boot.version || "1.0.0" };
     state.settings = data.settings || {};
     state.defaultDueDate = data.default_due_date || state.defaultDueDate || "";
     state.defaultDueTime = data.default_due_time || state.defaultDueTime || "07:50";
+    syncNoteHeightControl();
+    syncExportDirPanel();
+    if (currentNoteHeightTier() !== previousNoteTier) scheduleDesktopLayout(true);
     syncDefaultDueLabels();
     state.subjects = data.subjects || [];
     state.levels = data.levels || [];
@@ -933,6 +1274,7 @@
         el.assignmentGrid.hidden = false;
         el.assignmentGrid.setAttribute("aria-busy", "false");
         el.assignmentGrid.innerHTML = '<div class="loading-grid">暂时无法读取作业记录，正在自动重试…</div>';
+        if (IS_DESKTOP) scheduleDesktopLayout(true);
       }
       if (el.emptyState) el.emptyState.hidden = true;
       if (el.boardSubtitle) el.boardSubtitle.textContent = "暂时无法读取作业记录，正在重试…";
@@ -971,7 +1313,7 @@
         '</button>'
       );
     }).join("");
-    if (el.totalCountBadge) el.totalCountBadge.textContent = "共 " + state.assignments.length + " 项";
+    if (el.totalCountBadge) el.totalCountBadge.textContent = "共 " + activeAssignments().length + " 项";
   }
 
   function renderCountdownStrip() {
@@ -1010,7 +1352,9 @@
 
   function renderBoardContent() {
     if (!el.assignmentGrid || !state.loaded) return;
-    const filtered = state.assignments.filter(matchesFilter);
+    // Expired homework is intentionally absent from the main board and the
+    // desktop note; it is only shown in the History timeline.
+    const filtered = activeAssignments().filter(matchesFilter);
     const subject = state.filter.subject;
     const isAll = subject === "all";
     const meta = isAll ? null : state.subjectMap[subject];
@@ -1053,16 +1397,25 @@
       el.assignmentGrid.hidden = true;
       el.assignmentGrid.innerHTML = "";
       el.assignmentGrid.setAttribute("aria-busy", "false");
+      state.dueSignature = dueStatusSignature();
       showEmptyState(subject, hasLevels);
       scheduleDesktopRegion();
+      if (IS_DESKTOP) scheduleDesktopLayout(true);
       return;
     }
 
     if (el.emptyState) el.emptyState.hidden = true;
     el.assignmentGrid.hidden = false;
     el.assignmentGrid.setAttribute("aria-busy", "false");
-    el.assignmentGrid.innerHTML = filtered.map(renderCard).join("");
     state.dueSignature = dueStatusSignature();
+    if (IS_DESKTOP) {
+      const contentHeight = renderDesktopColumns(filtered);
+      syncDesktopQrFit();
+      applyDesktopNoteLayout(measureNoteMetrics(), contentHeight);
+      scheduleDesktopRegion();
+      return;
+    }
+    el.assignmentGrid.innerHTML = filtered.map(renderCard).join("");
     window.requestAnimationFrame(fitNoteTitles);
     scheduleDesktopRegion();
   }
@@ -1071,6 +1424,8 @@
     if (!el.emptyState) return;
     el.emptyState.hidden = false;
     const total = state.assignments.length;
+    const expiredCount = total - activeAssignments().length;
+    if (el.emptyHistoryBtn) el.emptyHistoryBtn.hidden = expiredCount <= 0;
     if (!total) {
       el.emptyKicker.textContent = "开始记录";
       el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有作业" : "还没有作业记录";
@@ -1083,16 +1438,36 @@
     const meta = subject !== "all" ? state.subjectMap[subject] : null;
     if (meta && hasLevels && state.filter.layer !== "all") {
       el.emptyKicker.textContent = "换个层级看看";
-      el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "还没有作业";
-      el.emptyText.textContent = "可以切换到“全部层级”查看，或者为这个层级添加一项作业。";
+      if (expiredCount > 0) {
+        el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "暂无待完成作业";
+        el.emptyText.textContent = "可以切换到“全部层级”，或到“历史”查看已截止作业。";
+      } else {
+        el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "还没有作业";
+        el.emptyText.textContent = "可以切换到“全部层级”查看，或者为这个层级添加一项作业。";
+      }
       el.emptyAddBtn.querySelector("span").textContent = "记一项" + meta.name + "作业";
       return;
     }
     if (meta) {
-      el.emptyKicker.textContent = "这个科目";
-      el.emptyTitle.textContent = meta.name + "还没有作业";
-      el.emptyText.textContent = "点击下方按钮，记一项" + meta.name + "作业。";
+      if (expiredCount > 0) {
+        el.emptyKicker.textContent = "已截止的已收起";
+        el.emptyTitle.textContent = meta.name + "暂无待完成作业";
+        el.emptyText.textContent = "已截止作业可在“历史”中查看，也可以再记一项" + meta.name + "作业。";
+      } else {
+        el.emptyKicker.textContent = "这个科目";
+        el.emptyTitle.textContent = meta.name + "还没有作业";
+        el.emptyText.textContent = "点击下方按钮，记一项" + meta.name + "作业。";
+      }
       el.emptyAddBtn.querySelector("span").textContent = "记一项" + meta.name + "作业";
+      return;
+    }
+    if (expiredCount > 0) {
+      el.emptyKicker.textContent = "已截止的已收起";
+      el.emptyTitle.textContent = IS_DESKTOP ? "待完成作业已清空" : "当前没有待完成作业";
+      el.emptyText.textContent = IS_DESKTOP
+        ? "已截止作业可在“历史”中查看；点下方工具条“记作业”可添加新作业。"
+        : "已截止作业可在“历史”中查看；点击“记作业”可添加新作业。";
+      el.emptyAddBtn.querySelector("span").textContent = "记一条新作业";
       return;
     }
     el.emptyKicker.textContent = "开始记录";
@@ -1132,6 +1507,327 @@
         if (card) card.classList.add("is-title-wrapped");
       }
     });
+  }
+
+  // ---------------------------------------------------------------------
+  // Desktop note height tiers + balanced two-column card flow
+  // ---------------------------------------------------------------------
+  function desktopRootFontPx() {
+    return parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+  }
+
+  function desktopCssLength(value, fallback) {
+    const text = String(value || "").trim();
+    const rem = /^(-?[\d.]+)rem$/.exec(text);
+    if (rem) return parseFloat(rem[1]) * desktopRootFontPx();
+    const px = parseFloat(text);
+    return Number.isFinite(px) ? px : fallback;
+  }
+
+  function currentNoteHeightTier() {
+    if (state.noteHeightTierOverride && NOTE_HEIGHT_TIERS[state.noteHeightTierOverride]) {
+      return state.noteHeightTierOverride;
+    }
+    const raw = state.settings && state.settings.note_height_tier;
+    return NOTE_HEIGHT_TIERS[raw] ? raw : NOTE_DEFAULT_TIER;
+  }
+
+  function syncNoteHeightControl() {
+    const tier = currentNoteHeightTier();
+    const meta = NOTE_HEIGHT_TIERS[tier] || NOTE_HEIGHT_TIERS[NOTE_DEFAULT_TIER];
+    if (el.noteHeightControl) {
+      $$("[data-note-height-tier]", el.noteHeightControl).forEach((button) => {
+        const active = button.dataset.noteHeightTier === tier;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+    if (el.noteHeightReadout) {
+      const info = state.desktopLayoutInfo;
+      if (IS_DESKTOP && info && info.tier === tier) {
+        const truncated = info.tierHardMax > info.tierMax + 0.5;
+        const screenUnits = Math.max(1, Math.round(info.workMaxHeight / info.unit));
+        el.noteHeightReadout.textContent =
+          "当前：" + meta.label + "档（" + meta.units + " 格" + (truncated ? "，按满高截断" : "") + "）" +
+          " · 本屏上限约 " + screenUnits + " 格（" + Math.round(info.workMaxHeight) + "px）";
+      } else {
+        el.noteHeightReadout.textContent = "当前：" + meta.label + "档（" + meta.units + " 格）";
+      }
+    }
+  }
+
+  async function setNoteHeightTier(tier) {
+    if (!NOTE_HEIGHT_TIERS[tier] || state.noteHeightBusy) return;
+    const previous = currentNoteHeightTier();
+    if (previous === tier) {
+      syncNoteHeightControl();
+      return;
+    }
+    const meta = NOTE_HEIGHT_TIERS[tier];
+    state.noteHeightBusy = true;
+    state.noteHeightTierOverride = tier;
+    syncNoteHeightControl();
+    scheduleDesktopLayout(true);
+    try {
+      const saved = await apiRequest("/api/settings", { method: "PUT", json: { note_height_tier: tier } });
+      if (saved && typeof saved === "object") {
+        const resolved = NOTE_HEIGHT_TIERS[saved.note_height_tier] ? saved.note_height_tier : tier;
+        state.settings = Object.assign({}, state.settings, saved, { note_height_tier: resolved });
+      } else {
+        state.settings = Object.assign({}, state.settings, { note_height_tier: tier });
+      }
+      state.noteHeightTierOverride = null;
+      syncNoteHeightControl();
+      scheduleDesktopLayout(true);
+      toast("便签高度已切换为“" + meta.label + "”档。");
+    } catch (error) {
+      state.noteHeightTierOverride = null;
+      state.settings = Object.assign({}, state.settings, { note_height_tier: previous });
+      syncNoteHeightControl();
+      scheduleDesktopLayout(true);
+      toast("便签高度保存失败：" + settingsErrorMessage(error, "请稍后重试。"), { error: true });
+    } finally {
+      state.noteHeightBusy = false;
+    }
+  }
+
+  function measureNoteMetrics() {
+    const rootFont = desktopRootFontPx();
+    const bodyStyle = window.getComputedStyle(document.body);
+    const noteTop = desktopCssLength(bodyStyle.getPropertyValue("--note-top"), rootFont);
+    const gapY = desktopCssLength(bodyStyle.getPropertyValue("--note-gap-y"), rootFont * 0.5);
+    let unit = el.desktopClock ? el.desktopClock.getBoundingClientRect().height : 0;
+    if (!(unit > 8)) {
+      const remHeight = parseFloat(bodyStyle.getPropertyValue("--note-panel-height"));
+      unit = (Number.isFinite(remHeight) && remHeight > 0 ? remHeight : 3.7) * rootFont;
+    }
+    let dockHeight = el.desktopDock ? el.desktopDock.getBoundingClientRect().height : 0;
+    if (!(dockHeight > 8)) dockHeight = 3.4 * rootFont;
+    let qrHeight = 0;
+    if (el.desktopQrCard && !el.desktopQrCard.hidden) {
+      const qrStyle = window.getComputedStyle(el.desktopQrCard);
+      if (qrStyle.display !== "none") qrHeight = el.desktopQrCard.getBoundingClientRect().height;
+    }
+    const countdownVisible = Boolean(el.countdownStrip && !el.countdownStrip.hidden);
+    return { rootFont, noteTop, gapY, unit, dockHeight, qrHeight, countdownVisible };
+  }
+
+  // Keep the desktop QR card (with its caption) clear of the centered dock.
+  // At normal sizes the dock stays centered; when large font scaling makes the
+  // QR card wider than the free space, the dock shifts right slightly; if that
+  // still is not enough the caption wraps into two short lines.
+  function syncDesktopQrFit() {
+    if (!IS_DESKTOP || !el.desktopClock || !el.desktopDock) return;
+    const qr = el.desktopQrCard;
+    if (!qr) return;
+    if (window.getComputedStyle(qr).display === "none") {
+      document.body.classList.remove("is-qr-cramped");
+      setDesktopStyleVar("--note-dock-shift", "0px");
+      return;
+    }
+    const clockRect = el.desktopClock.getBoundingClientRect();
+    const dockRect = el.desktopDock.getBoundingClientRect();
+    const centeredLeft = clockRect.left + (clockRect.width - dockRect.width) / 2;
+    const maxShift = Math.max(0, clockRect.right - dockRect.width - centeredLeft);
+    const gap = 8;
+    document.body.classList.remove("is-qr-cramped");
+    let shift = Math.ceil(qr.getBoundingClientRect().right + gap - centeredLeft);
+    if (shift > 0 && shift > maxShift) {
+      document.body.classList.add("is-qr-cramped");
+      shift = Math.ceil(qr.getBoundingClientRect().right + gap - centeredLeft);
+      shift = Math.max(0, Math.min(shift, maxShift));
+    }
+    setDesktopStyleVar("--note-dock-shift", Math.max(0, shift || 0) + "px");
+  }
+
+  function desktopBalanceKey() {
+    if (!el.assignmentGrid) return "";
+    const ids = $$(".assignment-card", el.assignmentGrid)
+      .map((node) => node.dataset.assignmentId || "")
+      .join(",");
+    const width = el.contentMain ? Math.round(el.contentMain.clientWidth) : window.innerWidth;
+    return [window.innerWidth, width, Math.round(state.fontScale * 100), ids].join("|");
+  }
+
+  function balanceDesktopColumnCards(left, right, fitTitles) {
+    if (!left || !right) return 0;
+    const cards = $$(".assignment-card", left).concat($$(".assignment-card", right));
+    cards.sort((a, b) => {
+      const ai = Number(a.style.getPropertyValue("--card-index"));
+      const bi = Number(b.style.getPropertyValue("--card-index"));
+      if (Number.isFinite(ai) && Number.isFinite(bi) && ai !== bi) return ai - bi;
+      return 0;
+    });
+    // Measuring in the left column gives every card its real half-width.
+    const frag = document.createDocumentFragment();
+    cards.forEach((card) => frag.appendChild(card));
+    left.innerHTML = "";
+    right.innerHTML = "";
+    left.appendChild(frag);
+    if (fitTitles) fitNoteTitles();
+    // offsetHeight is the layout height; getBoundingClientRect() includes the
+    // sticky-drop entry transform and would skew the balance while it plays.
+    const heights = cards.map((card) => card.offsetHeight);
+    const gap = parseFloat(window.getComputedStyle(left).rowGap) || 0;
+    const buckets = [[], []];
+    const totals = [0, 0];
+    cards.forEach((card, index) => {
+      const height = heights[index] || 0;
+      const target = totals[0] <= totals[1] ? 0 : 1;
+      const extra = height + (buckets[target].length ? gap : 0);
+      buckets[target].push(card);
+      totals[target] += extra;
+    });
+    const leftFrag = document.createDocumentFragment();
+    buckets[0].forEach((card) => leftFrag.appendChild(card));
+    const rightFrag = document.createDocumentFragment();
+    buckets[1].forEach((card) => rightFrag.appendChild(card));
+    left.innerHTML = "";
+    right.innerHTML = "";
+    left.appendChild(leftFrag);
+    right.appendChild(rightFrag);
+    return Math.ceil(Math.max(left.getBoundingClientRect().height, right.getBoundingClientRect().height));
+  }
+
+  function renderDesktopColumns(filtered) {
+    if (!el.assignmentGrid) return 0;
+    el.assignmentGrid.innerHTML =
+      '<div class="desktop-columns">' +
+      '<div class="desktop-column" data-desktop-column="0"></div>' +
+      '<div class="desktop-column" data-desktop-column="1"></div>' +
+      "</div>";
+    const columns = $$(".desktop-column", el.assignmentGrid);
+    if (columns.length < 2) return 0;
+    columns[0].innerHTML = filtered.map(renderCard).join("");
+    const contentHeight = balanceDesktopColumnCards(columns[0], columns[1], true);
+    state.desktopBalanceKey = desktopBalanceKey();
+    state.desktopForceBalance = false;
+    return contentHeight;
+  }
+
+  function measureDesktopContentHeight() {
+    if (!el.contentMain) return 0;
+    const contentTop = el.contentMain.getBoundingClientRect().top;
+    let bottom = contentTop;
+    [el.assignmentGrid, el.emptyState].forEach((node) => {
+      if (!node || node.hidden) return;
+      const box = node.getBoundingClientRect();
+      if (box.height > 0.5) bottom = Math.max(bottom, box.bottom);
+    });
+    return Math.max(0, Math.ceil(bottom - contentTop));
+  }
+
+  function setDesktopStyleVar(name, value) {
+    if (document.body.style.getPropertyValue(name) !== value) {
+      document.body.style.setProperty(name, value);
+    }
+  }
+
+  function applyDesktopNoteLayout(metrics, contentHeight) {
+    if (!IS_DESKTOP || !metrics) return;
+    const tier = currentNoteHeightTier();
+    const tierUnits = (NOTE_HEIGHT_TIERS[tier] || NOTE_HEIGHT_TIERS[NOTE_DEFAULT_TIER]).units;
+    // Each tier caps at its own height, and the workspace can truncate that cap
+    // to the remaining screen height (e.g. 4K@300% 620×656: large/xlarge stop
+    // at the full 632px instead of dropping to the 10-unit medium step).
+    const tierHardMax = tierUnits * metrics.unit;
+    const workMaxHeight = Math.max(metrics.unit, window.innerHeight - metrics.noteTop - NOTE_BOTTOM_MARGIN);
+    const tierMax = Math.min(tierHardMax, workMaxHeight);
+    const minHeight = Math.min(NOTE_MIN_UNITS * metrics.unit, tierMax);
+    const headHeight = metrics.unit + metrics.gapY + (metrics.countdownVisible ? metrics.unit + metrics.gapY : 0);
+    const dockReserve = Math.max(metrics.dockHeight, metrics.qrHeight) + metrics.gapY;
+    const required = headHeight + contentHeight + dockReserve + 2;
+    // Snap the content requirement up to whole units, but once the tier/workspace
+    // cap is reached the note may end at a non-multiple height (e.g. 632px).
+    const snapped = Math.max(minHeight, Math.ceil(required / metrics.unit) * metrics.unit);
+    const height = Math.min(tierMax, snapped);
+    const noteBottom = metrics.noteTop + height;
+    const cardsTop = metrics.noteTop + headHeight;
+    setDesktopStyleVar("--note-height", height.toFixed(2) + "px");
+    setDesktopStyleVar("--note-bottom", noteBottom.toFixed(2) + "px");
+    setDesktopStyleVar("--note-cards-top", cardsTop.toFixed(2) + "px");
+    setDesktopStyleVar("--note-dock-reserve", dockReserve.toFixed(2) + "px");
+    const effectiveUnits = height / metrics.unit;
+    const maxUnits = tierMax / metrics.unit;
+    document.body.dataset.noteUnits = String(Math.round(effectiveUnits * 100) / 100);
+    document.body.dataset.noteTier = tier;
+    document.body.dataset.noteTierUnits = String(tierUnits);
+    document.body.dataset.noteMaxUnits = String(Math.round(maxUnits * 100) / 100);
+    document.body.dataset.noteHeight = String(Math.round(height * 100) / 100);
+    document.body.dataset.noteMaxHeight = String(Math.round(tierMax * 100) / 100);
+    document.body.dataset.noteWorkMaxHeight = String(Math.round(workMaxHeight * 100) / 100);
+    const availableContent = Math.max(0, noteBottom - dockReserve - cardsTop);
+    state.desktopLayoutInfo = {
+      tier,
+      tierUnits,
+      tierHardMax,
+      tierMax,
+      workMaxHeight,
+      minHeight,
+      maxUnits,
+      units: effectiveUnits,
+      unit: metrics.unit,
+      noteTop: metrics.noteTop,
+      height,
+      noteBottom,
+      cardsTop,
+      dockReserve,
+      contentHeight,
+      availableContent,
+      scrolls: contentHeight > availableContent + 1,
+      snapped: snapped <= tierMax + 0.01,
+      truncated: tierHardMax > tierMax + 0.5,
+      countdownVisible: metrics.countdownVisible,
+    };
+    syncNoteHeightControl();
+  }
+
+  function runDesktopNoteLayout(options) {
+    if (!IS_DESKTOP || !el.contentMain) return;
+    const opts = typeof options === "boolean" ? { immediate: options } : (options || {});
+    if (state.desktopLayoutBusy) {
+      state.desktopLayoutPending = true;
+      return;
+    }
+    state.desktopLayoutBusy = true;
+    try {
+      let contentHeight = 0;
+      const columns = el.assignmentGrid ? $$(".desktop-column", el.assignmentGrid) : [];
+      const hasColumns = columns.length === 2 && el.assignmentGrid && !el.assignmentGrid.hidden;
+      const key = desktopBalanceKey();
+      if (hasColumns && (opts.force || state.desktopForceBalance || key !== state.desktopBalanceKey)) {
+        contentHeight = balanceDesktopColumnCards(columns[0], columns[1], true);
+        state.desktopBalanceKey = desktopBalanceKey();
+        state.desktopForceBalance = false;
+      } else if (hasColumns) {
+        contentHeight = Math.ceil(Math.max(
+          columns[0].getBoundingClientRect().height,
+          columns[1].getBoundingClientRect().height
+        ));
+      } else {
+        contentHeight = measureDesktopContentHeight();
+      }
+      syncDesktopQrFit();
+      applyDesktopNoteLayout(measureNoteMetrics(), contentHeight);
+    } finally {
+      state.desktopLayoutBusy = false;
+    }
+    scheduleDesktopRegion();
+    if (state.desktopLayoutPending) {
+      state.desktopLayoutPending = false;
+      scheduleDesktopLayout(false);
+    }
+  }
+
+  function scheduleDesktopLayout(options) {
+    if (!IS_DESKTOP) return;
+    const opts = typeof options === "boolean" ? { immediate: options } : (options || {});
+    if (opts.force) state.desktopForceBalance = true;
+    if (state.desktopLayoutTimer) window.clearTimeout(state.desktopLayoutTimer);
+    state.desktopLayoutTimer = window.setTimeout(() => {
+      state.desktopLayoutTimer = null;
+      runDesktopNoteLayout();
+    }, opts.immediate ? 0 : NOTE_LAYOUT_DELAY);
   }
 
   function renderHistoryTimeline() {
@@ -1211,6 +1907,157 @@
     scheduleDesktopRegion(true);
   }
 
+  // ---------------------------------------------------------------------
+  // Export folder settings + image export (direct save vs browser download)
+  // ---------------------------------------------------------------------
+  function settingsErrorMessage(error, fallback) {
+    if (error && error.status === 404) return "当前版本暂不支持此功能，请更新软件后再试。";
+    return (error && error.message) || fallback;
+  }
+
+  function looksLikeAbsolutePath(value) {
+    return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(String(value || "").trim());
+  }
+
+  function exportDirValue() {
+    return String((state.settings && state.settings.export_dir) || "").trim();
+  }
+
+  function exportDefaultDirValue() {
+    return String((state.settings && state.settings.export_default_dir) || "").trim();
+  }
+
+  function exportEffectiveDirValue() {
+    return exportDirValue() || exportDefaultDirValue();
+  }
+
+  function syncExportDirPanel(options) {
+    const opts = options || {};
+    if (!el.exportDirInput) return;
+    const configured = exportDirValue();
+    const fallback = exportDefaultDirValue();
+    const effective = configured || fallback;
+    if (opts.force || (document.activeElement !== el.exportDirInput && !state.exportDirDirty)) {
+      el.exportDirInput.value = configured;
+      state.exportDirDirty = false;
+    }
+    el.exportDirInput.placeholder = fallback || "留空使用默认下载文件夹";
+    if (el.exportDefaultDirHint) {
+      el.exportDefaultDirHint.textContent = fallback
+        ? "默认目录：" + fallback
+        : "默认目录：系统下载文件夹（由软件自动确定）";
+    }
+    if (el.exportEffectivePath) {
+      el.exportEffectivePath.textContent = effective
+        ? "当前生效：" + effective
+        : "当前生效：系统默认下载文件夹";
+    }
+    const native = Boolean(state.native);
+    if (el.exportChooseFolderBtn) {
+      el.exportChooseFolderBtn.disabled = !native || state.exportDirBusy;
+      el.exportChooseFolderBtn.title = native
+        ? "选择导出文件夹"
+        : "浏览器模式请手动填写绝对路径";
+    }
+    if (el.exportBrowserNote) el.exportBrowserNote.hidden = native;
+    if (el.exportSaveDirBtn) el.exportSaveDirBtn.disabled = state.exportDirBusy;
+    if (el.exportResetDirBtn) el.exportResetDirBtn.disabled = state.exportDirBusy;
+    if (el.exportOpenDirBtn) el.exportOpenDirBtn.disabled = state.exportDirBusy;
+  }
+
+  async function saveExportDir(value, options) {
+    const opts = options || {};
+    if (state.exportDirBusy) return;
+    hideError(el.exportDirError);
+    const raw = String(value == null ? "" : value).trim();
+    if (raw && !looksLikeAbsolutePath(raw)) {
+      const message = "请填写绝对路径，例如 C:\\Users\\老师\\Downloads 或 /home/老师/Downloads。";
+      showError(el.exportDirError, message);
+      toast("导出路径需为绝对路径。", { error: true });
+      if (el.exportDirInput) el.exportDirInput.focus();
+      return;
+    }
+    state.exportDirBusy = true;
+    syncExportDirPanel();
+    try {
+      const saved = await apiRequest("/api/settings", {
+        method: "PUT",
+        json: { export_dir: raw },
+        timeout: 15000,
+      });
+      if (saved && typeof saved === "object") {
+        state.settings = Object.assign({}, state.settings, saved);
+      }
+      if (!saved || typeof saved.export_dir !== "string") {
+        state.settings = Object.assign({}, state.settings, { export_dir: raw });
+      }
+      state.exportDirDirty = false;
+      syncExportDirPanel({ force: true });
+      toast(opts.reset || !raw ? "已恢复默认导出位置。" : "导出路径已保存。");
+    } catch (error) {
+      const message = settingsErrorMessage(error, "保存导出路径失败，请重试。");
+      showError(el.exportDirError, message);
+      toast(message, { error: true });
+    } finally {
+      state.exportDirBusy = false;
+      syncExportDirPanel();
+    }
+  }
+
+  async function resetExportDir() {
+    if (state.exportDirBusy) return;
+    if (el.exportDirInput) el.exportDirInput.value = "";
+    state.exportDirDirty = false;
+    await saveExportDir("", { reset: true });
+  }
+
+  async function chooseExportFolder() {
+    if (!state.native || state.exportDirBusy) return;
+    if (typeof state.native.choose_folder !== "function") {
+      toast("当前版本不支持选择文件夹，请手动填写绝对路径。", { error: true });
+      return;
+    }
+    hideError(el.exportDirError);
+    state.exportDirBusy = true;
+    syncExportDirPanel();
+    try {
+      const initial = (el.exportDirInput && el.exportDirInput.value.trim()) || exportEffectiveDirValue() || "";
+      const result = await state.native.choose_folder(initial);
+      if (result && typeof result === "object") {
+        if (result.ok === false && result.error) throw new Error(String(result.error));
+        const picked = String(result.path || "").trim();
+        if (picked && el.exportDirInput) {
+          el.exportDirInput.value = picked;
+          state.exportDirDirty = true;
+          toast("已选择文件夹，点击“保存路径”后生效。");
+        }
+      }
+    } catch (error) {
+      const message = (error && error.message) || "选择文件夹失败，请重试。";
+      showError(el.exportDirError, message);
+      toast(message, { error: true });
+    } finally {
+      state.exportDirBusy = false;
+      syncExportDirPanel();
+    }
+  }
+
+  async function openExportDir() {
+    if (state.exportDirBusy) return;
+    state.exportDirBusy = true;
+    syncExportDirPanel();
+    try {
+      const result = await apiRequest("/api/export/open", { method: "POST", json: {}, timeout: 15000 });
+      if (result && result.path) toast("已打开导出文件夹：" + result.path, { duration: 3800 });
+      else toast("已打开导出文件夹。");
+    } catch (error) {
+      toast(settingsErrorMessage(error, "无法打开导出文件夹。"), { error: true });
+    } finally {
+      state.exportDirBusy = false;
+      syncExportDirPanel();
+    }
+  }
+
   function exportFilename(response, scope) {
     const fallback = "班级作业板-" + (scope === "history" ? "历史作业-" : "") +
       localDateKey(new Date()).replace(/-/g, "") + ".png";
@@ -1236,8 +2083,25 @@
       button.disabled = true;
       button.textContent = "导出中…";
     }
+    const scopeKey = scope || "all";
+    // Desktop app or a configured export folder: the backend writes the PNG
+    // straight into the folder and reports the full path. Plain browsers
+    // without a configured folder keep the original download behaviour.
+    const saveDirectly = Boolean(state.native) || Boolean(exportDirValue());
     try {
-      const response = await fetch("/api/export/image?scope=" + encodeURIComponent(scope || "all"), {
+      if (saveDirectly) {
+        const result = await apiRequest("/api/export/image?scope=" + encodeURIComponent(scopeKey), {
+          method: "POST",
+          json: {},
+          timeout: 60000,
+        });
+        if (result && result.ok === false) throw new Error(result.error || "导出失败。");
+        const target = result && (result.path || result.directory || result.filename);
+        if (!target) throw new Error("导出完成，但未返回保存路径。");
+        toast("已导出到：" + target, { duration: 5600 });
+        return;
+      }
+      const response = await fetch("/api/export/image?scope=" + encodeURIComponent(scopeKey), {
         cache: "no-store",
       });
       if (!response.ok) {
@@ -1251,7 +2115,7 @@
         throw new Error(message);
       }
       const blob = await response.blob();
-      const name = exportFilename(response, scope || "all");
+      const name = exportFilename(response, scopeKey);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -1263,7 +2127,7 @@
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
       toast("已导出图片：" + name);
     } catch (error) {
-      toast(error.message || "导出图片失败，请稍后重试。", { error: true });
+      toast(settingsErrorMessage(error, "导出图片失败，请稍后重试。"), { error: true });
     } finally {
       state.exporting = false;
       if (button) {
@@ -2057,7 +2921,12 @@
       } catch (error) {
         /* Polling will catch up; the action itself succeeded. */
       }
-      toast(current.mode === "edit" ? "作业已更新。" : "作业已发布到白板。");
+      const nowExpired = Boolean(saved && isExpiredAssignment(saved));
+      if (nowExpired) {
+        toast("作业已保存；已截止作业只在“历史”中显示。", { duration: 4600 });
+      } else {
+        toast(current.mode === "edit" ? "作业已更新。" : "作业已发布到白板。");
+      }
     } catch (error) {
       showError(el.formError, error.message || "保存失败，请重试。");
       const formError = el.formError;
@@ -2198,10 +3067,28 @@
     if (el.countdownDateInput) {
       el.countdownDateInput.value = "";
       el.countdownDateInput.dataset.lastValid = "";
+      el.countdownDateInput.dataset.invalid = "";
     }
+    syncCountdownQuickChips("");
     if (el.countdownSaveBtn) el.countdownSaveBtn.textContent = "添加倒计日";
     if (el.countdownCancelEditBtn) el.countdownCancelEditBtn.hidden = true;
     hideError(el.countdownError);
+  }
+
+  function quickCountdownDate(kind) {
+    if (kind === "today") return localDateKey(new Date());
+    if (kind === "tomorrow") return localDateKey(new Date(Date.now() + 86400000));
+    return localDateKey(new Date(Date.now() + 7 * 86400000));
+  }
+
+  function syncCountdownQuickChips(iso) {
+    if (!el.countdownDialog) return;
+    $$("[data-countdown-quick]", el.countdownDialog).forEach((button) => {
+      const target = quickCountdownDate(button.dataset.countdownQuick);
+      const active = Boolean(iso) && iso === target;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
   }
 
   function openCountdownDialog() {
@@ -2215,8 +3102,11 @@
   function fillCountdownForm(item) {
     state.countdownEditingId = item.id;
     el.countdownTitleInput.value = item.title;
-    el.countdownDateInput.value = item.target_date;
-    el.countdownDateInput.dataset.lastValid = item.target_date || "";
+    const display = isoToCountdownDisplay(item.target_date);
+    el.countdownDateInput.value = display;
+    el.countdownDateInput.dataset.lastValid = display;
+    el.countdownDateInput.dataset.invalid = "";
+    syncCountdownQuickChips(item.target_date || "");
     el.countdownSaveBtn.textContent = "保存修改";
     el.countdownCancelEditBtn.hidden = false;
     hideError(el.countdownError);
@@ -2227,22 +3117,21 @@
 
   async function saveCountdown() {
     const title = el.countdownTitleInput.value.trim();
-    const target = el.countdownDateInput.value;
+    const parsedDate = parseCountdownInput(el.countdownDateInput.value);
     if (!title) {
       showError(el.countdownError, "请填写倒计日名称。");
       el.countdownTitleInput.focus();
       return;
     }
-    if (!target) {
-      showError(el.countdownError, "请选择目标日期。");
+    if (el.countdownDateInput.dataset.invalid === "1" || parsedDate.error || !parsedDate.iso) {
+      showError(el.countdownError, COUNTDOWN_DATE_ERROR);
       el.countdownDateInput.focus();
       return;
     }
-    if (!isValidDateValue(target)) {
-      showError(el.countdownError, "目标日期无效：年份需为 4 位数（2000–2100），且日期需真实存在。");
-      el.countdownDateInput.focus();
-      return;
-    }
+    const target = parsedDate.iso;
+    const display = isoToCountdownDisplay(target);
+    el.countdownDateInput.value = display;
+    el.countdownDateInput.dataset.lastValid = display;
     hideError(el.countdownError);
     const editingId = state.countdownEditingId;
     const method = editingId ? "PUT" : "POST";
@@ -2312,6 +3201,7 @@
     document.documentElement.style.setProperty("--font-scale", String(scale));
     syncFontControls();
     window.requestAnimationFrame(fitNoteTitles);
+    scheduleDesktopLayout({ immediate: true, force: true });
     scheduleDesktopRegion();
     if (opts.persist) {
       window.clearTimeout(state.fontSaveTimer);
@@ -2493,6 +3383,7 @@
       el.topmostSwitch.title = available ? "切换窗口置顶" : "浏览器模式不支持独立窗口置顶";
     }
     syncAutostartControl();
+    syncExportDirPanel();
   }
 
   function renderGuideStep() {
@@ -2570,6 +3461,7 @@
     }
     clearParentSyncTokenInput();
     state.parentSyncStatusError = "";
+    state.exportDirDirty = false;
     state.settingsTab = tab || "display";
     syncSettingsForm();
     el.settingsDialog.showModal();
@@ -2589,6 +3481,8 @@
     syncFontControls();
     syncWindowModeControl();
     syncNativeControls();
+    syncNoteHeightControl();
+    syncExportDirPanel({ force: true });
     fillPresetSubjectOptions();
     resetPresetForm();
     renderPresetList();
@@ -2990,7 +3884,7 @@
   function normalizeParentSyncUrl(value) {
     const raw = String(value == null ? "" : value).trim();
     if (!raw) return { url: DEFAULT_PARENT_SYNC_URL, fallback: true };
-    if (/\s/.test(raw)) return { error: "家长页地址不能包含空格。" };
+    if (/\s/.test(raw)) return { error: "三方共阅地址不能包含空格。" };
     let parsed = null;
     try {
       parsed = new URL(raw);
@@ -2998,13 +3892,13 @@
       parsed = null;
     }
     if (!parsed || !/^https?:$/.test(parsed.protocol) || !parsed.hostname) {
-      return { error: "家长页地址需为 http:// 或 https:// 开头的完整地址，例如 https://homework.fire-tnt.cn。" };
+      return { error: "三方共阅地址需为 http:// 或 https:// 开头的完整地址，例如 https://homework.fire-tnt.cn。" };
     }
     if (parsed.username || parsed.password) {
-      return { error: "家长页地址不能包含账号或密码。" };
+      return { error: "三方共阅地址不能包含账号或密码。" };
     }
     if (parsed.search || parsed.hash) {
-      return { error: "家长页地址不能包含 ? 参数或 # 锚点，请填写根地址。" };
+      return { error: "三方共阅地址不能包含 ? 参数或 # 锚点，请填写根地址。" };
     }
     return { url: raw.replace(/\/+$/, ""), fallback: false };
   }
@@ -3047,8 +3941,52 @@
     const enabled = parentSyncIsEnabled();
     el.parentSyncEnabledSwitch.setAttribute("aria-checked", enabled ? "true" : "false");
     el.parentSyncEnabledSwitch.title = enabled
-      ? "当前已启用，点击关闭家长页自动同步"
-      : "当前未启用，点击启用家长页自动同步";
+      ? "当前已启用，点击关闭三方共阅自动同步"
+      : "当前未启用，点击启用三方共阅自动同步";
+  }
+
+  function parentSyncHourlyFullEnabled() {
+    if (state.settings && typeof state.settings.parent_sync_hourly_full === "boolean") {
+      return state.settings.parent_sync_hourly_full;
+    }
+    return true;
+  }
+
+  function syncParentSyncHourlySwitch() {
+    if (!el.parentSyncHourlySwitch) return;
+    const enabled = parentSyncHourlyFullEnabled();
+    el.parentSyncHourlySwitch.setAttribute("aria-checked", enabled ? "true" : "false");
+    el.parentSyncHourlySwitch.title = enabled
+      ? "当前每小时全量校准；点击关闭，仅增量推送"
+      : "当前仅增量推送；点击开启每小时全量校准";
+  }
+
+  async function toggleParentSyncHourly() {
+    if (!el.parentSyncHourlySwitch || state.parentSyncBusy) return;
+    hideError(el.parentSyncError);
+    const previous = parentSyncHourlyFullEnabled();
+    const next = !previous;
+    el.parentSyncHourlySwitch.setAttribute("aria-checked", next ? "true" : "false");
+    state.parentSyncBusy = "hourly";
+    updateParentSyncBusyUi();
+    try {
+      const saved = await apiRequest("/api/settings", {
+        method: "PUT",
+        json: { parent_sync_hourly_full: next },
+      });
+      state.parentSyncStatusSeq += 1;
+      if (saved) state.settings = Object.assign({}, state.settings, saved);
+      state.settings = Object.assign({}, state.settings, { parent_sync_hourly_full: next });
+      toast(next ? "已开启每小时全量同步。" : "已关闭每小时全量同步，仅增量推送。");
+    } catch (error) {
+      state.settings = Object.assign({}, state.settings, { parent_sync_hourly_full: previous });
+      const message = settingsErrorMessage(error, "切换每小时全量同步失败，请稍后重试。");
+      showError(el.parentSyncError, message);
+      toast(message, { error: true });
+    } finally {
+      state.parentSyncBusy = null;
+      syncParentSyncPanel({ resetUrl: false });
+    }
   }
 
   function syncParentSyncTokenUi() {
@@ -3062,8 +4000,8 @@
       setNodeText(
         el.parentSyncTokenState,
         configured
-          ? "已配置推送令牌（不会回显）；留空表示不修改，输入新令牌可更换。"
-          : "尚未配置推送令牌。请粘贴 PUSH_TOKEN 后点击“保存并同步”。"
+          ? "已配置令牌（不回显）；留空不修改，输入新令牌可更换。"
+          : "尚未配置令牌，请粘贴 PUSH_TOKEN 后保存并同步。"
       );
       el.parentSyncTokenState.classList.toggle("is-configured", configured);
     }
@@ -3084,6 +4022,7 @@
       setNodeText(el.parentSyncRunBtnText, inProgress ? "正在同步…" : "立即同步");
     }
     if (el.parentSyncEnabledSwitch) el.parentSyncEnabledSwitch.disabled = Boolean(busy);
+    if (el.parentSyncHourlySwitch) el.parentSyncHourlySwitch.disabled = Boolean(busy);
   }
 
   function renderParentSyncStatus() {
@@ -3129,7 +4068,7 @@
     if (el.parentSyncMessageRow && el.parentSyncStatusMessage) {
       let message = "";
       if (hasLast && typeof last.message === "string") message = last.message.trim();
-      if (!message && failed) message = "同步失败，请检查家长页地址与推送令牌后重试。";
+      if (!message && failed) message = "同步失败，请检查三方共阅地址与推送令牌后重试。";
       if (message) {
         setNodeText(el.parentSyncStatusMessage, message);
         el.parentSyncMessageRow.classList.toggle("is-error", failed);
@@ -3144,11 +4083,16 @@
     if (el.parentSyncStatusMeta) {
       const chips = [];
       if (hasLast) {
+        if (last.mode === "incremental") chips.push({ text: "增量", tone: "is-mode" });
+        else if (last.mode === "full") chips.push({ text: "全量", tone: "is-mode" });
         if (typeof last.assignments === "number" && Number.isFinite(last.assignments)) {
           chips.push({ text: "作业 " + last.assignments + " 项", tone: "" });
         }
         if (typeof last.images === "number" && Number.isFinite(last.images)) {
           chips.push({ text: "图片 " + last.images + " 张", tone: "" });
+        }
+        if (typeof last.bytes === "number" && Number.isFinite(last.bytes) && last.bytes > 0) {
+          chips.push({ text: formatApproxBytes(last.bytes), tone: "" });
         }
         if (last.skipped === true) chips.push({ text: "未变化，已跳过", tone: "is-gold" });
         if (succeeded && last.skipped !== true) chips.push({ text: "已同步", tone: "is-ok" });
@@ -3166,7 +4110,7 @@
       if (state.parentSyncStatusError && !busyVisual) {
         note = "暂时无法读取同步状态：" + state.parentSyncStatusError + "（会自动重试）";
       } else if (!enabled) {
-        note = "当前未启用家长页同步：不会上传任何内容。";
+        note = "当前未启用三方共阅同步：不会上传任何内容。";
       } else if (!configured) {
         note = "请先填写并保存推送令牌（PUSH_TOKEN），再开始同步。";
       } else if (state.parentSyncLoaded && !hasLast && !busyVisual) {
@@ -3192,6 +4136,7 @@
       if (!info.error) el.parentOpenPageBtn.href = info.url;
     }
     syncParentSyncSwitch();
+    syncParentSyncHourlySwitch();
     syncParentSyncTokenUi();
     updateParentSyncBusyUi();
     renderParentSyncStatus();
@@ -3203,6 +4148,7 @@
     if (typeof status.enabled === "boolean") patch.parent_sync_enabled = status.enabled;
     if (typeof status.url === "string" && status.url) patch.parent_sync_url = status.url;
     if (typeof status.token_configured === "boolean") patch.parent_sync_configured = status.token_configured;
+    if (typeof status.parent_sync_hourly_full === "boolean") patch.parent_sync_hourly_full = status.parent_sync_hourly_full;
     if (status.last && typeof status.last === "object") patch.parent_sync_last = status.last;
     if (Object.keys(patch).length) state.settings = Object.assign({}, state.settings || {}, patch);
   }
@@ -3246,7 +4192,10 @@
         state.parentSyncLoaded = true;
         state.parentSyncStatusError = "";
         applyParentSyncStatusToState(status);
-        if (!state.parentSyncBusy) syncParentSyncSwitch();
+        if (!state.parentSyncBusy) {
+          syncParentSyncSwitch();
+          syncParentSyncHourlySwitch();
+        }
         syncParentSyncTokenUi();
         updateParentSyncBusyUi();
         renderParentSyncStatus();
@@ -3254,7 +4203,7 @@
     } catch (error) {
       if (seq !== state.parentSyncStatusSeq) return;
       let message = (error && error.message) || "无法读取同步状态。";
-      if (error && error.status === 404) message = "当前版本未提供家长页同步接口。";
+      if (error && error.status === 404) message = "当前版本未提供三方共阅同步接口。";
       else if (message.length > 120 || message.indexOf("<") !== -1) message = "无法读取同步状态。";
       state.parentSyncStatusError = message;
       renderParentSyncStatus();
@@ -3285,25 +4234,25 @@
     const skipped = Boolean(last && last.skipped === true);
     const succeeded = Boolean(last && last.ok === true);
     const rawFailure = last && typeof last.message === "string" ? last.message.trim() : "";
-    const failure = rawFailure || "请检查家长页地址与推送令牌。";
+    const failure = rawFailure || "请检查三方共阅地址与推送令牌。";
     const failureToast = /^推送失败/.test(failure) ? failure : "同步失败：" + failure;
-    const defaultPrefix = opts.usedDefault ? "家长页地址已恢复默认；" : "";
+    const defaultPrefix = opts.usedDefault ? "三方共阅地址已恢复默认；" : "";
     if (opts.fromSave) {
       if (failed) {
-        toast("家长页设置已保存，但" + failureToast, { error: true, duration: 5600 });
+        toast("三方共阅设置已保存，但" + failureToast, { error: true, duration: 5600 });
       } else if (skipped) {
-        toast(defaultPrefix + "家长页设置已保存；作业没有变化，已跳过同步。", { duration: 4600 });
+        toast(defaultPrefix + "三方共阅设置已保存；作业没有变化，已跳过同步。", { duration: 4600 });
       } else if (succeeded) {
-        toast(defaultPrefix + "家长页设置已保存，并已同步到家长页。");
+        toast(defaultPrefix + "三方共阅设置已保存，并已同步到三方共阅。");
       } else {
-        toast(defaultPrefix + "家长页设置已保存，已开始同步。");
+        toast(defaultPrefix + "三方共阅设置已保存，已开始同步。");
       }
     } else if (failed) {
       toast(failureToast, { error: true, duration: 5600 });
     } else if (skipped) {
       toast("作业内容没有变化，已跳过本次同步。");
     } else if (succeeded) {
-      toast("已同步到家长页。");
+      toast("已同步到三方共阅。");
     } else {
       toast("已开始同步，请稍候查看状态。");
     }
@@ -3338,14 +4287,14 @@
       });
       if (next && token) clearParentSyncTokenInput();
       if (next) {
-        toast(token ? "已启用家长页同步并保存令牌，正在推送最新作业…" : "已启用家长页同步，正在推送最新作业…");
+        toast(token ? "已启用三方共阅同步并保存令牌，正在推送最新作业…" : "已启用三方共阅同步，正在推送最新作业…");
       } else {
-        toast("已关闭家长页同步，不再自动推送。");
+        toast("已关闭三方共阅同步，不再自动推送。");
       }
       if (parentSyncPanelActive()) refreshParentSyncStatus();
     } catch (error) {
       el.parentSyncEnabledSwitch.setAttribute("aria-checked", previous ? "true" : "false");
-      const message = (error && error.message) || "切换家长页同步失败，请稍后重试。";
+      const message = (error && error.message) || "切换三方共阅同步失败，请稍后重试。";
       showError(el.parentSyncError, message);
       toast(message, { error: true });
       if (next && !token && el.parentSyncTokenInput) el.parentSyncTokenInput.focus();
@@ -3402,14 +4351,14 @@
         await performParentSync({ fromSave: true, usedDefault: urlResult.fallback && !rawUrl });
       } catch (runError) {
         let message = (runError && runError.message) || "同步失败，请稍后重试。";
-        if (runError && runError.status === 404) message = "同步失败：当前版本的服务端未提供家长页同步接口。";
+        if (runError && runError.status === 404) message = "同步失败：当前版本的服务端未提供三方共阅同步接口。";
         showError(el.parentSyncError, message);
         toast(message, { error: true });
         if (parentSyncPanelActive()) refreshParentSyncStatus();
       }
     } catch (error) {
-      let message = (error && error.message) || "保存家长页设置失败，请重试。";
-      if (error && error.status === 404) message = "保存失败：当前版本的服务端未提供家长页同步接口。";
+      let message = (error && error.message) || "保存三方共阅设置失败，请重试。";
+      if (error && error.status === 404) message = "保存失败：当前版本的服务端未提供三方共阅同步接口。";
       showError(el.parentSyncError, message);
       toast(message, { error: true });
     } finally {
@@ -3431,8 +4380,8 @@
     }
     hideError(el.parentSyncError);
     if (!parentSyncIsEnabled()) {
-      showError(el.parentSyncError, "家长页同步尚未启用：请先开启“启用家长页同步”开关，或点击“保存并同步”。");
-      toast("请先开启“启用家长页同步”开关。", { error: true });
+      showError(el.parentSyncError, "三方共阅同步尚未启用：请先开启“启用三方共阅同步”开关，或点击“保存并同步”。");
+      toast("请先开启“启用三方共阅同步”开关。", { error: true });
       if (el.parentSyncEnabledSwitch) el.parentSyncEnabledSwitch.focus();
       return;
     }
@@ -3448,7 +4397,7 @@
       await performParentSync({ fromSave: false, usedDefault: false });
     } catch (error) {
       let message = (error && error.message) || "同步失败，请稍后重试。";
-      if (error && error.status === 404) message = "同步失败：当前版本的服务端未提供家长页同步接口。";
+      if (error && error.status === 404) message = "同步失败：当前版本的服务端未提供三方共阅同步接口。";
       showError(el.parentSyncError, message);
       toast(message, { error: true });
       if (parentSyncPanelActive()) refreshParentSyncStatus();
@@ -3467,7 +4416,7 @@
       return;
     }
     const copied = await copyText(info.url);
-    if (copied) toast("家长页链接已复制：" + info.url, { duration: 3600 });
+    if (copied) toast("三方共阅链接已复制：" + info.url, { duration: 3600 });
     else toast("复制失败，请手动选择地址复制。", { error: true });
   }
 
@@ -3624,6 +4573,7 @@
     el.addAssignmentBtn.addEventListener("click", () => openAssignmentDialog("create"));
     el.emptyAddBtn.addEventListener("click", () => openAssignmentDialog("create"));
     if (el.emptyGuideBtn) el.emptyGuideBtn.addEventListener("click", openGuide);
+    if (el.emptyHistoryBtn) el.emptyHistoryBtn.addEventListener("click", openHistoryDialog);
     if (el.assignmentDeleteBtn) {
       el.assignmentDeleteBtn.addEventListener("click", () => {
         const current = state.assignment;
@@ -3719,6 +4669,80 @@
       el.windowModeControl.addEventListener("click", (event) => {
         const button = event.target.closest("[data-window-mode]");
         if (button) setWindowMode(button.dataset.windowMode);
+      });
+    }
+    if (el.noteHeightControl) {
+      el.noteHeightControl.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-note-height-tier]");
+        if (button) setNoteHeightTier(button.dataset.noteHeightTier);
+      });
+    }
+
+    // “今日天时” triggers: classic clock, desktop clock/button; keyboard too.
+    if (el.clockBox) {
+      el.clockBox.addEventListener("click", openAlmanac);
+      el.clockBox.addEventListener("keydown", (event) => {
+        if (event.target !== el.clockBox) return;
+        if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+          event.preventDefault();
+          openAlmanac();
+        }
+      });
+    }
+    if (el.desktopClock) {
+      let clockPointer = null;
+      el.desktopClock.addEventListener("pointerdown", (event) => {
+        if (event.target.closest("#desktopAlmanacBtn")) return;
+        clockPointer = { x: event.screenX, y: event.screenY };
+      });
+      el.desktopClock.addEventListener("click", (event) => {
+        if (event.target.closest("#desktopAlmanacBtn")) return;
+        const start = clockPointer;
+        clockPointer = null;
+        if (start && (Math.abs(event.screenX - start.x) > 8 || Math.abs(event.screenY - start.y) > 8)) return;
+        openAlmanac();
+      });
+      el.desktopClock.addEventListener("keydown", (event) => {
+        if (event.target !== el.desktopClock) return;
+        if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+          event.preventDefault();
+          openAlmanac();
+        }
+      });
+    }
+    if (el.desktopAlmanacBtn) {
+      // Keep the button clickable instead of starting a native window drag.
+      el.desktopAlmanacBtn.addEventListener("mousedown", (event) => event.stopPropagation());
+      el.desktopAlmanacBtn.addEventListener("pointerdown", (event) => event.stopPropagation());
+      el.desktopAlmanacBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openAlmanac();
+      });
+    }
+    if (el.almanacBody) {
+      el.almanacBody.addEventListener("click", (event) => {
+        if (event.target.closest("[data-almanac-retry]")) loadAlmanac();
+      });
+    }
+    if (el.almanacDialog) {
+      el.almanacDialog.addEventListener("click", (event) => {
+        if (event.target === el.almanacDialog) closeAlmanac();
+      });
+      el.almanacDialog.addEventListener("close", () => {
+        state.almanacRequestSeq += 1;
+        const target = state.almanacReturnFocus;
+        state.almanacReturnFocus = null;
+        if (target && document.contains(target)) {
+          try {
+            target.focus({ preventScroll: true });
+          } catch (error) {
+            try {
+              target.focus();
+            } catch (ignored) {
+              /* best effort */
+            }
+          }
+        }
       });
     }
 
@@ -3908,33 +4932,91 @@
 
     // Countdown dialog
     if (el.countdownDateInput) {
+      const input = el.countdownDateInput;
       const normalizeCountdownDate = () => {
-        const badInput = Boolean(el.countdownDateInput.validity && el.countdownDateInput.validity.badInput);
-        if (badInput || (el.countdownDateInput.value && !isValidDateValue(el.countdownDateInput.value))) {
-          el.countdownDateInput.value = el.countdownDateInput.dataset.lastValid || "";
-          showError(el.countdownError, "目标日期无效：年份需为 4 位数（2000–2100），且日期需真实存在；已恢复上一次有效日期。");
-        } else if (!el.countdownDateInput.value) {
-          el.countdownDateInput.dataset.lastValid = "";
+        // Once a date was rejected, keep the rejection sticky until the user
+        // edits the field again, so the change+blur pair (or clicking save)
+        // cannot silently fall back to the previous valid date.
+        if (input.dataset.invalid === "1") {
+          input.value = input.dataset.lastValid || "";
+          syncCountdownQuickChips("");
+          showError(el.countdownError, COUNTDOWN_DATE_ERROR);
+          return;
+        }
+        const parsed = parseCountdownInput(input.value);
+        if (!String(input.value || "").trim()) {
+          input.value = "";
+          input.dataset.lastValid = "";
+          input.dataset.invalid = "";
+          syncCountdownQuickChips("");
+          hideError(el.countdownError);
+          return;
+        }
+        if (parsed.error || !parsed.iso) {
+          input.value = input.dataset.lastValid || "";
+          input.dataset.invalid = "1";
+          syncCountdownQuickChips("");
+          showError(el.countdownError, COUNTDOWN_DATE_ERROR);
+          return;
+        }
+        const display = isoToCountdownDisplay(parsed.iso);
+        input.value = display;
+        input.dataset.lastValid = display;
+        input.dataset.invalid = "";
+        syncCountdownQuickChips(parsed.iso);
+        hideError(el.countdownError);
+      };
+      input.addEventListener("input", () => {
+        const formatted = formatCountdownInput(input.value);
+        if (formatted !== input.value) input.value = formatted;
+        const parsed = parseCountdownInput(input.value);
+        if (parsed.iso) {
+          input.dataset.lastValid = isoToCountdownDisplay(parsed.iso);
+          input.dataset.invalid = "";
+          syncCountdownQuickChips(parsed.iso);
           hideError(el.countdownError);
         } else {
-          el.countdownDateInput.dataset.lastValid = el.countdownDateInput.value;
-          hideError(el.countdownError);
+          input.dataset.invalid = input.value.trim() ? "1" : "";
+          syncCountdownQuickChips("");
         }
-      };
-      el.countdownDateInput.addEventListener("change", normalizeCountdownDate);
-      el.countdownDateInput.addEventListener("blur", normalizeCountdownDate);
+      });
+      input.addEventListener("paste", (event) => {
+        const clipboard = event.clipboardData || window.clipboardData;
+        if (!clipboard) return;
+        const text = clipboard.getData("text");
+        if (text == null) return;
+        event.preventDefault();
+        input.value = formatCountdownInput(text);
+        const parsed = parseCountdownInput(input.value);
+        if (parsed.iso) {
+          input.dataset.lastValid = isoToCountdownDisplay(parsed.iso);
+          input.dataset.invalid = "";
+          syncCountdownQuickChips(parsed.iso);
+          hideError(el.countdownError);
+        } else {
+          input.dataset.invalid = input.value.trim() ? "1" : "";
+        }
+      });
+      input.addEventListener("change", normalizeCountdownDate);
+      input.addEventListener("blur", normalizeCountdownDate);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          normalizeCountdownDate();
+        }
+      });
     }
     const countdownQuickRow = $("[data-countdown-quick]", el.countdownDialog)?.parentElement;
     if (countdownQuickRow) {
       countdownQuickRow.addEventListener("click", (event) => {
         const button = event.target.closest("[data-countdown-quick]");
         if (!button) return;
-        const kind = button.dataset.countdownQuick;
-        const value = kind === "today" ? localDateKey(new Date())
-          : kind === "tomorrow" ? localDateKey(new Date(Date.now() + 86400000))
-          : localDateKey(new Date(Date.now() + 7 * 86400000));
-        el.countdownDateInput.value = value;
-        el.countdownDateInput.dataset.lastValid = value;
+        const value = quickCountdownDate(button.dataset.countdownQuick);
+        const display = isoToCountdownDisplay(value);
+        el.countdownDateInput.value = display;
+        el.countdownDateInput.dataset.lastValid = display;
+        el.countdownDateInput.dataset.invalid = "";
+        syncCountdownQuickChips(value);
         hideError(el.countdownError);
       });
     }
@@ -4021,6 +5103,24 @@
     if (el.exportImageBtn) {
       el.exportImageBtn.addEventListener("click", () => exportBoardImage("all", el.exportImageBtn));
     }
+    if (el.exportDirInput) {
+      el.exportDirInput.addEventListener("input", () => {
+        state.exportDirDirty = true;
+        hideError(el.exportDirError);
+      });
+      el.exportDirInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          saveExportDir(el.exportDirInput.value);
+        }
+      });
+    }
+    if (el.exportSaveDirBtn) {
+      el.exportSaveDirBtn.addEventListener("click", () => saveExportDir(el.exportDirInput ? el.exportDirInput.value : ""));
+    }
+    if (el.exportResetDirBtn) el.exportResetDirBtn.addEventListener("click", resetExportDir);
+    if (el.exportChooseFolderBtn) el.exportChooseFolderBtn.addEventListener("click", chooseExportFolder);
+    if (el.exportOpenDirBtn) el.exportOpenDirBtn.addEventListener("click", openExportDir);
 
     // Class info
     el.saveClassInfoBtn.addEventListener("click", saveClassInfo);
@@ -4063,6 +5163,9 @@
     // Parent page sync
     if (el.parentSyncEnabledSwitch) {
       el.parentSyncEnabledSwitch.addEventListener("click", toggleParentSync);
+    }
+    if (el.parentSyncHourlySwitch) {
+      el.parentSyncHourlySwitch.addEventListener("click", toggleParentSyncHourly);
     }
     if (el.parentSyncUrlInput) {
       el.parentSyncUrlInput.addEventListener("input", () => {
@@ -4172,6 +5275,7 @@
     }
     window.addEventListener("resize", () => {
       window.requestAnimationFrame(fitNoteTitles);
+      scheduleDesktopLayout(false);
       scheduleDesktopRegion();
     });
   }
@@ -4195,7 +5299,25 @@
     window.setTimeout(detectNative, 400);
     window.setTimeout(detectNative, 1200);
     if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => window.requestAnimationFrame(fitNoteTitles)).catch(() => {});
+      document.fonts.ready.then(() => {
+        window.requestAnimationFrame(fitNoteTitles);
+        scheduleDesktopLayout({ immediate: true, force: true });
+      }).catch(() => {});
+    }
+    if (IS_DESKTOP && el.contentMain) {
+      if (typeof ResizeObserver === "function") {
+        state.desktopResizeObserver = new ResizeObserver(() => {
+          if (state.desktopLayoutBusy) {
+            state.desktopLayoutPending = true;
+            return;
+          }
+          scheduleDesktopLayout(false);
+        });
+        state.desktopResizeObserver.observe(el.contentMain);
+      }
+      el.contentMain.addEventListener("load", (event) => {
+        if (event.target && event.target.tagName === "IMG") scheduleDesktopLayout(true);
+      }, true);
     }
     scheduleDesktopRegion(true);
     renderWeather();
@@ -4203,6 +5325,7 @@
     window.setInterval(() => loadWeather(false), 15 * 60 * 1000);
 
     el.assignmentGrid.innerHTML = '<div class="loading-grid">正在读取作业记录…</div>';
+    if (IS_DESKTOP) scheduleDesktopLayout(true);
     if (!state.pollStarted) {
       state.pollStarted = true;
       refreshBoard().catch(() => {});

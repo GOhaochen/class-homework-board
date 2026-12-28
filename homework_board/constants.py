@@ -6,13 +6,13 @@ from __future__ import annotations
 
 APP_NAME = "班级作业板"
 APP_ID = "ClassHomeworkBoard"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 AUTHOR = "BD1BWG"
 LICENSE_NAME = "GPL-3.0-or-later"
 DESCRIPTION = "面向教室电子白板的作业发布、查看与留存工具"
 
 #: Default read-only parent portal endpoint (Cloudflare Pages). The URL can be
-#: changed in Settings → 家长页 for self-hosted deployments.
+#: changed in Settings → 三方共阅 for self-hosted deployments.
 DEFAULT_PARENT_SYNC_URL = "https://homework.fire-tnt.cn"
 PARENT_SYNC_TOKEN_MIN_LENGTH = 8
 PARENT_SYNC_TOKEN_MAX_LENGTH = 256

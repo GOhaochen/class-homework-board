@@ -4766,3 +4766,734 @@
 .desktop-page .desktop-clock-icon {
   display: none !important;
 }
+
+/* =====================================================================
+   v1.4.0 — 便签满宽日期/倒计日、四档高度、均衡两列、导出路径、今日天时
+   ===================================================================== */
+
+/* ---------- Desktop note: fixed top, auto bottom ---------- */
+.desktop-page {
+  --note-top: 1rem;
+  --note-gap-y: .5rem;
+  /* JS replaces these inline on <body> after measuring the content. */
+  --note-height: calc(10 * var(--note-panel-height));
+  --note-bottom: calc(var(--note-top) + var(--note-height));
+  --note-cards-top: calc(var(--note-top) + var(--note-panel-height) + var(--note-gap-y) + var(--note-panel-height) + var(--note-gap-y));
+  --note-dock-reserve: 4.2rem;
+  --note-dock-shift: 0px;
+}
+
+.desktop-page .app-shell {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.desktop-page .content {
+  position: fixed;
+  top: var(--note-cards-top);
+  right: 0;
+  bottom: calc(100vh - var(--note-bottom) + var(--note-dock-reserve));
+  left: 0;
+  height: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  z-index: 61;
+}
+
+.desktop-page .content-inner {
+  padding: 0 var(--note-pad);
+}
+
+.desktop-page .assignment-grid {
+  display: block;
+  padding-top: 0;
+}
+
+.desktop-page .desktop-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--note-gap);
+  align-items: start;
+}
+
+.desktop-page .desktop-column {
+  display: flex;
+  flex-direction: column;
+  row-gap: .5rem;
+  min-width: 0;
+}
+
+.desktop-page .assignment-card {
+  height: auto;
+  min-height: 6rem;
+  width: 100%;
+  align-self: start;
+  box-sizing: border-box;
+}
+
+/* ---------- Full-width date bar + countdown bar, stacked ---------- */
+.desktop-page .desktop-clock {
+  top: var(--note-top);
+  left: var(--note-pad);
+  right: var(--note-pad);
+  width: auto;
+  height: var(--note-panel-height);
+  min-height: var(--note-panel-height);
+  max-height: var(--note-panel-height);
+  padding: .32rem .45rem .32rem .78rem;
+  gap: .5rem;
+  overflow: hidden;
+  cursor: grab;
+  z-index: 62;
+}
+
+.desktop-page .desktop-clock:active {
+  cursor: grabbing;
+}
+
+.desktop-almanac-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .28rem;
+  height: 2.2rem;
+  padding: .2rem .55rem;
+  border: 1px solid rgba(110, 87, 52, .2);
+  border-radius: 999px;
+  background: rgba(255, 253, 246, .78);
+  color: #7a5a22;
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.desktop-almanac-btn .icon {
+  width: .92rem;
+  height: .92rem;
+}
+
+.desktop-almanac-btn:hover {
+  border-color: rgba(29, 78, 66, .35);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.desktop-page .countdown-strip {
+  position: fixed;
+  top: calc(var(--note-top) + var(--note-panel-height) + var(--note-gap-y));
+  left: var(--note-pad);
+  right: var(--note-pad);
+  width: auto;
+  max-width: none;
+  height: var(--note-panel-height);
+  min-height: var(--note-panel-height);
+  max-height: var(--note-panel-height);
+  margin: 0;
+  padding: 0;
+  gap: .48rem;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+  box-sizing: border-box;
+  z-index: 64;
+}
+
+.desktop-page .countdown-card {
+  flex: 1 1 14.5rem;
+  width: auto;
+  min-width: 14.5rem;
+  max-width: 100%;
+  height: var(--note-panel-height);
+  min-height: var(--note-panel-height);
+  max-height: var(--note-panel-height);
+  box-sizing: border-box;
+}
+
+@media (max-width: 700px) {
+  .desktop-page .countdown-strip .countdown-card:nth-child(n + 2) {
+    display: flex;
+  }
+}
+
+/* ---------- Dock, QR and toasts follow the note's bottom edge ---------- */
+.desktop-page .desktop-dock {
+  left: calc(50% + var(--note-dock-shift, 0px));
+  bottom: calc(100vh - var(--note-bottom));
+}
+
+.desktop-page .desktop-qr-card {
+  gap: .12rem;
+  padding: .2rem .3rem .24rem;
+  bottom: calc(100vh - var(--note-bottom));
+}
+
+.desktop-qr-caption {
+  display: none;
+}
+
+.desktop-page .desktop-qr-caption {
+  display: block;
+  color: #4b3a22;
+  font-size: .6rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: .01em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.desktop-page.is-qr-cramped .desktop-qr-caption {
+  width: 3.2rem;
+  font-size: .5rem;
+  line-height: 1.2;
+  white-space: normal;
+}
+
+/* Offline marker covers only the QR image so the caption stays readable. */
+.desktop-page .desktop-qr-image {
+  position: relative;
+}
+
+.desktop-page .desktop-qr-image[hidden] {
+  display: grid !important;
+}
+
+.desktop-page .desktop-qr-card.is-offline::after {
+  display: none;
+}
+
+.desktop-page .desktop-qr-card.is-offline .desktop-qr-image::after {
+  content: "离线";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: .26rem;
+  background: rgba(255, 248, 229, .92);
+  color: #9b4b2e;
+  font-size: .66rem;
+  font-weight: 750;
+}
+
+.desktop-page #toastStack {
+  bottom: calc(100vh - var(--note-bottom) + 6.4rem);
+}
+
+.desktop-page .offline-banner {
+  top: calc(var(--note-cards-top) + .12rem);
+}
+
+.desktop-page .empty-state {
+  margin: 1.1rem auto 0;
+}
+
+.desktop-page .loading-grid {
+  margin: 1.1rem auto 0;
+}
+
+/* ---------- Classic clock: clickable "今日天时" entry ---------- */
+.clock {
+  position: relative;
+  border-radius: .8rem;
+  cursor: pointer;
+  transition: background-color .15s ease;
+}
+
+.clock:hover {
+  background: rgba(29, 78, 66, .05);
+}
+
+.clock-date-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.clock-almanac-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .18rem;
+  padding: .1rem .34rem;
+  border: 1px solid rgba(189, 138, 69, .38);
+  border-radius: 999px;
+  background: rgba(189, 138, 69, .12);
+  color: #8b6226;
+  font-size: .6rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.clock-almanac-btn .icon {
+  width: .72rem;
+  height: .72rem;
+}
+
+.clock-almanac-btn:hover {
+  border-color: rgba(29, 78, 66, .35);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* ---------- Settings: note height tiers ---------- */
+.note-height-section .section-desc {
+  margin-bottom: .72rem;
+}
+
+.note-height-control {
+  max-width: 25rem;
+}
+
+.settings-panel .range-input {
+  display: block;
+  max-width: 100%;
+  margin: 0;
+}
+
+.note-height-readout {
+  margin-top: .42rem;
+  color: var(--ink-soft);
+  font-weight: 650;
+}
+
+/* ---------- Settings: export folder ---------- */
+.export-path-block {
+  margin-top: .85rem;
+  padding: .85rem .9rem .95rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: #fffaf1;
+}
+
+.export-path-block .field {
+  margin: 0;
+}
+
+.export-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  margin-top: .38rem;
+}
+
+.export-path-row .text-input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.export-path-row .btn {
+  flex: 0 0 auto;
+}
+
+.export-path-block .field-hint {
+  overflow-wrap: anywhere;
+}
+
+.export-effective-path {
+  color: var(--brand);
+  font-weight: 650;
+}
+
+.export-browser-note {
+  color: #8a6a36;
+}
+
+.export-path-actions {
+  flex-wrap: wrap;
+}
+
+/* ---------- Parent sync: incremental/full mode chip ---------- */
+.parent-sync-chip.is-mode {
+  border-color: rgba(29, 78, 66, .24);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* ---------- 今日天时 card ---------- */
+.modal-almanac {
+  width: min(46rem, 95vw);
+}
+
+.almanac-card {
+  max-height: min(52rem, 90vh);
+}
+
+.almanac-head {
+  padding-bottom: .8rem;
+}
+
+.almanac-heading {
+  min-width: 0;
+}
+
+.almanac-body {
+  padding-bottom: 1rem;
+}
+
+.almanac-loading,
+.almanac-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  min-height: 14rem;
+  padding: 1.6rem 1rem;
+  color: var(--muted);
+  font-size: .88rem;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.almanac-spinner {
+  width: 1.8rem;
+  height: 1.8rem;
+  border: 2px solid rgba(29, 78, 66, .18);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: almanac-spin .9s linear infinite;
+}
+
+@keyframes almanac-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.almanac-error strong {
+  color: var(--ink-soft);
+  font-size: .98rem;
+}
+
+.almanac-error p {
+  margin: 0;
+  color: var(--muted);
+  font-size: .86rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.almanac-error-icon {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.almanac-error-icon .icon {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.almanac-hero {
+  display: flex;
+  flex-direction: column;
+  gap: .28rem;
+  margin-bottom: .85rem;
+}
+
+.almanac-hero-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.almanac-hero-date {
+  color: var(--ink);
+  font-size: 1.12rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.almanac-hero-lunar {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: .9rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.almanac-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .1rem .48rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: var(--muted);
+  font-size: .68rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.almanac-badge.is-today {
+  border-color: rgba(29, 78, 66, .22);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.almanac-badge.is-term {
+  border-color: rgba(189, 138, 69, .4);
+  background: var(--gold-soft);
+  color: #7a5a22;
+}
+
+.almanac-badge.is-soft {
+  background: #fffaf1;
+}
+
+.almanac-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .7rem;
+  margin-bottom: .7rem;
+}
+
+.almanac-block {
+  min-width: 0;
+  padding: .82rem .9rem .9rem;
+  border: 1px solid rgba(110, 87, 52, .16);
+  border-radius: .9rem;
+  background: linear-gradient(150deg, #fffdf7 0%, #fbf4e4 100%);
+}
+
+.almanac-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem .5rem;
+  margin-bottom: .42rem;
+}
+
+.almanac-block-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  color: var(--muted);
+  font-size: .74rem;
+  font-weight: 750;
+  letter-spacing: .04em;
+}
+
+.almanac-block-label .icon {
+  width: .9rem;
+  height: .9rem;
+  color: var(--gold);
+}
+
+.almanac-big {
+  display: block;
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 750;
+  line-height: 1.25;
+}
+
+.almanac-block-sub {
+  margin: .22rem 0 0;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.almanac-block-sub.is-next {
+  color: var(--ink-soft);
+}
+
+.almanac-sun {
+  margin-bottom: .7rem;
+}
+
+.almanac-sun-head {
+  justify-content: flex-start;
+}
+
+.almanac-place {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: .28rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .74rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.almanac-place .icon {
+  flex: 0 0 auto;
+  width: .88rem;
+  height: .88rem;
+  margin-top: .12rem;
+  color: var(--gold);
+}
+
+.almanac-sun-now {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .55rem;
+  margin: .15rem 0 .55rem;
+}
+
+.almanac-now {
+  min-width: 0;
+  padding: .55rem .65rem;
+  border: 1px solid rgba(110, 87, 52, .12);
+  border-radius: .7rem;
+  background: rgba(255, 255, 255, .66);
+}
+
+.almanac-now span {
+  display: block;
+  color: var(--muted);
+  font-size: .7rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.almanac-now strong {
+  display: block;
+  margin-top: .16rem;
+  color: var(--ink);
+  font-size: .95rem;
+  font-weight: 750;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.almanac-night-note,
+.almanac-day-note {
+  display: flex;
+  align-items: center;
+  gap: .38rem;
+  margin: .15rem 0 .55rem;
+  padding: .42rem .6rem;
+  border-radius: .6rem;
+  font-size: .78rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.almanac-night-note {
+  background: rgba(29, 78, 66, .08);
+  color: #285045;
+}
+
+.almanac-day-note {
+  background: var(--gold-soft);
+  color: #7a5a22;
+}
+
+.almanac-night-note .icon,
+.almanac-day-note .icon {
+  flex: 0 0 auto;
+  width: .9rem;
+  height: .9rem;
+}
+
+.almanac-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .42rem .7rem;
+  margin: .3rem 0 0;
+  padding: 0;
+}
+
+.almanac-fact-item {
+  min-width: 0;
+  padding: .42rem .55rem;
+  border-radius: .58rem;
+  background: rgba(255, 255, 255, .55);
+}
+
+.almanac-fact-item dt {
+  color: var(--muted);
+  font-size: .68rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.almanac-fact-item dd {
+  margin: .12rem 0 0;
+  color: var(--ink-soft);
+  font-size: .8rem;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.almanac-fact p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: .84rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.almanac-foot {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem .9rem;
+}
+
+.almanac-footnote {
+  flex: 1 1 16rem;
+  color: var(--muted);
+  font-size: .72rem;
+  line-height: 1.55;
+}
+
+@media (max-width: 620px) {
+  .almanac-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .almanac-sun-now {
+    grid-template-columns: 1fr;
+  }
+
+  .almanac-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .36rem .45rem;
+  }
+
+  .modal-almanac .almanac-head {
+    padding: 1.1rem 1.1rem .6rem;
+  }
+
+  .modal-almanac .almanac-body {
+    padding: 0 1.1rem .9rem;
+  }
+
+  .modal-almanac .modal-foot {
+    padding: .8rem 1.1rem;
+  }
+
+  .almanac-footnote {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .almanac-facts {
+    grid-template-columns: 1fr;
+  }
+
+  .almanac-block {
+    padding: .72rem .75rem .8rem;
+  }
+}

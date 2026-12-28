@@ -5,6 +5,12 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/board.css') }}?v={{ boot.version }}">
 {% endblock %}
 {% block content %}
+<svg class="svg-sprite" aria-hidden="true" focusable="false">
+  <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/></symbol>
+  <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></symbol>
+  <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.6" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="icon-location" viewBox="0 0 24 24"><path d="M12 21s6.5-5.6 6.5-10.5a6.5 6.5 0 1 0-13 0C5.5 15.4 12 21 12 21Z"/><circle cx="12" cy="10.3" r="2.3"/></symbol>
+</svg>
 <div class="app-shell" id="appShell">
   <header class="topbar">
     <div class="brand-block">
@@ -25,8 +31,14 @@
       </div>
     </div>
 
-    <div class="clock" aria-label="当前日期、时间与天气">
-      <span class="clock-date" id="dateText">正在读取日期</span>
+    <div class="clock" id="clockBox" role="button" tabindex="0" aria-label="当前日期、时间与天气；点击查看今日天时" title="点击查看今日天时">
+      <span class="clock-date-row">
+        <span class="clock-date" id="dateText">正在读取日期</span>
+        <button class="clock-almanac-btn" id="clockAlmanacBtn" type="button" title="查看今日天时：农历、节气与太阳位置" aria-label="查看今日天时">
+          <svg class="icon" aria-hidden="true"><use href="#icon-sun"></use></svg>
+          <span>天时</span>
+        </button>
+      </span>
       <span class="clock-time" id="timeText">--:--:--</span>
       <span class="clock-weather" id="clockWeather" hidden></span>
     </div>
@@ -82,7 +94,7 @@
 
     <main class="content" id="contentMain">
       <div class="content-inner">
-        <section class="countdown-strip" id="countdownStrip" aria-label="倒计日" hidden></section>
+        <section class="countdown-strip" id="countdownStrip" data-desktop-keep aria-label="倒计日" hidden></section>
 
         <section class="content-head">
           <div class="content-heading">
@@ -132,6 +144,10 @@
               <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
               <span>新手引导</span>
             </button>
+            <button class="btn btn-soft btn-lg" id="emptyHistoryBtn" type="button" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+              <span>查看历史</span>
+            </button>
           </div>
         </section>
       </div>
@@ -141,7 +157,7 @@
 
 {% if boot.desktop %}
 <div class="desktop-layer" id="desktopLayer">
-  <div class="desktop-clock pywebview-drag-region" id="desktopClock" data-desktop-keep aria-label="日期与时间" title="按住拖动便签窗口">
+  <div class="desktop-clock pywebview-drag-region" id="desktopClock" data-desktop-keep role="button" tabindex="0" aria-label="日期与时间，点击查看今日天时" title="点击查看今日天时；按住拖动便签窗口">
     <img class="desktop-clock-icon" src="{{ url_for('static', filename='img/app-icon-512.png') }}?v={{ boot.version }}" alt="" aria-hidden="true">
     <div class="desktop-clock-main">
       <div class="desktop-clock-head">
@@ -153,12 +169,17 @@
         <span class="desktop-weather" id="desktopWeather" hidden></span>
       </div>
     </div>
+    <button class="desktop-almanac-btn" id="desktopAlmanacBtn" type="button" title="今日天时：农历、节气与太阳位置" aria-label="查看今日天时">
+      <svg class="icon" aria-hidden="true"><use href="#icon-sun"></use></svg>
+      <span>天时</span>
+    </button>
   </div>
 
   <button class="desktop-qr-card" id="desktopQrCard" type="button" data-desktop-keep aria-haspopup="dialog" title="放大手机上传二维码">
     <span class="desktop-qr-image" id="desktopQrImage">
       <img id="desktopQr" alt="手机扫描上传作业的二维码" width="220" height="220">
     </span>
+    <span class="desktop-qr-caption">扫描二维码上传作业</span>
     <span class="desktop-qr-copy">
       <span class="desktop-qr-kicker"><svg class="icon" aria-hidden="true"><use href="#icon-phone"></use></svg>手机扫码上传</span>
       <span class="desktop-qr-offline" id="desktopQrOffline" hidden>未连接局域网</span>
@@ -389,7 +410,8 @@
           </div>
           <div class="field">
             <label class="field-label" for="countdownDateInput">日期</label>
-            <input class="text-input" id="countdownDateInput" type="date" min="2000-01-01" max="2100-12-31">
+            <input class="text-input" id="countdownDateInput" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY/MM/DD" autocomplete="off" spellcheck="false" aria-describedby="countdownDateHint">
+            <p class="field-hint" id="countdownDateHint">格式 YYYY/MM/DD，例如 2026/12/31。</p>
           </div>
         </div>
         <div class="due-quick-row" role="group" aria-label="快速选择倒计日日期">
@@ -466,10 +488,11 @@
         <div class="guide-step-copy">
           <h3>工具条、历史与个性化</h3>
           <ul>
-            <li>按住顶部日期纸片或工具条最左侧的六点拖动柄，可移动便签窗口。</li>
-            <li>底部工具条从左到右：记作业、二维码、历史、倒计日、设置、退出，固定在屏幕底部。</li>
+            <li>按住顶部日期栏或工具条左侧的六点拖动柄，可移动便签窗口。</li>
+            <li>点击顶部日期、时间或“天时”按钮，可查看农历、节气与太阳位置。</li>
+            <li>底部工具条从左到右：记作业、二维码、历史、倒计日、设置、退出，跟随便签底边。</li>
             <li>“历史”按截止日期展示已截止作业的时间轴；“导出图片”位于设置 → 网络与数据。</li>
-            <li>设置中可调整字号（90% / 100% / 115% / 130%）、便签宽度、默认截止时间、天气城市、预设、倒计日、开机自启等；可在此重新查看本引导。反馈入口在设置左侧最下方。</li>
+            <li>设置中可调整字号、便签宽度与高度、导出目录、默认截止时间、天气城市、预设、倒计日、三方共阅等；反馈入口在设置左侧最下方。</li>
           </ul>
         </div>
       </section>
@@ -523,7 +546,7 @@
       <div>
         <p class="eyebrow">设置</p>
         <h2 id="settingsDialogTitle">设置</h2>
-        <p class="modal-sub">修改自动保存；涉及窗口重建的项目将在界面提示后生效。</p>
+        <p class="modal-sub">修改自动保存；切换显示方式会重启软件。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="settingsDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -534,7 +557,7 @@
       <nav class="settings-tabs" aria-label="设置分类">
         <button class="settings-tab is-active" type="button" data-settings-tab="display">
           <svg class="icon" aria-hidden="true"><use href="#icon-machine"></use></svg>
-          <span>显示与便签</span>
+          <span>显示与窗口</span>
         </button>
         <button class="settings-tab" type="button" data-settings-tab="presets">
           <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
@@ -546,7 +569,7 @@
         </button>
         <button class="settings-tab" type="button" data-settings-tab="parent">
           <svg class="icon" aria-hidden="true"><use href="#icon-phone"></use></svg>
-          <span>家长页</span>
+          <span>三方共阅</span>
         </button>
         <button class="settings-tab" type="button" data-settings-tab="about">
           <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
@@ -562,14 +585,14 @@
         <!-- 显示与窗口 -->
         <section class="settings-panel" data-settings-panel="display">
           <h3 class="section-title">显示方式</h3>
-          <p class="section-desc">桌面便签：位于屏幕右侧的全高透明便签窗口，宽度不超过工作区一半，可拖动；普通窗口：完整管理界面。切换显示方式后软件将自动重启以应用新布局。</p>
+          <p class="section-desc">桌面便签：右侧透明便签，可拖动、自动收放；普通窗口：完整界面。切换后自动重启。</p>
           <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
             <button type="button" data-window-mode="desktop">桌面便签</button>
             <button type="button" data-window-mode="classic">普通窗口</button>
           </div>
           <div class="settings-divider"></div>
           <h3 class="section-title">字号</h3>
-          <p class="section-desc">调整界面与便签文字大小；字号增大时可见卡片数量相应减少。</p>
+          <p class="section-desc">调整界面与便签文字大小；字号越大，可见卡片越少。</p>
           <div class="font-control">
             <button class="round-btn" id="fontDecreaseBtn" type="button" aria-label="缩小字号">
               <svg class="icon" aria-hidden="true"><use href="#icon-minus"></use></svg>
@@ -594,8 +617,7 @@
             <div class="settings-divider"></div>
             <h3 class="section-title">窗口大小</h3>
             <p class="section-desc">
-              {% if boot.desktop %}便签位于屏幕右侧，宽度不超过工作区一半，高度贴合工作区底部；关闭后记住宽度。4K 300% 约 620×656（100% 字号完整显示 8 张），1080p 约 620×1016（约 12 张）；放大字号会减少可见数量。长标题自动缩小完整显示，正文最多 2 行；左下角常驻紧凑上传二维码，点击可放大。
-              {% else %}提供小窗口、最大化与全屏三种窗口状态；默认约 1440×900，关闭后记住窗口大小。{% endif %}
+              {% if boot.desktop %}便签顶部固定，底边随内容自动收放；两列均衡排列，内容超出档位上限时可在便签内滚动。宽度保持 620 / 800，关闭后记住宽度；长标题自动缩小，正文最多 2 行。{% else %}提供小窗口、最大化与全屏；默认约 1440×900，关闭后记住大小。{% endif %}
             </p>
             <div class="chip-actions">
               {% if boot.desktop %}
@@ -608,8 +630,22 @@
               <button class="btn btn-soft" id="windowFullscreenBtn" type="button">全屏</button>
             </div>
             <p class="inline-note" id="browserModeNote" hidden>
-              当前是用浏览器打开的，网页无法调节独立窗口。需要时请直接调整浏览器窗口或按 F11。
+              浏览器模式无法调节独立窗口，请直接调整浏览器窗口或按 F11。
             </p>
+          </div>
+
+          <div class="note-height-section">
+            <div class="settings-divider"></div>
+            <h3 class="section-title">便签高度</h3>
+            <p class="section-desc">顶部固定、底边随内容收放；小 5 / 中 10 / 大 15 / 超大 20 格。</p>
+            <div class="segmented note-height-control" id="noteHeightControl" role="group" aria-label="便签高度档位">
+              <button type="button" data-note-height-tier="small">小</button>
+              <button type="button" data-note-height-tier="medium">中</button>
+              <button type="button" data-note-height-tier="large">大</button>
+              <button type="button" data-note-height-tier="xlarge">超大</button>
+            </div>
+            <p class="field-hint" id="noteHeightHint">1 格 = 日期栏高度；4K300 下大/超大按满高截断，1080p 四档不同；超出时在便签内滚动。</p>
+            <p class="field-hint note-height-readout" id="noteHeightReadout">当前：超大档（20 格）</p>
           </div>
 
           <div class="settings-divider"></div>
@@ -617,7 +653,7 @@
           <div class="setting-row">
             <div>
               <strong>便签始终显示在最前面</strong>
-              <p>启用后，便签窗口始终位于其他窗口之上。</p>
+              <p>便签窗口始终位于其他窗口之上。</p>
             </div>
             <button class="switch" id="topmostSwitch" type="button" role="switch" aria-checked="false" aria-label="便签置顶">
               <span></span>
@@ -639,7 +675,7 @@
 
           <div class="settings-divider"></div>
           <h3 class="section-title">班级信息</h3>
-          <p class="section-desc">用于便签顶部标题与天气显示；天气城市留空时自动定位。</p>
+          <p class="section-desc">用于便签顶部标题与天气；天气城市留空时自动定位。</p>
           <div class="form-grid form-grid-2">
             <div class="field">
               <label class="field-label" for="classNameInput">班级名称</label>
@@ -657,7 +693,7 @@
 
           <div class="settings-divider"></div>
           <h3 class="section-title">默认截止时间</h3>
-          <p class="section-desc">新增作业默认采用下一工作日的该时间；每项作业仍可在编辑时单独调整。</p>
+          <p class="section-desc">新作业默认取下一工作日的该时间；每项仍可单独修改。</p>
           <div class="inline-actions default-due-row">
             <label class="sr-only" for="defaultDueTimeInput">默认截止时间</label>
             <input class="text-input" id="defaultDueTimeInput" type="time" min="00:00" max="23:59" step="60" value="07:50">
@@ -668,7 +704,7 @@
 
           <div class="settings-divider"></div>
           <h3 class="section-title">新手引导</h3>
-          <p class="section-desc">重新查看 4 步新手指引：记作业、编辑与锁定、手机上传、工具条与设置。</p>
+          <p class="section-desc">重新查看 4 步引导：记作业、编辑锁定、手机上传、工具条与设置。</p>
           <button class="btn btn-soft" id="settingsGuideBtn" type="button">
             <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
             <span>重新查看新手引导</span>
@@ -678,10 +714,7 @@
         <!-- 预设作业 -->
         <section class="settings-panel" data-settings-panel="presets" hidden>
           <h3 class="section-title">预设作业</h3>
-          <p class="section-desc">
-            预设为常用作业模板。“<strong>全科通用</strong>”表示所有科目均可选用，<strong>不改变本次发布范围</strong>；“<strong>单科</strong>”预设会同时指定科目与层级。
-            例如“练习册”“伴你学”可设为全科通用，“背诵单词”可设为英语。
-          </p>
+          <p class="section-desc">预设是常用作业模板；“<strong>全科通用</strong>”不改变发布范围，“<strong>单科</strong>”会同时指定科目与层级。</p>
           <div class="preset-form-card">
             <div class="form-grid form-grid-2">
               <div class="field">
@@ -720,7 +753,7 @@
         <!-- 网络与数据 -->
         <section class="settings-panel" data-settings-panel="network" hidden>
           <h3 class="section-title">手机上传</h3>
-          <p class="section-desc">手机与白板处于同一局域网即可上传，无需连接互联网，数据不会上传至云端。</p>
+          <p class="section-desc">手机与白板同一局域网即可上传，无需联网，数据不上传云端。</p>
           <div class="network-summary">
             <button class="network-qr" id="settingsQrBtn" type="button" title="放大二维码">
               <img id="settingsQr" alt="手机上传二维码">
@@ -735,7 +768,7 @@
           <div class="field">
             <label class="field-label" for="lanIpSelect">用于扫码的网络地址</label>
             <select class="text-input" id="lanIpSelect"></select>
-            <p class="field-hint">若电脑存在多块网卡（如虚拟网卡），可切换用于二维码的网络地址。</p>
+            <p class="field-hint">多网卡时可切换二维码使用的网络地址。</p>
           </div>
 
           <div class="inline-actions">
@@ -748,19 +781,40 @@
               <span>允许手机访问（修复防火墙）</span>
             </button>
           </div>
-          <p class="inline-note">如手机无法连接：请确认处于同一 Wi-Fi；仍无法连接时点击“允许手机访问”，按 Windows 提示确认管理员权限（通常仅需一次）。</p>
+          <p class="inline-note">手机连不上：先确认同一 Wi-Fi；仍不行点“允许手机访问”并按提示授权。</p>
 
           <div class="settings-divider"></div>
           <h3 class="section-title">导出</h3>
-          <p class="section-desc">将当前全部作业导出为一张 PNG 图片，用于打印、存档或分享。</p>
+          <p class="section-desc">导出为 PNG 图片；桌面端或已设置目录时直接保存到文件夹。</p>
           <button class="btn btn-soft" id="exportImageBtn" type="button">
             <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
             <span>导出作业图片</span>
           </button>
+          <div class="export-path-block">
+            <div class="field">
+              <label class="field-label" for="exportDirInput">导出文件夹</label>
+              <div class="export-path-row">
+                <input class="text-input" id="exportDirInput" type="text" maxlength="260" placeholder="留空使用默认下载文件夹" autocomplete="off" spellcheck="false">
+                <button class="btn btn-soft" id="exportChooseFolderBtn" type="button">选择文件夹</button>
+              </div>
+              <p class="field-hint" id="exportDefaultDirHint">默认目录：系统下载文件夹</p>
+              <p class="field-hint export-effective-path" id="exportEffectivePath">当前生效：系统默认下载文件夹</p>
+              <p class="field-hint export-browser-note" id="exportBrowserNote" hidden>浏览器模式请手动填写绝对路径。</p>
+              <div class="inline-actions export-path-actions">
+                <button class="btn btn-primary" id="exportSaveDirBtn" type="button">保存路径</button>
+                <button class="btn btn-soft" id="exportResetDirBtn" type="button">恢复默认</button>
+                <button class="btn btn-soft" id="exportOpenDirBtn" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#icon-folder"></use></svg>
+                  <span>打开导出文件夹</span>
+                </button>
+              </div>
+              <p class="form-error" id="exportDirError" role="alert" hidden></p>
+            </div>
+          </div>
 
           <div class="settings-divider"></div>
           <h3 class="section-title">数据位置</h3>
-          <p class="section-desc">作业、附件与设置均保存在此目录。复制该目录可用于备份或迁移。</p>
+          <p class="section-desc">作业、附件与设置都保存在此目录，复制即可备份或迁移。</p>
           <code class="data-path" id="dataPath">—</code>
           <div class="inline-actions">
             <button class="btn btn-soft" id="openDataFolderBtn" type="button">
@@ -771,40 +825,48 @@
           </div>
         </section>
 
-        <!-- 家长页 -->
+        <!-- 三方共阅 -->
         <section class="settings-panel" data-settings-panel="parent" hidden>
-          <h3 class="section-title">家长只读作业页</h3>
+          <h3 class="section-title">三方共阅</h3>
           <p class="section-desc">
-            把作业安全地同步到一个固定家长只读链接（默认
-            <a class="text-link" href="https://homework.fire-tnt.cn/" target="_blank" rel="noopener noreferrer">https://homework.fire-tnt.cn/</a>）；
-            家长用微信打开，无需安装 App、免备案。当前为“一个班一条共享链接”，家长端仅查看、不可修改。
+            家长、学生、老师共用；仅同步未截止作业。默认地址
+            <a class="text-link" href="https://homework.fire-tnt.cn/" target="_blank" rel="noopener noreferrer">https://homework.fire-tnt.cn/</a>。
           </p>
           <p class="inline-note parent-sync-note">
-            <strong>仅同步未截止作业；已截止作业不会出现在家长端。</strong>
-            作业截止后会自动从家长页隐藏，家长端只展示仍需完成的作业。
+            <strong>已截止作业只在“历史”保留，不会出现在三方共阅。</strong>
+            一个班一条链接，用微信打开即可查看。
           </p>
 
           <div class="settings-divider"></div>
           <h3 class="section-title">同步设置</h3>
           <div class="setting-row">
             <div>
-              <strong>启用家长页同步</strong>
-              <p>启用后软件自动每 60 秒检查并同步，作业变更后尽快推送；关闭则不推送。</p>
+              <strong>启用三方共阅同步</strong>
+              <p>启用后每 60 秒检查一次；作业变更后增量推送，每小时全量校准。</p>
             </div>
-            <button class="switch" id="parentSyncEnabledSwitch" type="button" role="switch" aria-checked="false" aria-label="启用家长页同步">
+            <button class="switch" id="parentSyncEnabledSwitch" type="button" role="switch" aria-checked="false" aria-label="启用三方共阅同步">
+              <span></span>
+            </button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>每小时全量同步</strong>
+              <p>作业增删改后增量推送；每小时补一次完整快照，可关闭。</p>
+            </div>
+            <button class="switch" id="parentSyncHourlySwitch" type="button" role="switch" aria-checked="true" aria-label="每小时全量同步">
               <span></span>
             </button>
           </div>
 
           <div class="parent-sync-block">
             <div class="field">
-              <label class="field-label" for="parentSyncUrlInput">家长页地址</label>
+              <label class="field-label" for="parentSyncUrlInput">三方共阅地址</label>
               <div class="parent-sync-inline-row">
                 <input class="text-input" id="parentSyncUrlInput" type="url" inputmode="url" maxlength="320" placeholder="https://homework.fire-tnt.cn" autocomplete="off" spellcheck="false">
                 <div class="parent-sync-inline-actions">
                   <a class="btn btn-soft" id="parentOpenPageBtn" href="https://homework.fire-tnt.cn/" target="_blank" rel="noopener noreferrer">
                     <svg class="icon" aria-hidden="true"><use href="#icon-external"></use></svg>
-                    <span>打开家长页</span>
+                    <span>打开三方共阅</span>
                   </a>
                   <button class="btn btn-soft" id="parentCopyUrlBtn" type="button">
                     <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
@@ -812,7 +874,7 @@
                   </button>
                 </div>
               </div>
-              <p class="field-hint">默认 https://homework.fire-tnt.cn；需以 http:// 或 https:// 开头，留空保存会恢复默认地址。“复制链接”复制的是根链接，可直接发到家长群置顶。</p>
+              <p class="field-hint">需 http:// 或 https:// 开头，留空恢复默认；复制的是根链接，可发家长群置顶。</p>
             </div>
 
             <div class="field">
@@ -821,18 +883,18 @@
                 <input class="text-input" id="parentSyncTokenInput" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="256" placeholder="粘贴推送令牌（PUSH_TOKEN）">
                 <button class="btn btn-soft parent-sync-token-toggle" id="parentSyncTokenToggleBtn" type="button" aria-pressed="false" aria-label="显示推送令牌" title="显示或隐藏输入的令牌">显示</button>
               </div>
-              <p class="field-hint">令牌只保存在这台电脑，不会上传到家长页；家长群不要发令牌。已配置时留空表示不修改，输入新令牌可更换。</p>
-              <p class="field-hint parent-sync-token-state" id="parentSyncTokenState">尚未配置推送令牌。</p>
+              <p class="field-hint">令牌只保存在本机且不回显，请勿发到家长群；留空表示不修改。</p>
+              <p class="field-hint parent-sync-token-state" id="parentSyncTokenState">尚未配置令牌，请粘贴 PUSH_TOKEN 后保存并同步。</p>
             </div>
           </div>
 
-          <p class="field-hint parent-sync-action-hint">“保存并同步”会保存地址与令牌、开启自动同步，并立即推送一次；保存成功后令牌输入框会自动清空。</p>
+          <p class="field-hint parent-sync-action-hint">“保存并同步”会保存设置、开启同步并做一次全量推送；成功后令牌框清空。</p>
           <div class="inline-actions parent-sync-actions">
             <button class="btn btn-primary" id="parentSyncSaveBtn" type="button">
               <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
               <span id="parentSyncSaveBtnText">保存并同步</span>
             </button>
-            <button class="btn btn-soft" id="parentSyncRunBtn" type="button">
+            <button class="btn btn-soft" id="parentSyncRunBtn" type="button" title="立即同步（全量）">
               <svg class="icon" aria-hidden="true"><use href="#icon-rotate"></use></svg>
               <span id="parentSyncRunBtnText">立即同步</span>
             </button>
@@ -841,6 +903,7 @@
 
           <div class="settings-divider"></div>
           <h3 class="section-title">同步状态</h3>
+          <p class="field-hint parent-sync-mode-hint">增量只传变化；全量传完整快照。手动“立即同步”为全量。</p>
           <div class="parent-sync-status" id="parentSyncStatus" role="status" aria-live="polite">
             <div class="parent-sync-status-head">
               <span class="parent-sync-dot" id="parentSyncStatusDot" aria-hidden="true"></span>
@@ -862,12 +925,13 @@
           <div class="settings-divider"></div>
           <h3 class="section-title">隐私与边界</h3>
           <ul class="parent-sync-privacy">
-            <li><strong>仅同步未截止作业</strong>：只上传未截止作业的标题、正文、科目、截止时间与压缩后的预览图片；已截止作业不会出现在家长端。</li>
-            <li><strong>不上传个人信息与原始文件</strong>：不上传学生姓名、家长手机号、原始附件、设置与日志。</li>
-            <li><strong>关机后仍可查看</strong>：20:30 关机后，家长页保留最后一次成功同步的快照。</li>
-            <li><strong>不会自动发微信消息</strong>：个人微信不会收到自动消息，请把家长页链接发到家长群并置顶。</li>
-            <li><strong>自动刷新</strong>：家长页每 60 秒自动刷新；启用同步后软件每 60 秒检查一次，并在作业变更后尽快推送。</li>
-            <li><strong>开源</strong>：家长页服务端与班级作业板客户端均为 GPL 开源。</li>
+            <li><strong>仅同步未截止作业</strong>：已截止作业不出现在三方共阅，只留在“历史”。</li>
+            <li><strong>不上传学生信息与原图</strong>：不传姓名、家长手机号、原始附件、设置与日志。</li>
+            <li><strong>令牌只存本机</strong>：只在保存时提交，不回显，也不写入快照。</li>
+            <li><strong>关机后仍可查看</strong>：保留最后一次成功同步的快照。</li>
+            <li><strong>不会自动发微信消息</strong>：把三方共阅链接发到家长群并置顶即可。</li>
+            <li><strong>自动刷新与同步</strong>：三方共阅每 60 秒刷新；软件每 60 秒检查，变更后增量推送，每小时全量校准（可关闭）。</li>
+            <li><strong>开源</strong>：三方共阅服务端与班级作业板客户端均为 GPL 开源。</li>
           </ul>
         </section>
 
@@ -889,7 +953,7 @@
             </div>
           </div>
           <p class="section-desc">
-            面向高中教室电子白板设计，支持电脑端记作业与手机扫码上传；全部作业记录保存在本机，重新打开软件后仍然可见。
+            面向高中教室电子白板：电脑记作业、手机扫码上传；作业保存在本机，重开软件仍在。
           </p>
           <div class="about-author">
             <span class="mini-label">版权与作者</span>
@@ -910,7 +974,7 @@
           </div>
           <div class="license-box">
             <strong>自由软件，开放源代码</strong>
-            <p>本软件以 GPLv3 协议开源。你可以自由使用、研究、分享和改进它；如果您分发修改后的版本，请同样以 GPLv3 开源。</p>
+            <p>以 GPLv3 开源：可自由使用、研究、分享与改进；分发修改版请同样开源。</p>
             <a class="text-link" href="/license" target="_blank" rel="noopener">
               查看完整许可证
               <svg class="icon" aria-hidden="true"><use href="#icon-external"></use></svg>
@@ -919,6 +983,27 @@
         </section>
       </div>
     </div>
+  </div>
+</dialog>
+
+<!-- 今日天时 -->
+<dialog class="modal modal-almanac" id="almanacDialog" aria-labelledby="almanacDialogTitle">
+  <div class="modal-card almanac-card">
+    <header class="modal-head almanac-head">
+      <div class="almanac-heading">
+        <p class="eyebrow">日期知识</p>
+        <h2 id="almanacDialogTitle">今日天时</h2>
+        <p class="modal-sub" id="almanacDateLine">农历、节气与太阳位置</p>
+      </div>
+      <button class="icon-btn modal-close" type="button" data-close-dialog="almanacDialog" aria-label="关闭今日天时">
+        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+      </button>
+    </header>
+    <div class="modal-body almanac-body" id="almanacBody" aria-live="polite"></div>
+    <footer class="modal-foot almanac-foot">
+      <span class="almanac-footnote">太阳位置为近似计算（±1°/±2 分钟）；观测点随天气城市，天气不可用时默认北京。</span>
+      <button class="btn btn-primary" type="button" data-close-dialog="almanacDialog">关闭</button>
+    </footer>
   </div>
 </dialog>
 

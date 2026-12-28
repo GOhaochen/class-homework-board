@@ -158,10 +158,18 @@
       </button>
     </section>
 
-    <p class="upload-footnote">
-      <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
-      <span>只在教室内网传输，作业信息只保存在白板电脑上。</span>
-    </p>
+    <footer class="upload-footer">
+      <p class="upload-footnote">
+        <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+        <span>只在教室内网传输，作业信息只保存在白板电脑上。</span>
+      </p>
+      <p class="upload-brand-foot">
+        <span>Made by</span>
+        <a class="upload-brand-link" href="https://fire-tnt.cn" target="_blank" rel="noopener" aria-label="BD1BWG，点击访问 fire-tnt.cn" title="点击访问 fire-tnt.cn">
+          <img src="{{ url_for('static', filename='img/bd1bwg-wordmark.svg') }}?v={{ boot.version }}" alt="BD1BWG" width="510" height="175">
+        </a>
+      </p>
+    </footer>
   </main>
 </div>
 {% endblock %}

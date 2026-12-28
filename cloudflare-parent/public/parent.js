@@ -305,7 +305,7 @@
       const emptyTitle = $("#emptyTitle");
       const emptyMessage = $("#emptyMessage");
       if (emptyTitle) emptyTitle.textContent = "目前没有待完成作业";
-      if (emptyMessage) emptyMessage.textContent = "已截止的作业不会在家长端显示；有新作业时会自动更新，页面也会定时刷新。";
+      if (emptyMessage) emptyMessage.textContent = "已截止的作业不会显示；有新作业时会自动更新，页面也会定时刷新。";
       if (emptySection) emptySection.hidden = false;
     }
     updateSyncText(snapshot, false);
@@ -365,7 +365,7 @@
     clearCache();
     state.invalid = true;
     state.snapshot = null;
-    showError("链接无效或已更新，请联系老师获取新的家长链接。", { title: "家长链接已失效" });
+    showError("链接无效或已更新，请联系老师获取新的链接。", { title: "链接已失效" });
     const retry = $("#retryBtn");
     if (retry) retry.hidden = true;
     const syncText = $("#syncText");

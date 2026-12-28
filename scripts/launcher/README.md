@@ -10,7 +10,7 @@
 - `dpiAwareness`: `PerMonitorV2, PerMonitor`（Windows 10 1703+；避免 200%/300% 缩放下 Windows 对启动器做 DWM 位图拉伸）
 - `supportedOS`: Windows 10 / 11 的 GUID `{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}`
 - Common Controls v6、`longPathAware`
-- 版本资源为 `1.3.0`（`app.rc`；随每次发版同步修改）
+- 版本资源为 `1.4.0`（`app.rc`；随每次发版同步修改）
 
 > 启动器的 manifest 只影响启动器自身（错误消息框、文件属性/兼容性判断）。启动器通过 `CreateProcess` 拉起独立的 `pythonw.exe`，**子进程的 DPI 感知不会被继承**；桌面便签/WebView2 的清晰度由 `pythonw.exe` 进程的 DPI 感知与 `app.py`/`pywebview` 的窗口缩放决定。详见仓库根目录下的交付说明或 bug-hunter 的 DPI 修复。
 
@@ -21,7 +21,7 @@
 #    Debian/Ubuntu 示例：
 #    apt-get download binutils-mingw-w64-x86-64 && dpkg-deb -x binutils-mingw-w64-x86-64_*.deb /tmp/mingw
 #    export WINDRES=/tmp/mingw/usr/bin/x86_64-w64-mingw32-windres
-#    本机 1.3.0 构建使用 Go 1.23.6（go1.23.6.linux-amd64.tar.gz）与 binutils-mingw-w64-x86-64 2.44
+#    本机 1.4.0 构建使用 Go 1.23.6（go1.23.6.linux-amd64.tar.gz）与 binutils-mingw-w64-x86-64 2.44
 #    的 x86_64-w64-mingw32-windres。
 
 # 2) 一条命令重建 .syso + exe（脚本会校验 exe 内是否有 PerMonitorV2）
@@ -41,7 +41,11 @@ GO111MODULE=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
 
 `scripts/build_launcher.sh` 现在直接委托给 `scripts/launcher/build_windows.sh`：找到 windres 时自动重生成 `.syso`，否则沿用已提交的 `.syso`，然后构建并用 `grep` 校验 `PerMonitorV2` manifest。
 
-> 1.3.0 重建校验：用 Go 1.23.6 + windres 2.44 对 v1.2.0 的 `app.rc`/`app.manifest` 重建，生成的 `rsrc_windows_amd64.syso` 与 `班级作业板.exe` 均与仓库已提交版本 SHA256 完全一致；切换到 1.3.0 后同样可复现。若只改版本号，务必重新运行 `build_windows.sh` 同时更新 `.syso` 与 exe；仅替换 exe 会导致文件属性版本与 manifest 不一致。
+> 1.3.0 重建校验：用 Go 1.23.6 + windres 2.44 对 v1.2.0 的 `app.rc`/`app.manifest` 重建，生成的 `rsrc_windows_amd64.syso` 与 `班级作业板.exe` 均与仓库已提交版本 SHA256 完全一致。
+>
+> **1.4.0 重建记录（2026-12-29）**：`app.rc` 的 `FILEVERSION/PRODUCTVERSION` 升为 `1,4,0,0`、`FileVersion`/`ProductVersion` 升为 `1.4.0`；用 Go 1.23.6 + windres 2.44 重新生成 `rsrc_windows_amd64.syso` 与 `班级作业板.exe`（启动器逻辑未改）。文件属性/ProductVersion 为 `1.4.0`，manifest 仍含 `PerMonitorV2` + Win10/11 supportedOS，`version="1.4.0.0"`。实际 SHA256 记录在 `dist/交付说明.md`。若只改版本号，务必重新运行 `build_windows.sh` 同时更新 `.syso` 与 exe；仅替换 exe 会导致文件属性版本与 manifest 不一致。
+>
+> `app.manifest` 的 `assemblyIdentity version` 由 `app.rc` 的 `VERSIONINFO` 之外独立维护；本次保持与 exe 版本一致（1.4.0.0）。
 
 ## 验证 manifest
 

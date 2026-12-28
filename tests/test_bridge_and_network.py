@@ -65,6 +65,7 @@ def test_js_api_public_surface_never_exposes_the_native_window(tmp_path):
     bridge._attach(FakeWindow())
     public = {name for name in dir(bridge) if not name.startswith("_")}
     assert public == {
+        "choose_folder",
         "get_window_state",
         "set_desktop_region",
         "set_topmost",
@@ -254,6 +255,133 @@ def test_native_api_requires_window(tmp_path):
     bridge = NativeApi(SettingsStore(paths.settings), paths)
     with pytest.raises(RuntimeError):
         bridge.set_topmost(True)
+
+
+class FolderDialogWindow(FakeWindow):
+    """Fake pywebview window recording ``create_file_dialog`` calls."""
+
+    def __init__(self, result=None, error=None):
+        super().__init__()
+        self.result = result
+        self.error = error
+        self.dialog_calls = []
+
+    def create_file_dialog(self, dialog_type, directory="", **kwargs):
+        self.dialog_calls.append(
+            {"dialog_type": dialog_type, "directory": directory, "kwargs": kwargs}
+        )
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def _make_bridge(tmp_path, window):
+    paths = resolve_data_dir(tmp_path / "data")
+    bridge = NativeApi(SettingsStore(paths.settings), paths)
+    bridge._attach(window)
+    return bridge
+
+
+def _fake_webview_module(**attrs):
+    import types
+
+    module = types.ModuleType("webview")
+    for name, value in attrs.items():
+        setattr(module, name, value)
+    return module
+
+
+def test_choose_folder_opens_native_folder_dialog_with_initial_directory(
+    tmp_path, monkeypatch
+):
+    import sys
+
+    fake_webview = _fake_webview_module(
+        FileDialog=type("FileDialog", (), {"FOLDER": 20})
+    )
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    window = FolderDialogWindow(result=("/tmp/选中的文件夹",))
+    bridge = _make_bridge(tmp_path, window)
+
+    result = bridge.choose_folder(" /tmp/起始目录 ")
+
+    assert result == {"ok": True, "path": "/tmp/选中的文件夹"}
+    assert len(window.dialog_calls) == 1
+    call = window.dialog_calls[0]
+    assert call["dialog_type"] == 20  # webview.FileDialog.FOLDER
+    assert call["directory"] == "/tmp/起始目录"
+
+
+@pytest.mark.parametrize(
+    ("raw_result", "expected"),
+    [
+        (None, ""),
+        ("", ""),
+        ([], ""),
+        ((), ""),
+        (("/tmp/a",), "/tmp/a"),
+        (["/tmp/a", "/tmp/b"], "/tmp/a"),
+        ("/tmp/direct", "/tmp/direct"),
+        (("", "/tmp/fallback"), "/tmp/fallback"),
+        (123, ""),
+    ],
+)
+def test_choose_folder_normalizes_dialog_results(tmp_path, monkeypatch, raw_result, expected):
+    import sys
+
+    from homework_board.bridge import _normalize_folder_dialog_result
+
+    assert _normalize_folder_dialog_result(raw_result) == expected
+    fake_webview = _fake_webview_module(
+        FileDialog=type("FileDialog", (), {"FOLDER": 20})
+    )
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    window = FolderDialogWindow(result=raw_result)
+    bridge = _make_bridge(tmp_path, window)
+
+    assert bridge.choose_folder() == {"ok": True, "path": expected}
+    assert bridge.choose_folder(None)["ok"] is True  # non-string initial -> ""
+    assert window.dialog_calls[0]["directory"] == ""
+
+
+def test_choose_folder_supports_legacy_folder_dialog_constant(tmp_path, monkeypatch):
+    import sys
+
+    fake_webview = _fake_webview_module(FOLDER_DIALOG=20)
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    window = FolderDialogWindow(result=("/tmp/legacy",))
+    bridge = _make_bridge(tmp_path, window)
+
+    assert bridge.choose_folder() == {"ok": True, "path": "/tmp/legacy"}
+    assert window.dialog_calls[0]["dialog_type"] == 20
+
+    # Older pywebview builds exposed a callable accessor as well.
+    fake_webview.FOLDER_DIALOG = lambda: 20
+    assert bridge.choose_folder() == {"ok": True, "path": "/tmp/legacy"}
+
+
+def test_choose_folder_wraps_dialog_and_window_failures(tmp_path, monkeypatch):
+    import sys
+
+    fake_webview = _fake_webview_module(
+        FileDialog=type("FileDialog", (), {"FOLDER": 20})
+    )
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    window = FolderDialogWindow(error=OSError("dialog boom"))
+    bridge = _make_bridge(tmp_path, window)
+    with pytest.raises(RuntimeError, match="选择文件夹失败，请稍后重试。"):
+        bridge.choose_folder()
+
+    # No attached window (e.g. a stray browser call) reports the same message.
+    paths = resolve_data_dir(tmp_path / "no-window")
+    detached = NativeApi(SettingsStore(paths.settings), paths)
+    with pytest.raises(RuntimeError, match="选择文件夹失败，请稍后重试。"):
+        detached.choose_folder()
+
+    # pywebview failing to import must not crash the bridge.
+    monkeypatch.setitem(sys.modules, "webview", None)
+    with pytest.raises(RuntimeError, match="选择文件夹失败，请稍后重试。"):
+        bridge.choose_folder()
 
 
 def test_lan_detection_never_blocks_a_request_on_slow_enumeration(monkeypatch):

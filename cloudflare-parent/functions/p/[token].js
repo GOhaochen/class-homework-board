@@ -25,7 +25,7 @@ export async function onRequestGet(context) {
       },
     });
   } catch (error) {
-    return new Response("家长页加载失败，请稍后重试。", {
+    return new Response("作业页加载失败，请稍后重试。", {
       status: 500,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });

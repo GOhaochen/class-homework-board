@@ -32,13 +32,18 @@ from flask import (
 )
 
 from . import APP_NAME, AUTHOR, LICENSE_NAME, VERSION
-from . import autostart, exporter, firewall, network
+from . import almanac, autostart, exporter, firewall, network
 from .weather import WeatherService
 from .config import (
     DUE_TIME_RE,
     SettingsStore,
+    sanitize_export_dir,
+    sanitize_note_height_tier,
+    sanitize_parent_sync_hourly_full,
     sanitize_parent_sync_token,
     sanitize_due_time,
+    validate_export_dir,
+    validate_note_height_tier,
     validate_parent_sync_url,
 )
 from .constants import (
@@ -101,6 +106,23 @@ class ApiError(Exception):
         super().__init__(message)
         self.message = message
         self.status = status
+
+
+def _open_folder(path: Path) -> None:
+    """Open *path* in the operating system's file manager.
+
+    Shared by the data-folder and export-folder buttons.  Raises :class:`OSError`
+    when the OS refuses to launch the file manager and :class:`ApiError` when
+    the platform has no supported opener at all.
+    """
+    if IS_WINDOWS:
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    elif shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", str(path)])
+    else:
+        raise ApiError("当前系统没有可用的文件管理器。")
 
 
 # ---------------------------------------------------------------------------
@@ -454,7 +476,7 @@ def create_app(
                     continue
             store.update({"parent_sync_url": url, "parent_sync_token": token})
             logger.info(
-                "已从旧版同步配置导入家长页地址与令牌（未自动启用）：%s",
+                "已从旧版同步配置导入三方共阅地址与令牌（未自动启用）：%s",
                 candidate.name,
             )
             return
@@ -470,7 +492,7 @@ def create_app(
         try:
             parent_sync.notify(force=force)
         except Exception:
-            logger.debug("通知家长页同步线程失败", exc_info=True)
+            logger.debug("通知三方共阅同步线程失败", exc_info=True)
 
     # -- request context helpers ----------------------------------------
     def _local_network_ips() -> list[str]:
@@ -552,6 +574,14 @@ def create_app(
                 str(settings.get("parent_sync_token") or "").strip()
             ),
             "parent_sync_last": parent_sync_last,
+            "parent_sync_hourly_full": sanitize_parent_sync_hourly_full(
+                settings.get("parent_sync_hourly_full")
+            ),
+            "export_dir": sanitize_export_dir(settings.get("export_dir")),
+            "export_default_dir": str(exporter.default_export_dir()),
+            "note_height_tier": sanitize_note_height_tier(
+                settings.get("note_height_tier")
+            ),
             "port": port,
         }
 
@@ -911,6 +941,35 @@ def create_app(
         response.headers["Cache-Control"] = "no-store, max-age=0"
         return response
 
+    # -- offline almanac (date knowledge card) ----------------------------
+    @app.get("/api/almanac")
+    @local_only
+    def api_almanac():
+        raw_date = (request.args.get("date") or "").strip()
+        day: date | None = None
+        if raw_date:
+            if not STRICT_DATE_RE.fullmatch(raw_date):
+                raise ApiError("日期格式不正确，请使用 YYYY-MM-DD 格式。")
+            try:
+                day = date.fromisoformat(raw_date)
+            except ValueError as exc:
+                raise ApiError("日期不是有效的日期，请检查年月日。") from exc
+        raw_lat = (request.args.get("lat") or "").strip()
+        raw_lon = (request.args.get("lon") or "").strip()
+        raw_place = request.args.get("place")
+        try:
+            payload = almanac.build_almanac(
+                day=day,
+                lat=raw_lat or None,
+                lon=raw_lon or None,
+                place=raw_place,
+            )
+        except ValueError as exc:
+            raise ApiError(str(exc)) from exc
+        response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     # -- board API --------------------------------------------------------
     @app.get("/api/board")
     @local_only
@@ -993,6 +1052,62 @@ def create_app(
         response.headers["Cache-Control"] = "no-store, max-age=0"
         logger.info("导出作业总览图片（%s，%s 项）", scope, len(assignments))
         return response
+
+    @app.post("/api/export/image")
+    @local_only
+    def api_export_image_save():
+        raw_scope = request.args.get("scope")
+        try:
+            scope = exporter.normalize_scope(raw_scope)
+        except ValueError as exc:
+            raise ApiError(
+                "导出范围格式不正确，只能是 all（全部）或 history（已截止历史）。"
+            ) from exc
+        now = datetime.now().astimezone()
+        assignments = [assignment_public(item) for item in db.list_assignments()]
+        settings = store.snapshot()
+        try:
+            result = exporter.save_export_png(
+                scope,
+                str(settings.get("export_dir") or ""),
+                now,
+                assignments=assignments,
+                class_name=str(settings.get("class_name") or ""),
+            )
+        except Exception as exc:
+            logger.exception("保存导出图片失败")
+            raise ApiError("保存导出图片失败，请检查导出文件夹是否可写。", 500) from exc
+        logger.info(
+            "保存导出图片：%s（%s，%s 项）",
+            result.get("path"),
+            scope,
+            len(assignments),
+        )
+        return jsonify(result)
+
+    @app.post("/api/export/open")
+    @local_only
+    def api_export_open():
+        settings = store.snapshot()
+        directory = Path(
+            os.path.abspath(
+                str(exporter.resolve_export_dir(str(settings.get("export_dir") or "")))
+            )
+        )
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.exception("创建导出文件夹失败：%s", directory)
+            raise ApiError("无法创建导出文件夹，请检查导出路径是否正确。") from exc
+        if not directory.is_dir():
+            raise ApiError("导出路径不是文件夹，请重新设置导出路径。")
+        try:
+            _open_folder(directory)
+        except ApiError:
+            raise
+        except OSError as exc:
+            raise ApiError("无法打开导出文件夹。") from exc
+        return jsonify({"ok": True, "path": str(directory)})
 
     @app.post("/api/network/refresh")
     @local_only
@@ -1293,6 +1408,18 @@ def create_app(
             updates["onboarding_seen"] = _strict_bool(
                 payload["onboarding_seen"], "新手引导状态"
             )
+        if "export_dir" in payload:
+            try:
+                updates["export_dir"] = validate_export_dir(payload["export_dir"])
+            except ValueError as exc:
+                raise ApiError(str(exc)) from exc
+        if "note_height_tier" in payload:
+            try:
+                updates["note_height_tier"] = validate_note_height_tier(
+                    payload["note_height_tier"]
+                )
+            except ValueError as exc:
+                raise ApiError(str(exc)) from exc
         if "default_due_time" in payload:
             default_due_time = _parse_time(
                 payload["default_due_time"],
@@ -1305,13 +1432,13 @@ def create_app(
         parent_config_changed = False
         if "parent_sync_enabled" in payload:
             updates["parent_sync_enabled"] = _strict_bool(
-                payload["parent_sync_enabled"], "家长页同步开关"
+                payload["parent_sync_enabled"], "三方共阅同步开关"
             )
             parent_config_changed = True
         if "parent_sync_url" in payload:
             raw_url = payload["parent_sync_url"]
             if not isinstance(raw_url, str):
-                raise ApiError("家长页地址格式不正确。")
+                raise ApiError("三方共阅地址格式不正确。")
             if raw_url.strip():
                 try:
                     updates["parent_sync_url"] = validate_parent_sync_url(raw_url)
@@ -1335,6 +1462,10 @@ def create_app(
                     raise ApiError("推送令牌格式不正确，请检查是否完整复制。")
                 updates["parent_sync_token"] = token
                 parent_config_changed = True
+        if "parent_sync_hourly_full" in payload:
+            updates["parent_sync_hourly_full"] = _strict_bool(
+                payload["parent_sync_hourly_full"], "每小时全量同步开关"
+            )
         current_settings = store.snapshot()
         effective_enabled = updates.get(
             "parent_sync_enabled", current_settings.get("parent_sync_enabled", False)
@@ -1343,7 +1474,7 @@ def create_app(
             "parent_sync_token", current_settings.get("parent_sync_token", "")
         )
         if effective_enabled and not str(effective_token or "").strip():
-            raise ApiError("请先填写并保存推送令牌，再启用家长页同步。")
+            raise ApiError("请先填写并保存推送令牌，再启用三方共阅同步。")
         if updates:
             store.update(updates)
         if parent_config_changed:
@@ -1366,7 +1497,7 @@ def create_app(
     def api_parent_sync_run():
         settings = store.snapshot()
         if not settings.get("parent_sync_enabled"):
-            raise ApiError("家长页同步尚未启用，请先在“设置 → 家长页”中开启。")
+            raise ApiError("三方共阅同步尚未启用，请先在“设置 → 三方共阅”中开启。")
         if not str(settings.get("parent_sync_token") or "").strip():
             raise ApiError("请先填写并保存推送令牌。")
         return jsonify(parent_sync.sync_now(force=True))
@@ -1376,14 +1507,9 @@ def create_app(
     @local_only
     def api_open_data_folder():
         try:
-            if IS_WINDOWS:
-                os.startfile(str(paths.root))  # type: ignore[attr-defined]
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", str(paths.root)])
-            elif shutil.which("xdg-open"):
-                subprocess.Popen(["xdg-open", str(paths.root)])
-            else:
-                raise ApiError("当前系统没有可用的文件管理器。")
+            _open_folder(paths.root)
+        except ApiError:
+            raise
         except OSError as exc:
             raise ApiError("无法打开数据文件夹。") from exc
         return jsonify({"ok": True, "path": str(paths.root)})

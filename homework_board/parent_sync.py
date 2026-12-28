@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 BD1BWG
-"""In-app sync to the read-only Cloudflare parent portal.
+"""In-app sync to the read-only Cloudflare three-party review portal.
 
 This module is the in-process counterpart of
 ``cloudflare-parent/scripts/sync_parent.py``: it reads the same SQLite database
@@ -17,8 +17,10 @@ Public entry points
 ``push_snapshot(url, token, payload, *, timeout=45.0)``
     Upload one snapshot and return the decoded JSON response.
 ``ParentSyncService``
-    Background scheduler used by the desktop app: periodic sync, debounced
-    wakes after local edits, manual ``sync_now()`` and a token-free ``status()``.
+    Background scheduler used by the desktop app: full pushes on start, manual
+    sync and configuration changes; incremental pushes after local edits; an
+    optional hourly full recalibration; debounced wakes; manual ``sync_now()``
+    and a token-free ``status()``.
 
 Security invariants
 -------------------
@@ -84,7 +86,14 @@ MAX_ASSIGNMENTS = 300
 MAX_BODY_BYTES = 25 * 1024 * 1024
 
 DEFAULT_INTERVAL = 60.0
-DEFAULT_MAX_AGE = 4 * 3600.0
+#: Periodic full recalibration interval.  ``parent_sync_hourly_full`` can turn
+#: the hourly full push off; when it is on, an unchanged board is re-uploaded
+#: in full once the last full push is this old.
+DEFAULT_FULL_INTERVAL = 3600.0
+#: Backward-compatible alias for the old 4-hour ``max_age`` argument.  The
+#: ``max_age`` constructor argument now maps to ``full_interval`` so existing
+#: callers keep working while the default refresh cadence is hourly.
+DEFAULT_MAX_AGE = DEFAULT_FULL_INTERVAL
 DEFAULT_TIMEOUT = 45.0
 DEFAULT_DEBOUNCE = 1.5
 
@@ -121,6 +130,25 @@ _LOOSE_TIME_RE = re.compile(r"^([0-9]{1,2}):([0-9]{2})$")
 
 class ParentSyncError(RuntimeError):
     """Raised when a snapshot cannot be built or pushed to the parent portal."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        code: str = "",
+        detail: str = "",
+        revision: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        #: HTTP status code when the failure came from an HTTP error response.
+        self.status = status
+        #: Machine-readable error code from the response body (e.g. ``revision_conflict``).
+        self.code = code
+        #: Scrubbed human-readable detail parsed from the response body.
+        self.detail = detail
+        #: Snapshot revision reported by a 409 response, when present.
+        self.revision = revision
 
 
 def _scrub(text: object, token: str = "") -> str:
@@ -449,6 +477,176 @@ def _token_fingerprint(token: str) -> str:
     return hashlib.sha256(("parent-sync-token:" + token).encode("utf-8")).hexdigest()[:16]
 
 
+# -- incremental sync helpers ------------------------------------------------
+#: Values accepted for ``parent_sync_last["mode"]``.
+SYNC_MODES = ("full", "incremental", "skipped")
+#: HTTP statuses that mean "this server cannot apply an incremental push"
+#: (old server 400/404/405 or a stale/missing snapshot 409).
+FALLBACK_HTTP_STATUSES = frozenset({400, 404, 405, 409})
+
+
+def _canonical_assignment(assignment: Mapping[str, Any]) -> str:
+    """Canonical JSON for one normalized assignment (stable across key order)."""
+
+    return json.dumps(assignment, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _assignment_index(payload: Mapping[str, Any]) -> tuple[list[str], dict[str, str]]:
+    """Return ``(order, {id: canonical_json})`` for a snapshot payload."""
+
+    order: list[str] = []
+    canonical: dict[str, str] = {}
+    assignments = payload.get("assignments")
+    if not isinstance(assignments, list):
+        return order, canonical
+    for item in assignments:
+        if not isinstance(item, Mapping):
+            continue
+        assignment_id = str(item.get("id", ""))
+        if not assignment_id or assignment_id in canonical:
+            continue
+        order.append(assignment_id)
+        canonical[assignment_id] = _canonical_assignment(item)
+    return order, canonical
+
+
+def _incremental_payload(
+    baseline: Mapping[str, Any], full_payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Diff *full_payload* against the last successful snapshot *baseline*.
+
+    Produces the wire payload understood by ``cloudflare-parent/functions/api/push.js``:
+    ``upserts`` are new/changed assignments (by canonical JSON, including
+    ``updated_at``), ``deletes`` are ids that disappeared, ``order`` is the
+    current active order, and ``images`` only carries images referenced by the
+    upserted assignments (taken from the full snapshot's ``images`` map).
+    """
+
+    order, canonical = _assignment_index(full_payload)
+    previous_raw = baseline.get("assignments")
+    previous: Mapping[str, Any] = previous_raw if isinstance(previous_raw, Mapping) else {}
+    previous_order_raw = baseline.get("order")
+    if isinstance(previous_order_raw, list):
+        previous_order = [str(item) for item in previous_order_raw]
+    else:  # pragma: no cover - defensive for hand-built baselines
+        previous_order = list(previous.keys())
+
+    upsert_ids = [
+        assignment_id
+        for assignment_id in order
+        if str(previous.get(assignment_id, "")) != canonical[assignment_id]
+    ]
+    current_ids = set(order)
+    deletes: list[str] = []
+    seen_deletes: set[str] = set()
+    for assignment_id in [*previous_order, *previous.keys()]:
+        if assignment_id in current_ids or assignment_id in seen_deletes:
+            continue
+        deletes.append(assignment_id)
+        seen_deletes.add(assignment_id)
+
+    assignments_by_id: dict[str, Mapping[str, Any]] = {}
+    raw_assignments = full_payload.get("assignments")
+    if isinstance(raw_assignments, list):
+        for item in raw_assignments:
+            if isinstance(item, Mapping):
+                assignments_by_id.setdefault(str(item.get("id", "")), item)
+    upserts = [
+        dict(assignments_by_id[assignment_id])
+        for assignment_id in upsert_ids
+        if assignment_id in assignments_by_id
+    ]
+
+    full_images = full_payload.get("images")
+    images: dict[str, Any] = {}
+    if isinstance(full_images, Mapping):
+        for item in upserts:
+            attachments = item.get("attachments")
+            if not isinstance(attachments, list):
+                continue
+            for attachment in attachments:
+                if not isinstance(attachment, Mapping) or not attachment.get("is_image"):
+                    continue
+                attachment_id = str(attachment.get("id", ""))
+                if (
+                    attachment_id
+                    and attachment_id in full_images
+                    and attachment_id not in images
+                ):
+                    images[attachment_id] = full_images[attachment_id]
+
+    base_revision = baseline.get("revision")
+    if (
+        isinstance(base_revision, bool)
+        or not isinstance(base_revision, int)
+        or base_revision < 0
+    ):
+        raise ParentSyncError("推送失败：增量同步缺少有效的基础版本号。")
+    return {
+        "schema": 1,
+        "mode": "incremental",
+        "base_revision": base_revision,
+        "class_name": str(full_payload.get("class_name") or ""),
+        "generated_at": str(full_payload.get("generated_at") or ""),
+        "upserts": upserts,
+        "deletes": deletes,
+        "order": order,
+        "images": images,
+    }
+
+
+def _response_revision(response: Mapping[str, Any] | None) -> int | None:
+    """Snapshot revision from a push response, or ``None`` for old servers."""
+
+    if not isinstance(response, Mapping):
+        return None
+    value = response.get("revision")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _snapshot_changed(
+    baseline: Mapping[str, Any], full_payload: Mapping[str, Any]
+) -> bool:
+    """Whether *full_payload* differs from *baseline* in any sync-relevant way.
+
+    Compares assignment canonical JSON, the active id order, deletions and the
+    class name without needing a server revision (so old deployments can still
+    skip unchanged content and fall back to a full push when something
+    changed).
+    """
+
+    order, canonical = _assignment_index(full_payload)
+    previous_raw = baseline.get("assignments")
+    previous: Mapping[str, Any] = previous_raw if isinstance(previous_raw, Mapping) else {}
+    if set(previous.keys()) != set(canonical.keys()):
+        return True
+    for assignment_id, encoded in canonical.items():
+        if str(previous.get(assignment_id, "")) != encoded:
+            return True
+    previous_order_raw = baseline.get("order")
+    if isinstance(previous_order_raw, list):
+        previous_order = [str(item) for item in previous_order_raw]
+    else:  # pragma: no cover - defensive for hand-built baselines
+        previous_order = list(previous.keys())
+    if previous_order != order:
+        return True
+    return str(full_payload.get("class_name") or "") != str(
+        baseline.get("class_name") or ""
+    )
+
+
+def _format_approx_bytes(size: int) -> str:
+    """Human-friendly ``约 X KB`` for the status message."""
+
+    size = max(0, int(size))
+    kilobytes = size / 1024.0
+    if kilobytes < 10.0:
+        return f"约 {kilobytes:.1f} KB"
+    return f"约 {kilobytes:.0f} KB"
+
+
 def _error_detail(raw: bytes, token: str) -> str:
     """Extract a safe, truncated error detail from an HTTP error response body."""
 
@@ -490,7 +688,7 @@ def push_snapshot(
 
     secret = str(token or "").strip()
     if not secret:
-        raise ParentSyncError("推送失败：缺少推送令牌，无法同步家长页。")
+        raise ParentSyncError("推送失败：缺少推送令牌，无法同步到三方共阅。")
     if any(character.isspace() for character in secret):
         raise ParentSyncError("推送失败：推送令牌格式不正确。")
 
@@ -498,7 +696,7 @@ def push_snapshot(
         base_url = validate_parent_sync_url(str(url or ""))
     except ValueError as error:
         raise ParentSyncError(
-            _scrub(f"推送失败：家长页地址无效：{error}", secret)
+            _scrub(f"推送失败：三方共阅地址无效：{error}", secret)
         ) from None
     endpoint = base_url + "/api/push"
 
@@ -549,34 +747,57 @@ def push_snapshot(
                 pass
         code = int(getattr(error, "code", 0) or 0)
         detail = _error_detail(raw_error, secret)
+        error_code = ""
+        reported_revision: int | None = None
+        try:
+            parsed_error = json.loads(raw_error.decode("utf-8", errors="replace"))
+        except ValueError:
+            parsed_error = None
+        if isinstance(parsed_error, dict):
+            raw_code = parsed_error.get("error") or parsed_error.get("code")
+            if isinstance(raw_code, str) and raw_code.strip():
+                error_code = _scrub(raw_code, secret)[:64]
+            raw_revision = parsed_error.get("revision")
+            if (
+                isinstance(raw_revision, int)
+                and not isinstance(raw_revision, bool)
+                and raw_revision >= 0
+            ):
+                reported_revision = raw_revision
         if not detail:
             detail = _scrub(str(getattr(error, "reason", "") or ""), secret)
         message = (
             f"推送失败：HTTP {code}：{detail}" if detail else f"推送失败：HTTP {code}。"
         )
-        raise ParentSyncError(_scrub(message, secret)) from None
+        raise ParentSyncError(
+            _scrub(message, secret),
+            status=code,
+            code=error_code,
+            detail=detail,
+            revision=reported_revision,
+        ) from None
     except urllib.error.URLError as error:
         reason = error.reason
         if isinstance(reason, (TimeoutError, socket.timeout)):
             raise ParentSyncError(
                 _scrub(
-                    f"推送失败：连接家长页服务超时（{timeout_value:g} 秒）。", secret
+                    f"推送失败：连接三方共阅服务超时（{timeout_value:g} 秒）。", secret
                 )
             ) from None
         detail = _scrub(str(reason or ""), secret) or "网络不可用"
         raise ParentSyncError(
-            _scrub(f"推送失败：无法连接家长页服务：{detail}", secret)
+            _scrub(f"推送失败：无法连接三方共阅服务：{detail}", secret)
         ) from None
     except (TimeoutError, socket.timeout):
         raise ParentSyncError(
             _scrub(
-                f"推送失败：连接家长页服务超时（{timeout_value:g} 秒）。", secret
+                f"推送失败：连接三方共阅服务超时（{timeout_value:g} 秒）。", secret
             )
         ) from None
     except OSError as error:
         detail = _scrub(str(error) or type(error).__name__, secret)
         raise ParentSyncError(
-            _scrub(f"推送失败：无法连接家长页服务：{detail}", secret)
+            _scrub(f"推送失败：无法连接三方共阅服务：{detail}", secret)
         ) from None
     except Exception as error:  # noqa: BLE001 - never expose raw network internals
         detail = _scrub(str(error) or type(error).__name__, secret)
@@ -589,7 +810,7 @@ def push_snapshot(
         data = json.loads(text)
     except ValueError:
         raise ParentSyncError(
-            _scrub("推送失败：家长页返回的响应不是合法 JSON。", secret)
+            _scrub("推送失败：三方共阅服务返回的响应不是合法 JSON。", secret)
         ) from None
     if isinstance(data, dict):
         return data
@@ -597,7 +818,13 @@ def push_snapshot(
 
 
 def _normalize_last(raw: Any) -> dict[str, Any]:
-    """Normalize a persisted ``parent_sync_last`` mapping for the UI."""
+    """Normalize a persisted ``parent_sync_last`` mapping for the UI.
+
+    Older (v1.3.x) records have neither ``mode`` nor ``bytes``: a skipped
+    record becomes ``mode="skipped"``, a legacy success was a full upload and
+    becomes ``mode="full"``, and legacy failures keep ``mode=""``.  Missing
+    byte counts default to ``0``.
+    """
 
     if not isinstance(raw, Mapping) or not raw:
         return {}
@@ -610,30 +837,59 @@ def _normalize_last(raw: Any) -> dict[str, Any]:
         except (TypeError, ValueError):
             return 0
 
+    skipped = bool(raw.get("skipped", False))
+    ok = bool(raw.get("ok", False))
+    raw_mode = raw.get("mode")
+    mode = raw_mode if raw_mode in SYNC_MODES else ""
+    if not mode:
+        if skipped:
+            mode = "skipped"
+        elif ok:
+            mode = "full"
     return {
         "at": str(raw.get("at") or ""),
-        "ok": bool(raw.get("ok", False)),
+        "ok": ok,
         "message": str(raw.get("message") or ""),
         "assignments": _as_int(raw.get("assignments", 0)),
         "images": _as_int(raw.get("images", 0)),
-        "skipped": bool(raw.get("skipped", False)),
+        "skipped": skipped,
+        "mode": mode,
+        "bytes": _as_int(raw.get("bytes", 0)),
     }
 
 
 class ParentSyncService:
-    """Threaded scheduler that keeps the parent portal snapshot up to date.
+    """Threaded scheduler that keeps the three-party review snapshot up to date.
 
     The background thread (named ``parent-sync``) wakes every ``interval``
     seconds or whenever :meth:`notify` is called.  Wakes are debounced by
     ``debounce`` seconds (1.5 s by default; shortened automatically for very
     small test intervals) so a burst of edits results in a single push.
 
-    A push is skipped only when the snapshot hash, effective URL and token all
-    match the last successful push **and** that success is fresher than
-    ``max_age`` seconds.  Explicit ``force=True`` calls, the first sync after
-    start, configuration changes and retries after a failure always push.
-    The injected ``clock`` drives last-sync timestamps, ``max_age`` and the
-    overdue cutoff used while building snapshots (so tests can pin "now").
+    Sync strategy:
+
+    * Full pushes are used on start (first sync after launch), for manual
+      ``sync_now(force=True)`` / ``notify(force=True)`` calls, after a
+      configuration/token/URL change, when no in-memory baseline exists, and
+      for the optional hourly full recalibration (``parent_sync_hourly_full``,
+      on by default, every ``full_interval`` seconds which defaults to 3600).
+    * Ordinary changes are pushed incrementally: the current full snapshot is
+      diffed against the last successful snapshot kept in memory and only
+      changed/new assignments, deleted ids, the active order, class name and
+      images needed by the upserts are sent with ``base_revision``.  A
+      protocol rejection (409 ``snapshot_missing`` / ``revision_conflict`` or
+      old-server 400/404/405) falls back to one full push.  When the server
+      never returns a ``revision`` (old deployment), changes also use full
+      pushes directly.
+    * When nothing changed, no full push is due and no retry/force is pending,
+      the pass is skipped.
+    * A failed push is retried on the next pass (same mode when possible).
+
+    The former 4-hour ``max_age`` re-push window is replaced by the optional
+    hourly full refresh; the ``max_age`` argument is still accepted as a
+    backward-compatible alias for ``full_interval``.  The injected ``clock``
+    drives last-sync timestamps, the full-refresh period and the overdue
+    cutoff used while building snapshots (so tests can pin "now").
 
     ``sync_now()`` runs in the calling thread (serialized with the background
     thread by an internal mutex); :meth:`notify` never performs network I/O.
@@ -647,18 +903,24 @@ class ParentSyncService:
         database: Database,
         *,
         interval: float = DEFAULT_INTERVAL,
-        max_age: float = DEFAULT_MAX_AGE,
+        max_age: float | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         push_func: Callable[..., dict[str, Any]] | None = None,
         logger: logging.Logger | Callable[[str], object] | None = None,
         clock: Callable[[], float | datetime] | None = None,
         debounce: float | None = None,
+        full_interval: float | None = None,
     ) -> None:
         self._paths = paths
         self._settings_store = settings_store
         self._database = database
         self._interval = max(0.01, float(interval))
-        self._max_age = max(0.0, float(max_age))
+        if full_interval is None:
+            full_interval = max_age if max_age is not None else DEFAULT_FULL_INTERVAL
+        self._full_interval = max(0.0, float(full_interval))
+        # Backward-compatible alias: the old ``max_age`` re-push horizon is now
+        # the optional full-refresh interval.
+        self._max_age = self._full_interval
         self._timeout = float(timeout) if float(timeout) > 0 else DEFAULT_TIMEOUT
         self._push_func = push_func
         self._logger = logger
@@ -681,7 +943,10 @@ class ParentSyncService:
         self._in_progress = False
         self._current_sync_forced = False
         self._retry_pending = False
-        self._last_push: dict[str, Any] | None = None
+        self._last_attempt_mode = ""
+        #: Last successful sync state kept in memory; a restart forces a full
+        #: push because this baseline is intentionally not persisted.
+        self._baseline: dict[str, Any] | None = None
         self._config_signature: tuple[bool, str, str] | None = None
         self._last: dict[str, Any] = _normalize_last(
             self._read_settings().get("parent_sync_last")
@@ -763,11 +1028,15 @@ class ParentSyncService:
             # Defensive: a hand-edited/legacy settings file might contain a
             # stale message with a token; never echo it back to the UI.
             last["message"] = _scrub(last.get("message", ""), token)
+        hourly_full = settings.get("parent_sync_hourly_full", True)
+        if not isinstance(hourly_full, bool):
+            hourly_full = True
         return {
             "enabled": enabled,
             "url": url,
             "token_configured": bool(token),
             "in_progress": bool(in_progress),
+            "parent_sync_hourly_full": hourly_full,
             "last": last,
         }
 
@@ -775,9 +1044,10 @@ class ParentSyncService:
         """Run one sync in the calling thread and return the resulting status.
 
         Serialized with the background thread.  ``force=True`` (the default
-        used by the manual "立即同步" button) ignores the unchanged-content
-        skip.  Failures are recorded in ``parent_sync_last`` and in the returned
-        status rather than raised.
+        used by the manual "立即同步" button) performs a full push even when
+        nothing changed.  With ``force=False`` the normal selection rules apply
+        (incremental diff, hourly full, skip).  Failures are recorded in
+        ``parent_sync_last`` and in the returned status rather than raised.
         """
 
         self._sync_once(force=bool(force))
@@ -791,8 +1061,9 @@ class ParentSyncService:
             if first_iteration:
                 first_iteration = False
                 if enabled:
-                    # First sync after start: push even if the content hash
-                    # matches a snapshot pushed by a previous app run.
+                    # The first sync after start is always a full push: the
+                    # baseline (revision + canonical assignments) lives only in
+                    # memory and is intentionally not restored from disk.
                     self._safe_sync(force=True)
                     continue
             woke = self._wake_event.wait(self._interval)
@@ -816,7 +1087,7 @@ class ParentSyncService:
             try:
                 self._log(
                     "warning",
-                    _scrub(f"家长页同步后台任务异常：{error}", token),
+                    _scrub(f"三方共阅同步后台任务异常：{error}", token),
                 )
             except Exception:
                 pass
@@ -832,9 +1103,11 @@ class ParentSyncService:
             except Exception as error:  # pragma: no cover - defensive boundary
                 token = self._current_token()
                 try:
-                    return self._fail(
-                        f"推送失败：{_scrub(error, token)}", token=token
+                    detail = _scrub(error, token)
+                    message = (
+                        detail if detail.startswith("推送失败：") else f"推送失败：{detail}"
                     )
+                    return self._fail(message, token=token)
                 except Exception:
                     return {
                         "ok": False,
@@ -867,10 +1140,10 @@ class ParentSyncService:
         enabled, url, token = self._config_from(settings)
         self._remember_config(enabled, url, token)
         if not enabled:
-            return {"ok": False, "skipped": False, "message": "家长页同步未启用。"}
+            return {"ok": False, "skipped": False, "message": "三方共阅同步未启用。"}
         if not token:
             return self._fail(
-                "推送失败：未配置推送令牌，请在“设置 → 家长页”中填写。",
+                "推送失败：未配置推送令牌，请在“设置 → 三方共阅”中填写。",
                 token=token,
             )
 
@@ -886,49 +1159,119 @@ class ParentSyncService:
             )
         assignments = int(summary.get("assignments", 0))
         images = int(summary.get("images", 0))
-        digest = payload_hash(payload)
         token_fp = _token_fingerprint(token)
-
+        order, canonical = _assignment_index(payload)
+        class_name = str(payload.get("class_name") or "")
+        full_state: dict[str, Any] = {
+            "payload": payload,
+            "assignments": assignments,
+            "images": images,
+            "order": order,
+            "canonical": canonical,
+            "class_name": class_name,
+            "bytes": _json_bytes(payload),
+            "url": url,
+            "token": token,
+            "token_fp": token_fp,
+        }
+        hourly_full_raw = settings.get("parent_sync_hourly_full", True)
+        hourly_full = hourly_full_raw if isinstance(hourly_full_raw, bool) else True
+        now_epoch, _now_iso = self._now()
         with self._state_lock:
-            last_push = dict(self._last_push) if self._last_push else None
+            baseline = copy.deepcopy(self._baseline) if self._baseline else None
             retry_pending = self._retry_pending
-        if not force and last_push is not None and not retry_pending:
-            same_target = (
-                last_push.get("hash") == digest
-                and last_push.get("url") == url
-                and last_push.get("token_fp") == token_fp
-            )
-            if same_target:
-                now_epoch, now_iso = self._now()
-                age = max(0.0, now_epoch - float(last_push.get("epoch") or 0.0))
-                if age < self._max_age:
-                    age_seconds = int(age)
-                    message = f"内容未变化，已跳过推送（距上次同步 {age_seconds} 秒）。"
-                    last = {
-                        "at": now_iso,
-                        "ok": True,
-                        "message": message,
-                        "assignments": assignments,
-                        "images": images,
-                        "skipped": True,
-                    }
-                    # Keep the persisted last success untouched; only refresh
-                    # the in-memory status so the UI can show "已跳过".
-                    self._record_last(last, persist=False, token=token)
-                    self._log("info", message)
-                    return {"ok": True, "skipped": True, "message": message}
+            retry_mode = self._last_attempt_mode
 
+        target_matches = bool(
+            baseline
+            and baseline.get("url") == url
+            and baseline.get("token_fp") == token_fp
+        )
+        base_revision = baseline.get("revision") if baseline else None
+        has_revision = (
+            isinstance(base_revision, int)
+            and not isinstance(base_revision, bool)
+            and base_revision >= 0
+        )
+        incremental_possible = bool(baseline and target_matches and has_revision)
+        full_due = bool(
+            hourly_full
+            and baseline is not None
+            and target_matches
+            and (now_epoch - float(baseline.get("full_epoch") or 0.0))
+            >= self._full_interval
+        )
+
+        if force or baseline is None or not target_matches:
+            return self._push_full(full_state)
+        if retry_pending and retry_mode != "incremental":
+            return self._push_full(full_state)
+        if retry_pending and retry_mode == "incremental":
+            if not incremental_possible:
+                return self._push_full(full_state)
+            return self._push_incremental(
+                full_state, baseline, _incremental_payload(baseline, payload)
+            )
+        if full_due:
+            return self._push_full(full_state)
+        if not _snapshot_changed(baseline, payload):
+            return self._skip(full_state)
+        if not incremental_possible:
+            # Old server without a revision: changes go out as a full push.
+            return self._push_full(full_state)
+        return self._push_incremental(
+            full_state, baseline, _incremental_payload(baseline, payload)
+        )
+
+    def _skip(self, full_state: Mapping[str, Any]) -> dict[str, Any]:
+        with self._state_lock:
+            baseline = dict(self._baseline) if self._baseline else {}
+        now_epoch, now_iso = self._now()
+        age_seconds = int(max(0.0, now_epoch - float(baseline.get("epoch") or 0.0)))
+        message = f"内容未变化，已跳过同步（距上次同步 {age_seconds} 秒）。"
+        last = {
+            "at": now_iso,
+            "ok": True,
+            "message": message,
+            "assignments": int(full_state["assignments"]),
+            "images": int(full_state["images"]),
+            "skipped": True,
+            "mode": "skipped",
+            "bytes": 0,
+        }
+        # Keep the persisted last success untouched; only refresh the in-memory
+        # status so the UI can show "已跳过".
+        self._record_last(last, persist=False, token=str(full_state.get("token") or ""))
+        self._log("info", message)
+        return {
+            "ok": True,
+            "skipped": True,
+            "mode": "skipped",
+            "message": message,
+            "bytes": 0,
+        }
+
+    def _push_full(self, full_state: Mapping[str, Any]) -> dict[str, Any]:
+        url = str(full_state["url"])
+        token = str(full_state["token"])
+        payload = full_state["payload"]
+        body_bytes = int(full_state["bytes"])
+        assignments = int(full_state["assignments"])
+        images = int(full_state["images"])
         try:
             response = self._invoke_push(url, token, payload)
         except ParentSyncError as error:
             detail = _scrub(str(error), token) or "未知错误"
             message = (
-                detail
-                if detail.startswith("推送失败：")
-                else f"推送失败：{detail}"
+                detail if detail.startswith("推送失败：") else f"推送失败：{detail}"
             )
             return self._fail(
-                message, token=token, assignments=assignments, images=images
+                message,
+                token=token,
+                assignments=assignments,
+                images=images,
+                mode="full",
+                bytes=body_bytes,
             )
         except Exception as error:
             detail = _scrub(error, token) or "未知错误"
@@ -937,16 +1280,20 @@ class ParentSyncService:
                 token=token,
                 assignments=assignments,
                 images=images,
+                mode="full",
+                bytes=body_bytes,
             )
 
         if response is None:
             response = {}
         if not isinstance(response, dict):
             return self._fail(
-                "推送失败：家长页返回了无法识别的响应。",
+                "推送失败：三方共阅服务返回了无法识别的响应。",
                 token=token,
                 assignments=assignments,
                 images=images,
+                mode="full",
+                bytes=body_bytes,
             )
         if response.get("ok") is False:
             detail = _scrub(
@@ -954,14 +1301,31 @@ class ParentSyncService:
             )
             suffix = f"（{detail}）" if detail else ""
             return self._fail(
-                f"推送失败：家长页拒绝了同步请求{suffix}。",
+                f"推送失败：三方共阅服务拒绝了同步请求{suffix}。",
                 token=token,
                 assignments=assignments,
                 images=images,
+                mode="full",
+                bytes=body_bytes,
             )
 
+        revision = _response_revision(response)
         epoch, iso = self._now()
-        message = f"已同步到家长页：作业 {assignments} 项，图片 {images} 张"
+        message = (
+            f"已全量同步到三方共阅：作业 {assignments} 项，图片 {images} 张"
+            f"（{_format_approx_bytes(body_bytes)}）"
+        )
+        baseline = {
+            "revision": revision,
+            "assignments": dict(full_state["canonical"]),
+            "order": list(full_state["order"]),
+            "class_name": str(full_state["class_name"]),
+            "url": url,
+            "token_fp": str(full_state["token_fp"]),
+            "epoch": epoch,
+            "full_epoch": epoch,
+            "mode": "full",
+        }
         last = {
             "at": iso,
             "ok": True,
@@ -969,20 +1333,155 @@ class ParentSyncService:
             "assignments": assignments,
             "images": images,
             "skipped": False,
+            "mode": "full",
+            "bytes": body_bytes,
         }
         with self._state_lock:
-            self._last_push = {
-                "hash": digest,
-                "url": url,
-                "token_fp": token_fp,
-                "epoch": epoch,
-                "assignments": assignments,
-                "images": images,
-            }
+            self._baseline = baseline
             self._retry_pending = False
+            self._last_attempt_mode = ""
         self._record_last(last, persist=True, token=token)
         self._log("info", message)
-        return {"ok": True, "skipped": False, "message": message}
+        return {
+            "ok": True,
+            "skipped": False,
+            "mode": "full",
+            "message": message,
+            "bytes": body_bytes,
+        }
+
+    def _push_incremental(
+        self,
+        full_state: Mapping[str, Any],
+        baseline: Mapping[str, Any],
+        incremental: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        url = str(full_state["url"])
+        token = str(full_state["token"])
+        body_bytes = _json_bytes(incremental)
+        assignments = int(full_state["assignments"])
+        images = int(full_state["images"])
+
+        try:
+            response = self._invoke_push(url, token, incremental)
+        except ParentSyncError as error:
+            if self._is_fallback_error(error):
+                return self._fallback_to_full(full_state, error)
+            detail = _scrub(str(error), token) or "未知错误"
+            message = (
+                detail if detail.startswith("推送失败：") else f"推送失败：{detail}"
+            )
+            return self._fail(
+                message,
+                token=token,
+                assignments=assignments,
+                images=images,
+                mode="incremental",
+                bytes=body_bytes,
+            )
+        except Exception as error:
+            detail = _scrub(error, token) or "未知错误"
+            return self._fail(
+                f"推送失败：{detail}",
+                token=token,
+                assignments=assignments,
+                images=images,
+                mode="incremental",
+                bytes=body_bytes,
+            )
+
+        fallback_reason = ""
+        if response is None:
+            response = {}
+        if not isinstance(response, dict):
+            fallback_reason = "响应格式异常"
+        elif response.get("ok") is False:
+            fallback_reason = "服务端拒绝了增量请求"
+        elif _response_revision(response) is None:
+            fallback_reason = "响应缺少 revision"
+        if fallback_reason:
+            return self._fallback_to_full(full_state, fallback_reason)
+
+        revision = _response_revision(response)
+        assert revision is not None  # checked above
+        response_mode = response.get("mode")
+        updated = len(incremental.get("upserts") or [])
+        deleted = len(incremental.get("deletes") or [])
+        epoch, iso = self._now()
+        if response_mode == "full":
+            # The server answered with a full snapshot; record it as a full
+            # sync so the hourly timer restarts from now.
+            message = (
+                f"已全量同步到三方共阅：作业 {assignments} 项，图片 {images} 张"
+                f"（{_format_approx_bytes(body_bytes)}）"
+            )
+            mode = "full"
+            full_epoch = epoch
+        else:
+            message = (
+                f"已增量同步到三方共阅：更新 {updated} 项，删除 {deleted} 项"
+                f"（{_format_approx_bytes(body_bytes)}）"
+            )
+            mode = "incremental"
+            full_epoch = float(baseline.get("full_epoch") or epoch)
+        updated_baseline = {
+            "revision": revision,
+            "assignments": dict(full_state["canonical"]),
+            "order": list(full_state["order"]),
+            "class_name": str(full_state["class_name"]),
+            "url": url,
+            "token_fp": str(full_state["token_fp"]),
+            "epoch": epoch,
+            "full_epoch": full_epoch,
+            "mode": mode,
+        }
+        last = {
+            "at": iso,
+            "ok": True,
+            "message": message,
+            "assignments": assignments,
+            "images": images,
+            "skipped": False,
+            "mode": mode,
+            "bytes": body_bytes,
+        }
+        with self._state_lock:
+            self._baseline = updated_baseline
+            self._retry_pending = False
+            self._last_attempt_mode = ""
+        self._record_last(last, persist=True, token=token)
+        self._log("info", message)
+        return {
+            "ok": True,
+            "skipped": False,
+            "mode": mode,
+            "message": message,
+            "bytes": body_bytes,
+        }
+
+    @staticmethod
+    def _is_fallback_error(error: BaseException) -> bool:
+        """Whether an incremental failure should trigger one full retry."""
+        if not isinstance(error, ParentSyncError):
+            return False
+        return error.status in FALLBACK_HTTP_STATUSES
+
+    def _fallback_to_full(
+        self, full_state: Mapping[str, Any], reason: object
+    ) -> dict[str, Any]:
+        token = str(full_state.get("token") or "")
+        reason_text = _scrub(str(reason), token)[:120] or "协议不兼容"
+        # The previous revision can no longer be trusted; if the full retry
+        # also fails, the next pass starts with a full push directly.
+        with self._state_lock:
+            if self._baseline is not None:
+                self._baseline = {**self._baseline, "revision": None}
+            self._last_attempt_mode = "full"
+        self._log(
+            "info",
+            _scrub(f"增量同步未成功（{reason_text}），回退全量同步。", token),
+        )
+        return self._push_full(full_state)
 
     def _invoke_push(
         self, url: str, token: str, payload: Mapping[str, Any]
@@ -1010,9 +1509,13 @@ class ParentSyncService:
         token: str = "",
         assignments: int = 0,
         images: int = 0,
+        mode: str = "",
+        bytes: int = 0,
     ) -> dict[str, Any]:
         safe_message = _scrub(message, token) or "推送失败：未知错误。"
         _epoch, iso = self._now()
+        message_mode = mode if mode in {"full", "incremental"} else ""
+        body_bytes = max(0, int(bytes))
         last = {
             "at": iso,
             "ok": False,
@@ -1020,12 +1523,23 @@ class ParentSyncService:
             "assignments": max(0, int(assignments)),
             "images": max(0, int(images)),
             "skipped": False,
+            "mode": message_mode,
+            "bytes": body_bytes,
         }
         with self._state_lock:
             self._retry_pending = True
+            # Retry a failed push with the same mode when possible; failures
+            # before a request was attempted retry as a full push.
+            self._last_attempt_mode = message_mode or "full"
         self._record_last(last, persist=True, token=token)
         self._log("warning", safe_message)
-        return {"ok": False, "skipped": False, "message": safe_message}
+        return {
+            "ok": False,
+            "skipped": False,
+            "mode": message_mode,
+            "message": safe_message,
+            "bytes": body_bytes,
+        }
 
     def _record_last(
         self, last: Mapping[str, Any], *, persist: bool, token: str = ""
@@ -1042,7 +1556,7 @@ class ParentSyncService:
         except Exception as error:
             self._log(
                 "warning",
-                _scrub(f"家长页同步状态保存失败：{error}", token),
+                _scrub(f"三方共阅同步状态保存失败：{error}", token),
             )
 
     # -- configuration / clock / logging helpers -------------------------
@@ -1128,9 +1642,12 @@ class ParentSyncService:
 
 
 __all__ = [
+    "DEFAULT_FULL_INTERVAL",
     "DEFAULT_PARENT_URL",
+    "FALLBACK_HTTP_STATUSES",
     "ParentSyncError",
     "ParentSyncService",
+    "SYNC_MODES",
     "build_snapshot",
     "payload_hash",
     "push_snapshot",

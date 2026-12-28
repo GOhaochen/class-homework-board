@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
 import threading
 from typing import Any, Callable
@@ -29,6 +30,42 @@ MIN_NOTE_WINDOW_WIDTH = 480
 MIN_NOTE_WINDOW_HEIGHT = 300
 RESTART_DELAY_SECONDS = 1.0
 MODE_RESTART_DELAY_SECONDS = 0.45
+
+
+def _normalize_folder_dialog_result(result: Any) -> str:
+    """Normalise a pywebview folder-dialog result to a path string.
+
+    Different pywebview/backend versions return ``None`` (cancel), a single
+    string, or a tuple/list of paths.  A cancelled or unusable result becomes
+    an empty string so callers can treat it uniformly.
+    """
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result.strip()
+    if isinstance(result, os.PathLike):
+        return os.fspath(result).strip()
+    if isinstance(result, (list, tuple)):
+        for item in result:
+            path = _normalize_folder_dialog_result(item)
+            if path:
+                return path
+        return ""
+    return ""
+
+
+def _folder_dialog_type(webview_module: Any) -> int:
+    """Return the folder-dialog type for the installed pywebview version."""
+    file_dialog = getattr(webview_module, "FileDialog", None)
+    folder = getattr(file_dialog, "FOLDER", None)
+    if folder is not None:
+        return int(folder)
+    # pywebview < 5 exposed FOLDER_DIALOG as a module attribute (and later as a
+    # deprecation shim); read it dynamically so older bundles keep working.
+    legacy = getattr(webview_module, "FOLDER_DIALOG", None)
+    if legacy is not None:
+        return int(legacy() if callable(legacy) else legacy)
+    return 20
 
 
 class NativeApi:
@@ -469,6 +506,38 @@ class NativeApi:
                 "on_top": bool(on_top),
                 "fullscreen": self._is_fullscreen,
             }
+
+    # -- native folder picker -------------------------------------------
+    def choose_folder(self, initial: str = "") -> dict[str, Any]:
+        """Open the native folder picker and return ``{"ok", "path"}``.
+
+        ``initial`` is an optional starting folder.  Cancelling the dialog is
+        not an error: it returns ``{"ok": True, "path": ""}``.  Any dialog
+        failure surfaces as a user-facing ``RuntimeError``.
+        """
+        with self._lock:
+            try:
+                window = self._require_window()
+            except RuntimeError as exc:
+                raise RuntimeError("选择文件夹失败，请稍后重试。") from exc
+            initial_directory = initial.strip() if isinstance(initial, str) else ""
+            try:
+                import webview  # type: ignore[import-not-found]
+            except Exception as exc:
+                logger.debug("加载 pywebview 文件夹对话框失败", exc_info=True)
+                raise RuntimeError("选择文件夹失败，请稍后重试。") from exc
+            dialog_type = _folder_dialog_type(webview)
+            try:
+                # pywebview 6.x calls os.path.exists(directory), so an empty
+                # string is safer than None when no starting folder is known.
+                result = window.create_file_dialog(
+                    dialog_type, directory=initial_directory
+                )
+            except Exception as exc:
+                logger.debug("打开文件夹选择对话框失败", exc_info=True)
+                raise RuntimeError("选择文件夹失败，请稍后重试。") from exc
+            path = _normalize_folder_dialog_result(result)
+        return {"ok": True, "path": path}
 
     # -- properties used by the launcher --------------------------------
     @property

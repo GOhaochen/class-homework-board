@@ -477,6 +477,52 @@
   margin-top: .18rem;
 }
 
+.upload-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.upload-brand-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .42rem;
+  margin: .55rem auto 0;
+  padding: 0 .5rem;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  line-height: 1;
+}
+
+.upload-brand-link {
+  display: inline-flex;
+  align-items: center;
+  padding: .22rem .38rem;
+  border-radius: .5rem;
+  transition: background-color .16s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.upload-brand-link:hover {
+  background: rgba(29, 78, 66, .07);
+}
+
+.upload-brand-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.upload-brand-link img {
+  display: block;
+  width: auto;
+  height: 1.35rem;
+  max-width: 8.5rem;
+}
+
 @keyframes upload-bounce {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }

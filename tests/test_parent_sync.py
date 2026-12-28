@@ -6,7 +6,9 @@ Covers the snapshot builder (shape, privacy, JPEG compression, overdue
 filtering, upload limits), the HTTP push function (headers including the
 Cloudflare-safe User-Agent, response parsing, scrubbed errors) and the
 threaded :class:`ParentSyncService` (persisted status, skip/force/retry logic,
-thread lifecycle, debounced notifications, token hygiene).
+thread lifecycle, debounced notifications, token hygiene).  Incremental sync,
+hourly full refresh and 409 fallback live in
+``test_parent_sync_incremental.py``.
 
 All tokens below are fictional test values; no real credential is used and no
 test talks to a non-local network endpoint.
@@ -253,27 +255,42 @@ class _PushRequestHandler(BaseHTTPRequestHandler):
         state = self.server.state  # type: ignore[attr-defined]
         length = int(self.headers.get("Content-Length", "0") or "0")
         raw = self.rfile.read(length) if length > 0 else b""
+        headers = {key.lower(): value for key, value in self.headers.items()}
         state["requests"].append(
             {
                 "path": self.path,
-                "headers": {key.lower(): value for key, value in self.headers.items()},
+                "headers": headers,
                 "body": raw,
             }
         )
-        delay = float(state.get("delay") or 0.0)
-        if delay > 0:
-            time.sleep(delay)
-        status = int(state.get("status", 200))
-        body = state.get("body", b"{}")
+        handler = state.get("handler")
+        if handler is not None:
+            result = handler({"path": self.path, "headers": headers, "body": raw})
+            if isinstance(result, dict):
+                status = int(result.get("status", 200))
+                body = result.get("body", {})
+                content_type = str(
+                    result.get("content_type") or "application/json; charset=utf-8"
+                )
+            else:
+                status = int(result[0])
+                body = result[1]
+                content_type = "application/json; charset=utf-8"
+        else:
+            delay = float(state.get("delay") or 0.0)
+            if delay > 0:
+                time.sleep(delay)
+            status = int(state.get("status", 200))
+            body = state.get("body", b"{}")
+            content_type = str(
+                state.get("content_type") or "application/json; charset=utf-8"
+            )
         if isinstance(body, str):
             body_bytes = body.encode("utf-8")
         elif isinstance(body, (bytes, bytearray)):
             body_bytes = bytes(body)
         else:
             body_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        content_type = str(
-            state.get("content_type") or "application/json; charset=utf-8"
-        )
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -299,6 +316,7 @@ class _PushServer:
             "content_type": "application/json; charset=utf-8",
             "delay": 0.0,
             "requests": [],
+            "handler": None,
         }
         self.httpd = _QuietThreadingHTTPServer(("127.0.0.1", 0), _PushRequestHandler)
         self.httpd.state = self.state  # type: ignore[attr-defined]
@@ -328,6 +346,14 @@ class _PushServer:
         self.state["body"] = {"ok": True} if body is None else body
         self.state["content_type"] = content_type
         self.state["delay"] = delay
+        self.state["handler"] = None
+
+    def on_request(self, handler) -> None:
+        """Install a callable ``handler(request: dict) -> (status, body)``."""
+        self.state["handler"] = handler
+
+    def clear_handler(self) -> None:
+        self.state["handler"] = None
 
     def start(self) -> None:
         self.thread.start()
@@ -950,6 +976,153 @@ def test_push_snapshot_http_errors_are_scrubbed_and_truncated(push_server):
     assert len(message) <= parent_sync.MESSAGE_MAX_LENGTH
 
 
+def test_push_snapshot_exposes_http_error_metadata_for_incremental_fallback(push_server):
+    payload = {
+        "schema": 1,
+        "mode": "incremental",
+        "base_revision": 1,
+        "class_name": "班级",
+        "generated_at": "2026-12-27T12:00:00+08:00",
+        "upserts": [],
+        "deletes": [],
+        "order": [],
+        "images": {},
+    }
+
+    # 409 revision_conflict carries the server's latest revision.
+    push_server.respond(
+        status=409,
+        body={
+            "error": "revision_conflict",
+            "message": "快照版本冲突，请基于最新版本重试。",
+            "revision": 7,
+        },
+    )
+    with pytest.raises(ParentSyncError) as excinfo:
+        push_snapshot(push_server.url, FAKE_TOKEN, payload)
+    error = excinfo.value
+    assert error.status == 409
+    assert error.code == "revision_conflict"
+    assert error.revision == 7
+    assert "409" in str(error) and "版本冲突" in str(error)
+    assert FAKE_TOKEN not in str(error)
+    assert error.detail == "快照版本冲突，请基于最新版本重试。"
+
+    # 409 snapshot_missing has no revision.
+    push_server.respond(
+        status=409,
+        body={"error": "snapshot_missing", "message": "云端还没有可用快照。"},
+    )
+    with pytest.raises(ParentSyncError) as excinfo:
+        push_snapshot(push_server.url, FAKE_TOKEN, payload)
+    error = excinfo.value
+    assert error.status == 409
+    assert error.code == "snapshot_missing"
+    assert error.revision is None
+
+    # Old-server style errors (plain 400/404/405) still expose the status.
+    for status in (400, 404, 405):
+        push_server.respond(
+            status=status,
+            body={"error": "invalid_payload", "message": "快照缺少 assignments 数组。"},
+        )
+        with pytest.raises(ParentSyncError) as excinfo:
+            push_snapshot(push_server.url, FAKE_TOKEN, payload)
+        error = excinfo.value
+        assert error.status == status
+        assert error.code == "invalid_payload"
+        assert error.revision is None
+        assert FAKE_TOKEN not in str(error)
+
+    # A non-JSON error page still records the HTTP status but no code/revision.
+    push_server.respond(status=405, body="Method Not Allowed", content_type="text/plain")
+    with pytest.raises(ParentSyncError) as excinfo:
+        push_snapshot(push_server.url, FAKE_TOKEN, payload)
+    error = excinfo.value
+    assert error.status == 405
+    assert error.code == ""
+    assert error.revision is None
+
+
+def test_normalize_last_accepts_legacy_and_new_records():
+    # v1.3.x persisted records had no mode/bytes.
+    legacy_success = parent_sync._normalize_last(
+        {
+            "at": "2026-01-01T00:00:00+08:00",
+            "ok": True,
+            "message": "已同步到三方共阅：作业 1 项，图片 0 张",
+            "assignments": 1,
+            "images": 0,
+            "skipped": False,
+        }
+    )
+    assert legacy_success["mode"] == "full"
+    assert legacy_success["bytes"] == 0
+    assert legacy_success["skipped"] is False
+    assert legacy_success["ok"] is True
+
+    legacy_skip = parent_sync._normalize_last(
+        {
+            "at": "2026-01-01T00:00:00+08:00",
+            "ok": True,
+            "message": "内容未变化，已跳过推送。",
+            "assignments": 1,
+            "images": 0,
+            "skipped": True,
+        }
+    )
+    assert legacy_skip["mode"] == "skipped"
+    assert legacy_skip["bytes"] == 0
+
+    legacy_failure = parent_sync._normalize_last(
+        {
+            "at": "2026-01-01T00:00:00+08:00",
+            "ok": False,
+            "message": "推送失败：HTTP 401。",
+            "skipped": False,
+        }
+    )
+    assert legacy_failure["mode"] == ""
+    assert legacy_failure["bytes"] == 0
+    assert legacy_failure["assignments"] == 0
+
+    # New records keep their mode/bytes; bad values are sanitised.
+    current = parent_sync._normalize_last(
+        {
+            "at": "2026-01-01T00:00:00+08:00",
+            "ok": True,
+            "message": "已增量同步到三方共阅：更新 1 项，删除 0 项（约 1.2 KB）",
+            "assignments": 2,
+            "images": 1,
+            "skipped": False,
+            "mode": "incremental",
+            "bytes": 1234,
+        }
+    )
+    assert current["mode"] == "incremental"
+    assert current["bytes"] == 1234
+    assert set(current) == {
+        "at",
+        "ok",
+        "message",
+        "assignments",
+        "images",
+        "skipped",
+        "mode",
+        "bytes",
+    }
+
+    for raw_bytes in (-5, "oops", True, None):
+        sanitized = parent_sync._normalize_last(
+            {"ok": True, "mode": "full", "bytes": raw_bytes}
+        )
+        assert sanitized["bytes"] == 0, raw_bytes
+    weird_mode = parent_sync._normalize_last({"ok": True, "mode": "weird"})
+    assert weird_mode["mode"] == "full"
+    assert parent_sync._normalize_last(None) == {}
+    assert parent_sync._normalize_last({"ok": True, "mode": "skipped"})["mode"] == "skipped"
+
+
 def test_push_snapshot_invalid_json_response_raises_safe_error(push_server):
     push_server.respond(status=200, body="<html>not json</html>", content_type="text/html")
     with pytest.raises(ParentSyncError) as excinfo:
@@ -1027,6 +1200,7 @@ def test_sync_now_success_persists_last_and_never_exposes_token(
         "url": PARENT_URL,
         "token_configured": True,
         "in_progress": False,
+        "parent_sync_hourly_full": True,
         "last": {},
     }
 
@@ -1050,6 +1224,7 @@ def test_sync_now_success_persists_last_and_never_exposes_token(
         "url",
         "token_configured",
         "in_progress",
+        "parent_sync_hourly_full",
         "last",
     }
     assert status["enabled"] is True
@@ -1064,15 +1239,19 @@ def test_sync_now_success_persists_last_and_never_exposes_token(
         "assignments",
         "images",
         "skipped",
+        "mode",
+        "bytes",
     }
     assert last["ok"] is True
     assert last["skipped"] is False
+    assert last["mode"] == "full"
+    assert last["bytes"] > 0
     assert last["assignments"] == 1
     assert last["images"] == 0
     assert last["at"] == datetime.fromtimestamp(clock.value).astimezone().isoformat(
         timespec="seconds"
     )
-    assert "已同步" in last["message"]
+    assert "已全量同步到三方共阅" in last["message"]
     persisted = store.snapshot()["parent_sync_last"]
     assert persisted == last
 
@@ -1082,7 +1261,7 @@ def test_sync_now_success_persists_last_and_never_exposes_token(
     for forbidden in (FAKE_TOKEN, "Authorization", "Bearer"):
         assert forbidden not in exposed
         assert forbidden not in logger.text
-    assert "已同步到家长页" in logger.text
+    assert "已全量同步到三方共阅" in logger.text
     assert FAKE_TOKEN not in json.dumps(calls[0]["payload"], ensure_ascii=False)
 
 
@@ -1115,8 +1294,9 @@ def test_sync_now_skips_unchanged_content_without_rewriting_settings(
     persisted_first = copy.deepcopy(store.snapshot()["parent_sync_last"])
     assert persisted_first["message"] == first["last"]["message"]
 
-    # Same content within max_age -> skip; in-memory status updates, persisted
-    # last success is left untouched so settings are not written every minute.
+    # Same content within the full-refresh interval -> skip; in-memory status
+    # updates, persisted last success is left untouched so settings are not
+    # written every minute.
     clock.advance(60)
     second = service.sync_now(force=False)
     assert len(calls) == 1
@@ -1127,7 +1307,8 @@ def test_sync_now_skips_unchanged_content_without_rewriting_settings(
     assert store.snapshot()["parent_sync_last"] == persisted_first
     assert store.snapshot()["parent_sync_last"]["at"] == first_at
 
-    # max_age boundary: age == max_age is no longer fresh -> push again.
+    # Full-refresh boundary: after 3600 s the hourly full push is due even
+    # though the content is unchanged (``max_age`` is an alias for the interval).
     clock.value = clock.start + 3600.0
     third = service.sync_now(force=False)
     assert len(calls) == 2
@@ -1275,7 +1456,7 @@ def test_failure_is_persisted_scrubbed_and_retried(tmp_path, tracked_services):
     assert third["last"]["ok"] is True
     assert third["last"]["skipped"] is False
     assert store.snapshot()["parent_sync_last"]["ok"] is True
-    assert "已同步" in logger.text
+    assert "已全量同步到三方共阅" in logger.text
     assert FAKE_TOKEN not in logger.text
 
     clock.advance(10)
@@ -1344,6 +1525,7 @@ def test_missing_token_disabled_and_stale_last_are_safe(tmp_path, tracked_servic
         "url": DEFAULT_PARENT_URL,
         "token_configured": True,
         "in_progress": False,
+        "parent_sync_hourly_full": True,
         "last": {},
     }
     assert service.notify(force=True) is False

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -18,6 +19,13 @@ PARENT_DIR = ROOT / "cloudflare-parent"
 if str(PARENT_DIR / "scripts") not in sys.path:
     sys.path.insert(0, str(PARENT_DIR / "scripts"))
 import sync_parent  # noqa: E402
+
+# Relative deadlines keep the snapshot tests stable on any run date:
+# the school PC only uploads unexpired homework.
+TODAY = date.today()
+PHYSICS_DUE = (TODAY + timedelta(days=2)).isoformat()
+READING_DUE = (TODAY + timedelta(days=3)).isoformat()
+EXPIRED_DUE = (TODAY - timedelta(days=3)).isoformat()
 
 
 def make_data_dir(tmp_path: Path) -> tuple[Path, object]:
@@ -44,7 +52,7 @@ def build_sample(tmp_path: Path):
         scope="subject",
         subject="physics",
         level=None,
-        due_date="2026-12-28",
+        due_date=PHYSICS_DUE,
         due_time="07:50",
     )
     database.add_attachment(
@@ -69,7 +77,7 @@ def build_sample(tmp_path: Path):
         scope="all",
         subject=None,
         level=None,
-        due_date="2026-12-29",
+        due_date=READING_DUE,
         due_time="18:00",
     )
     database.create_assignment(
@@ -78,7 +86,7 @@ def build_sample(tmp_path: Path):
         scope="subject",
         subject="math",
         level="A",
-        due_date="2026-12-25",
+        due_date=EXPIRED_DUE,
         due_time="07:50",
     )
     database.set_assignment_locked(second["id"], True)
@@ -97,7 +105,7 @@ def test_build_snapshot_shape_and_privacy(tmp_path):
     assert "已截止作业" not in by_title
     physics = by_title["物理实验报告"]
     assert physics["scope"] == "subject" and physics["subject_name"] == "物理"
-    assert physics["due_date"] == "2026-12-28" and physics["due_time"] == "07:50"
+    assert physics["due_date"] == PHYSICS_DUE and physics["due_time"] == "07:50"
     images = [a for a in physics["attachments"] if a["is_image"]]
     assert len(images) == 1 and images[0]["id"] in payload["images"]
     assert payload["images"][images[0]["id"]]["content_type"] == "image/jpeg"

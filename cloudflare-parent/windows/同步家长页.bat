@@ -8,7 +8,7 @@ if not exist "runtime\python.exe" (
   exit /b 1
 )
 if not exist "sync_parent.py" (
-  echo 找不到 sync_parent.py，请把家长页同步文件复制到程序目录。
+  echo 找不到 sync_parent.py，请把作业查看页同步脚本复制到程序目录。
   pause
   exit /b 1
 )
