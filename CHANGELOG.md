@@ -75,7 +75,7 @@
 
 - 全量测试：`python -m pytest -q` **589 passed**。Cloudflare 目录测试：`pytest cloudflare-parent/tests -q` **13 passed**（其中 `test_push_incremental.py` 1 项为包装，内部运行 Node 增量协议 17 项；其余 12 项为 H5 品牌/独立脚本）+ 直接运行 Node `push_incremental.test.mjs` **17 passed**；均通过。
 - 浏览器冒烟：`BROWSER_SMOKE_OK`（`scripts/browser_smoke.py`，覆盖 v1.4.0 布局、四档高度、两列均衡、到期过滤、今日天时、导出路径、三方共阅、H5 页脚等）。
-- 发布验收：Windows Setup/更新包/便携包/便携升级包/源码包构建与 Wine 冒烟（v1.3.0→v1.4.0 更新保留 data/令牌、全新安装/卸载、便携/便携升级、`/api/almanac`、`POST /api/export/image`、`note_height_tier`/`export_dir`/`parent_sync_hourly_full`、增量同步 mock、已截止只在历史、无源码/无密钥）；Cloudflare Pages 部署与生产 E2E（H5 品牌“班级作业板”、页脚 logo、仅未截止、全量→增量→409 冲突回退→清空快照）；脱敏扫描 0 命中；详见 `dist/发布说明-v1.4.0.md` 与 `dist/交付说明.md`。
+- 发布验收：Windows Setup/更新包/便携包/便携升级包/源码包构建与 Wine 冒烟（v1.3.0→v1.4.0 更新保留 data/令牌、全新安装/卸载、便携/便携升级、`/api/almanac`、`POST /api/export/image`、`note_height_tier`/`export_dir`/`parent_sync_hourly_full`、增量同步 mock、已截止只在历史、无源码/无密钥）；Cloudflare Pages 部署与生产只读验证（H5 品牌“班级作业板”、页脚 logo、仅未截止；检测到生产已有真实班级快照并**保留、未清空**）；生产写 E2E 以合成测试数据完成旧快照 base=0 增量、全量、增量 upsert/delete/order/class_name、409 冲突回退、回退全量与图片清理等主要验证（未完整跑完，一轮在增量图片清理边缘传播等待处超时），并已按备份字节级恢复真实快照（sha256 校验一致）、清理残留合成 image key；脱敏扫描 0 命中；详见 `dist/发布说明-v1.4.0.md` 与 `dist/交付说明.md`。
 
 ## 1.3.0 — 2026-12-27
 

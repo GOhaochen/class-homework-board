@@ -124,7 +124,7 @@ WROOT='Z:\run\user\1000\chb'   # 指向 bind-mount 后的项目根
    - `班级作业板-更新包-v1.4.0-win64.exe`
 7. **打包无源码便携 zip / 便携升级包 / 源码 zip / bundle / ASCII 副本**：`make-release.sh`（需 tag `v1.4.0` 已存在）；随后 `finalize-release.sh` 生成 `SHA256SUMS.txt` 与 `SHA256SUMS-GitHub.txt`（先把 v1.3.0 的清单归档为 `SHA256SUMS-v1.3.0.txt`）。
 8. **发布文档**：`dist/发布说明-v1.4.0.md`、`dist/交付说明.md`（更新为 v1.4.0）；ASCII 副本 `RELEASE-NOTES-v1.4.0-zh.md`、`Delivery-Guide-zh.md`（与中文文件字节一致）。
-9. **Cloudflare 生产部署与 E2E**（见下节）：部署新 H5 与增量 `push.js`；验证品牌“班级作业板”、无禁用词、页脚 logo、仅未截止；用私密 `PUSH_TOKEN` 做全量→增量→409 冲突回退→清空快照 E2E；结束保持生产快照为空。
+9. **Cloudflare 生产部署与 E2E**（见下节）：部署新 H5 与增量 `push.js`；只读验证品牌“班级作业板”、无禁用词、页脚 logo、仅未截止、根跳转；**生产 KV 若已有真实班级快照必须保留、不得清空**：写 E2E 前先用 `wrangler kv key get snapshot --remote` 备份原 KV 字节并记录 sha256，仅用合成测试数据做全量→增量→409 冲突回退→图片清理验证，结束后按备份字节级恢复并校验 sha256、清理残留合成 image key（详见下节安全流程）。
 10. **校验**（见“发布前校验清单”）：`verify-release.py`（`VERIFY_RELEASE_OK`）、`secret-scan.py`（`SECRET_SCAN_OK`）、`wine-smoke-inner.sh`（`WINE_SMOKE`）、PE manifest/版本资源、payload 无 `.py`/无 `data`/无密钥、源码包敏感文件检查、`browser_smoke.py`、截图/教程/PDF 检查。
 
 两个安装脚本都不会复制、修改或删除 `data`；更新包还会尝试先关闭正在运行的旧程序，并清理旧版源码以启用 `app.pyc`。安装/卸载会自动保留 `data`；v1.3.0 及以后升级时 `data/settings.json` 中的三方共阅（原“家长页”）配置与令牌随之保留。
@@ -172,7 +172,7 @@ WROOT='Z:\run\user\1000\chb'   # 指向 bind-mount 后的项目根
 5. **浏览器冒烟**：`PLAYWRIGHT_BROWSERS_PATH="$PWD/.browsers" .venv/bin/python scripts/browser_smoke.py` 输出 `BROWSER_SMOKE_OK`（覆盖 v1.4.0 四档高度/满宽两栏/两列均衡/YYYY/MM/DD/今日天时/导出路径/过期过滤/设置→三方共阅/历史/上传页页脚；具体断言以最终脚本为准）。
 6. **源码包**：含 `cloudflare-parent/`（`functions/`、`public/` 含 `bd1bwg-wordmark.svg`、`scripts/sync_parent.py`、`windows/`、`README.md`、`tests/` 含 `push_incremental.test.mjs`、`test_parent_branding.py`）、`homework_board/almanac.py`、`docs/tutorials/three-party-view/`、新截图；**不含** `docs/tutorials/parent-settings/`、`.dev.vars`、`.wrangler`、`node_modules`、`.tmp-*`、`dist/`、`data/`、`runtime/`、`.git/`、`.venv`、`.browsers`；`cloudflare-parent/README.md` 不含真实令牌；`git bundle verify` 通过且含 tag `v1.4.0`。
 7. **脱敏扫描**：`secret-scan.py` 输出 `SECRET_SCAN_OK`（payload、dist 文本、源码 zip、安装器/便携包解包内容、截图/教程 PDF 真实 token 精确扫描 0 命中）；检查截图/PDF 中无真实令牌、无生产班级链接；`dist/家长页同步*` 不存在。
-8. **Cloudflare 生产**：部署后 `https://homework.fire-tnt.cn/` HTTPS 正常；`/p/<CLASS_TOKEN>` H5 品牌/标题为“班级作业板”，不出现“家长查看/家长端/家长页/三方共阅”，页脚含 Made by BD1BWG + wordmark；仅显示未截止；空状态正常；用私密 `PUSH_TOKEN` 做全量→增量→409 冲突回退→清空 E2E；结束保持生产快照为空。
+8. **Cloudflare 生产**：部署后 `https://homework.fire-tnt.cn/` HTTPS 正常；`/p/<CLASS_TOKEN>` H5 品牌/标题为“班级作业板”，不出现“家长查看/家长端/家长页/三方共阅”，页脚含 Made by BD1BWG + wordmark；仅显示未截止；空状态正常；用私密 `PUSH_TOKEN` 与合成测试数据做全量→增量→409 冲突回退→图片清理验证；**生产已存在真实快照时，必须按下方安全流程备份、恢复原快照并校验 sha256，不得清空**。
 9. **校验和**：`dist/SHA256SUMS.txt` 覆盖 dist 内全部 1.4.0 中文产物；`SHA256SUMS-GitHub.txt` 覆盖 ASCII 副本；`sha256sum -c` 全部 OK；GitHub ASCII 副本与中文原件字节一致；旧 v1.3.0 资产保留对照。
 10. **文档一致性**：`docs/`、`dist/发布说明-v1.4.0.md`、`dist/交付说明.md`、`README.md`、`CHANGELOG.md`、`cloudflare-parent/README.md` 的版本/日期/功能/隐私/开源/数据量估算表述一致；快速上手 PDF 由最新 `docs/quick-start.html` 重新生成（8 页）；教程 PDF/长图由 `build_tutorial.py --pdf` 生成；`verify-release.py` 输出 `VERIFY_RELEASE_OK`。
 
@@ -180,14 +180,19 @@ WROOT='Z:\run\user\1000\chb'   # 指向 bind-mount 后的项目根
 
 - 使用现有 OAuth 配置（`.tmp-cf-tools/config`，**不打印、不重写、不提交密钥**）；本机 wrangler 位于 `.tmp-cf-tools/node_modules/.bin/wrangler`，运行时设 `XDG_CONFIG_HOME=$PWD/.tmp-cf-tools/config HOME=$PWD/.tmp-cf-tools/home`。
 - 部署目录：`cloudflare-parent/`（`public/` 静态 + `functions/` Pages Functions），项目 `class-homework-parent`；部署前记录旧 revision；部署后检查 H5 品牌、禁用词、页脚 logo、仅未截止、空状态。
-- E2E（用私密 `PUSH_TOKEN`，不打印令牌；可在 `.tmp-cf-tools/` 下写临时脚本）：
-  1. `DELETE /api/push` 清空 → 再 `GET /api/parent/<CLASS_TOKEN>` 应 404 / 空状态；记录 revision=0；
-  2. 全量推送（5 项未截止 + 1 张压缩图 + 1 项已截止）→ 响应 `mode:"full", revision:1`；H5/API 只显示未截止；
-  3. 增量推送（改 1 项 + 删 1 项 + 新增 1 项，`base_revision:1`）→ 响应 `mode:"incremental", revision:2`；H5 内容/顺序一致；
-  4. 用旧 `base_revision:1` 再发增量 → 409 `revision_conflict`（带当前 revision:2）；随后全量回退成功（revision:3）；
-  5. 无快照时发增量 → 409 `snapshot_missing`；
-  6. 旧客户端全量（无 `mode`）→ 正常、revision 递增；旧快照无 revision 视为 0（可用本地 mock/Node 测试覆盖）；
-  7. 结束 `DELETE /api/push` 清空生产快照，确认 H5 空状态；不留测试作业/图片。
+- **安全前提（重要）**：生产环境可能已经有学校电脑真实同步的班级快照（旧版 schema、无 revision）。**真实快照必须保留、不得清空或覆盖**。若只是为了部署新 H5/push.js，部署本身不改 KV；只读验证 H5 即可。若要做写 E2E：
+  1. **先备份并二次校验**：`wrangler kv key get snapshot --namespace-id <KV_ID> --remote > .tmp-cf-tools/prod-snapshot-backup-<date>.json`；记录字节数与 sha256，复制第二份并 `cmp`/`sha256sum` 一致；确认无尾换行/字节一致；同时记录 `kv key list --prefix image: --remote`（原快照通常无图片 key）。
+  2. 只读验证 H5（真实快照）：标题/品牌“班级作业板”、无禁用词、页脚 Made by BD1BWG + wordmark、仅未截止、根 302 正常。
+  3. **写 E2E 仅用合成数据**（示例标题如“E2E 测试作业”，不得混入真实班级/作业/学生信息；不打印令牌/真实内容）：
+     - 旧快照（无 revision）按 `base_revision: 0` 发增量 → 应 200 `incremental`、revision 1，且原真实项/班级保留；
+     - 全量合成（4 项未截止含 2 图 + 1 项已截止）→ 200 `full`、revision+1；H5/API 只显示未截止、页脚 logo、无禁用词；
+     - 增量（改 1 项 + 删 1 项 + 新增 1 项、`class_name`、`order`、图片增删）→ 200 `incremental`；API 顺序/标题一致；KV `image:*` 清理（注意：图片响应带 `immutable` 缓存，删除后的 404 可能被边缘缓存延迟，清理以 KV `image:` key 列表为准）；
+     - 旧 `base_revision` 发增量 → 409 `revision_conflict`（带当前 revision），快照不变；随后全量回退成功；
+     - 零图片全量清理 → 图片 key 清空；无快照时发增量 → 409 `snapshot_missing`（本地/Wine mock 覆盖）；
+     - 旧客户端全量（无 `mode`）→ 正常、revision 递增；旧快照无 revision 视为 0。
+  4. **无论成功失败都恢复原始备份**：`wrangler kv key put snapshot --path <备份> --namespace-id <KV_ID> --remote`；随后校验 **KV 原始字节 sha256 = 备份 sha256**、API 语义与备份一致、无合成数据、`kv key list --prefix image: --remote` 为空（如有合成 key 需删除）、H5 恢复真实快照且无 E2E 残留、根 302 正常；**不要**执行 `DELETE /api/push`，不要清空真实快照。
+  5. 注意 Cloudflare KV 最终一致性：写入后 API/图片端点/KV 读取可能延迟数十秒；等待/轮询并保留证据日志；**不要把“立即读旧值”误判为失败**。另：`wrangler kv key` 偶发 `fetch failed`/挂起，脚本应设超时与重试。
+  6. 仅当确认生产**原本为空**（无真实快照）时，才可在 E2E 结束后用 `DELETE /api/push` 清理测试数据并确认 404 `not_synced`。
 - 生产验证截图（H5 品牌/空状态）使用示例/本地 mock 数据，不得出现真实令牌链接或测试作业。
 
 ## 1.4.0 无源码 payload 清单

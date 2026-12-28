@@ -12,7 +12,7 @@
 
 ![手机端预览](docs/parent-preview-mobile.jpg)
 
-> 预览图为本地验收用示例班级；**生产环境当前为空状态**，首次同步后显示真实作业。
+> 预览图为本地验收用示例班级；**生产环境由学校电脑真实同步，当前保留真实班级快照（仅显示未截止作业）**。v1.4.0 发布验收的 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），**未清空生产快照**。
 
 ## 命名与品牌口径（v1.4.0）
 
@@ -332,7 +332,7 @@ node cloudflare-parent/tests/push_incremental.test.mjs
 - Pages 默认域名：`https://class-homework-parent-4fr.pages.dev`
 - Secrets：`CLASS_TOKEN`、`PUSH_TOKEN`、`ROOT_REDIRECT`（保存在 Cloudflare Pages；公开仓库/文档不含真实值；部署与验证不打印、不改写密钥）
 - 服务端/客户端源码：本目录全部开源（GPL-3.0-or-later）；发布源码包包含 `cloudflare-parent/` 及其测试，但排除 `.dev.vars`、`.wrangler`、`node_modules`、令牌配置与本地工具
-- 验收用示例快照已清空；首次同步后显示真实作业
+- 预览图为示例班级；生产环境保留学校电脑真实同步的快照（仅显示未截止作业），首次同步后显示真实作业。v1.4.0 发布 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），未清空生产快照
 
 ### 重新部署
 
