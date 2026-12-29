@@ -439,6 +439,7 @@ class NativeApi:
                     # Win32 SetWindowPos (no cross-thread WinForms property
                     # reads) and restore first if a previous action maximized it.
                     resized = False
+                    hwnd = None
                     if IS_WINDOWS:
                         hwnd = self._hwnd(window)
                         if hwnd:
@@ -450,11 +451,19 @@ class NativeApi:
                                 )
                             except Exception:
                                 logger.debug(
-                                    "Win32 调整普通窗口失败，回退 pywebview",
+                                    "Win32 调整大屏模式窗口失败，回退 pywebview",
                                     exc_info=True,
                                 )
                     if not resized:
                         window.resize(new_width, new_height)
+                    # "小窗口" (and restoring from maximized/fullscreen) should
+                    # land centered in the current monitor work area rather
+                    # than at the old top-left corner.
+                    if IS_WINDOWS and hwnd:
+                        try:
+                            winwindow.center_window(hwnd)
+                        except Exception:
+                            logger.debug("小窗口居中失败", exc_info=True)
                 self._remember_size(new_width, new_height)
                 return {"ok": True, "width": new_width, "height": new_height}
             if action == "fullscreen":

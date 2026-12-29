@@ -20,17 +20,22 @@
   const DEFAULT_PARENT_SYNC_URL = "https://homework.fire-tnt.cn";
   const PARENT_SYNC_POLL_MS = 2000;
   const PARENT_SYNC_RUN_TIMEOUT = 45000;
-  const NOTE_HEIGHT_TIERS = {
-    small: { units: 5, label: "小" },
-    medium: { units: 10, label: "中" },
-    large: { units: 15, label: "大" },
-    xlarge: { units: 20, label: "超大" },
-  };
-  const NOTE_DEFAULT_TIER = "xlarge";
-  const NOTE_MIN_UNITS = 5;
+  // The small/medium/large/xlarge scale now describes a SINGLE homework
+  // sticky note, not the window: 1U = date-time bar height; note cards
+  // automatically pick 2U (中) / 3U (大) / 4U (超大), growing past 4U when
+  // needed so their full title and content are never truncated.
+  const NOTE_CARD_TIER_MIN = 2;
+  const NOTE_CARD_TIER_MAX = 4;
+  // Allow only sub-pixel float noise when comparing natural height to a tier;
+  // a card never gets a tier shorter than its measured content.
+  const NOTE_CARD_TIER_TOLERANCE = 0.05;
   const NOTE_BOTTOM_MARGIN = 8;
   const NOTE_LAYOUT_DELAY = 50;
   const COUNTDOWN_DATE_ERROR = "请输入有效日期，格式 YYYY/MM/DD（如 2026/12/31）。";
+  const DUE_DATE_ERROR = "截止日期无效：请按 YYYY/MM/DD 填写真实日期（年份 2000–2100，如 2027/01/15）。";
+  const DUE_DATE_RESTORED_ERROR = DUE_DATE_ERROR + "已恢复上一次有效日期。";
+  const CHANGELOG_TIMEOUT = 10000;
+  const SIDEBAR_CACHE_KEY = "homework-board.classic-sidebar-hidden";
 
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -291,7 +296,7 @@
       mode: "create",
       id: null,
       scope: "subject",
-      subject: "chinese",
+      subject: "",
       level: "AB",
       presetId: null,
       files: [],
@@ -309,12 +314,11 @@
     pollStarted: false,
     desktopRegionSignature: "",
     desktopRegionScheduled: false,
-    noteHeightTierOverride: null,
-    noteHeightBusy: false,
     desktopLayoutTimer: null,
     desktopLayoutBusy: false,
     desktopLayoutPending: false,
     desktopLayoutInfo: null,
+    desktopCardLayout: null,
     desktopBalanceKey: "",
     desktopForceBalance: false,
     desktopResizeObserver: null,
@@ -322,6 +326,15 @@
     exportDirDirty: false,
     almanacRequestSeq: 0,
     almanacReturnFocus: null,
+    almanacData: null,
+    almanacForecastSignature: "",
+    historySignature: "",
+    sidebarHidden: false,
+    sidebarSaving: false,
+    changelog: null,
+    changelogLoading: false,
+    changelogReturnFocus: null,
+    changelogRequestSeq: 0,
   };
 
   // ---------------------------------------------------------------------
@@ -334,13 +347,16 @@
       subjectNav: $("#subjectNav"),
       totalCountBadge: $("#totalCountBadge"),
       brandSub: $("#brandSub"),
+      brandBlock: $("#brandBlock"),
+      brandTitle: $("#brandTitle"),
+      clockClassName: $("#clockClassName"),
       dateText: $("#dateText"),
       timeText: $("#timeText"),
       clockWeather: $("#clockWeather"),
       desktopWeather: $("#desktopWeather"),
       clockBox: $("#clockBox"),
-      clockAlmanacBtn: $("#clockAlmanacBtn"),
-      desktopAlmanacBtn: $("#desktopAlmanacBtn"),
+      sidebarToggleBtn: $("#sidebarToggleBtn"),
+      boardSidebar: $("#boardSidebar"),
       addAssignmentBtn: $("#addAssignmentBtn"),
       historyBtn: $("#historyBtn"),
       countdownBtn: $("#countdownBtn"),
@@ -404,6 +420,7 @@
       assignmentLevelField: $("#assignmentLevelField"),
       assignmentLevel: $("#assignmentLevel"),
       assignmentSubjectField: $("#assignmentSubjectField"),
+      assignmentSubjectHint: $("#assignmentSubjectHint"),
       assignmentSubjects: $("#assignmentSubjects"),
       assignmentTitle: $("#assignmentTitle"),
       assignmentContent: $("#assignmentContent"),
@@ -453,8 +470,7 @@
       windowLargeBtn: $("#windowLargeBtn"),
       windowFullscreenBtn: $("#windowFullscreenBtn"),
       browserModeNote: $("#browserModeNote"),
-      noteHeightControl: $("#noteHeightControl"),
-      noteHeightReadout: $("#noteHeightReadout"),
+      noteHeightHint: $("#noteHeightHint"),
       topmostSwitch: $("#topmostSwitch"),
       autostartSwitch: $("#autostartSwitch"),
       autostartNote: $("#autostartNote"),
@@ -522,6 +538,11 @@
       quitBtn: $("#quitBtn"),
       aboutVersion: $("#aboutVersion"),
       aboutVersionInline: $("#aboutVersionInline"),
+      aboutChangelogBtn: $("#aboutChangelogBtn"),
+      changelogDialog: $("#changelogDialog"),
+      changelogBody: $("#changelogBody"),
+      changelogSub: $("#changelogSub"),
+      changelogFootnote: $("#changelogFootnote"),
       confirmDialog: $("#confirmDialog"),
       confirmTitle: $("#confirmTitle"),
       confirmMessage: $("#confirmMessage"),
@@ -733,7 +754,7 @@
   }
 
   function closeOtherDialogs(except) {
-    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog, el.almanacDialog].forEach((dialog) => {
+    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog, el.almanacDialog, el.changelogDialog].forEach((dialog) => {
       if (dialog && dialog !== except && dialog.open) dialog.close();
     });
   }
@@ -842,9 +863,12 @@
           renderSubjectNav();
           renderBoardContent();
         }
-        if (el.historyDialog && el.historyDialog.open) renderHistoryTimeline();
+        maybeRenderHistoryTimeline();
       }
     }
+    // Relative "最后同步" label: updated on the same 500ms clock tick without
+    // issuing extra requests.
+    updateParentSyncRelativeTime(now);
   }
 
   function weatherSummary(data) {
@@ -882,6 +906,11 @@
       el.clockWeather.hidden = !summary;
       el.clockWeather.textContent = summary;
       el.clockWeather.title = tip;
+    }
+    if (el.almanacDialog && el.almanacDialog.open && state.almanacData) {
+      if (almanacForecastSignature() !== state.almanacForecastSignature) {
+        renderAlmanacContent(state.almanacData);
+      }
     }
     scheduleDesktopRegion();
   }
@@ -992,7 +1021,7 @@
 
   function renderAlmanacLoading() {
     if (!el.almanacBody) return;
-    if (el.almanacDateLine) el.almanacDateLine.textContent = "农历、节气与太阳位置";
+    if (el.almanacDateLine) el.almanacDateLine.textContent = "农历、节气、未来天气与太阳位置";
     el.almanacBody.innerHTML =
       '<div class="almanac-loading" role="status">' +
       '<span class="almanac-spinner" aria-hidden="true"></span>' +
@@ -1014,8 +1043,109 @@
       "</div>";
   }
 
+  // ---------------------------------------------------------------------
+  // Forecast helpers for the “未来天气” block inside 今日天时
+  // ---------------------------------------------------------------------
+  function formatForecastNumber(value) {
+    if (value == null || value === "") return null;
+    const num = Number(value);
+    return Number.isFinite(num) ? Math.round(num) : null;
+  }
+
+  function forecastDayName(dateKey, fallbackWeekday) {
+    const today = state.dateKey || localDateKey(new Date());
+    if (dateKey) {
+      const diff = diffDays(today, dateKey);
+      if (diff === 0) return "今天";
+      if (diff === 1) return "明天";
+      if (diff === 2) return "后天";
+      const parsed = parseDateOnly(dateKey);
+      if (parsed) return WEEKDAYS[parsed.getDay()];
+    }
+    return String(fallbackWeekday || "").trim() || "未来";
+  }
+
+  function forecastIconMeta(item) {
+    const raw = String((item && (item.category || item.condition)) || "").toLowerCase();
+    if (/thunder|storm|lightning/.test(raw)) return { icon: "storm", tone: "is-wet" };
+    if (/sleet|rain|shower|drizzle/.test(raw)) return { icon: "rain", tone: "is-wet" };
+    if (/snow|hail/.test(raw)) return { icon: "snow", tone: "is-cool" };
+    if (/fog|mist|haze|sand|dust/.test(raw)) return { icon: "fog", tone: "is-cool" };
+    if (/cloud|overcast/.test(raw)) return { icon: "cloud", tone: "is-cool" };
+    if (/moon|night/.test(raw)) return { icon: "moon", tone: "is-cool" };
+    if (/sun|clear|day/.test(raw)) return { icon: "sun", tone: "" };
+    const condition = String((item && item.condition) || "");
+    if (/雷/.test(condition)) return { icon: "storm", tone: "is-wet" };
+    if (/雨/.test(condition)) return { icon: "rain", tone: "is-wet" };
+    if (/雪|冰雹/.test(condition)) return { icon: "snow", tone: "is-cool" };
+    if (/雾|霾|沙|尘/.test(condition)) return { icon: "fog", tone: "is-cool" };
+    if (/云|阴/.test(condition)) return { icon: "cloud", tone: "is-cool" };
+    if (/月/.test(condition)) return { icon: "moon", tone: "is-cool" };
+    return { icon: "sun", tone: "" };
+  }
+
+  function weatherForecastDays() {
+    const forecast = state.weather && Array.isArray(state.weather.forecast) ? state.weather.forecast : [];
+    return forecast.filter((item) => item && typeof item === "object").slice(0, 3);
+  }
+
+  function almanacForecastSignature() {
+    return JSON.stringify(weatherForecastDays());
+  }
+
+  function renderAlmanacForecastHtml() {
+    const days = weatherForecastDays();
+    if (!days.length) return "";
+    const cards = days.map((item) => {
+      const dateKey = isValidDateValue(item.date) ? item.date : "";
+      const dayName = forecastDayName(dateKey, item.weekday);
+      const dateLabel = dateKey ? formatMonthDay(dateKey) : String(item.weekday || "").trim();
+      const meta = forecastIconMeta(item);
+      const condition = String(item.condition || "").trim() || "—";
+      const high = formatForecastNumber(item.high);
+      const low = formatForecastNumber(item.low);
+      const precip = formatForecastNumber(item.precipitation_probability);
+      const tempParts = [];
+      if (high !== null || low !== null) {
+        tempParts.push("最高 " + (high !== null ? high + "°" : "--°"));
+        tempParts.push("最低 " + (low !== null ? low + "°" : "--°"));
+      }
+      const tempHtml = tempParts.length
+        ? '<span class="almanac-forecast-temp">' + esc(tempParts.join(" / ")) + "</span>"
+        : "";
+      const precipHtml = precip !== null
+        ? '<span class="almanac-forecast-precip">' + icon("rain") + "<span>降水 " + precip + "%</span></span>"
+        : "";
+      return (
+        '<div class="almanac-forecast-day">' +
+          '<div class="almanac-forecast-head">' +
+            '<span class="almanac-forecast-daylabel">' + esc(dayName) + "</span>" +
+            (dateLabel ? '<span class="almanac-forecast-date">' + esc(dateLabel) + "</span>" : "") +
+          "</div>" +
+          '<div class="almanac-forecast-condition-row">' +
+            '<span class="almanac-forecast-icon' + (meta.tone ? " " + meta.tone : "") + '" aria-hidden="true">' + icon(meta.icon) + "</span>" +
+            '<span class="almanac-forecast-condition">' + esc(condition) + "</span>" +
+          "</div>" +
+          tempHtml +
+          precipHtml +
+        "</div>"
+      );
+    }).join("");
+    return (
+      '<section class="almanac-block almanac-forecast" aria-label="未来天气">' +
+        '<div class="almanac-block-head">' +
+          '<span class="almanac-block-label">' + icon("cloud") + "<span>未来天气</span></span>" +
+          '<span class="almanac-place">' + icon("location") + "<span>未来 " + days.length + " 天</span></span>" +
+        "</div>" +
+        '<div class="almanac-forecast-grid">' + cards + "</div>" +
+      "</section>"
+    );
+  }
+
   function renderAlmanacContent(data) {
     if (!el.almanacBody) return;
+    state.almanacData = data;
+    state.almanacForecastSignature = almanacForecastSignature();
     const lunar = data.lunar || {};
     const term = data.solar_term || {};
     const sun = data.sun || {};
@@ -1089,6 +1219,7 @@
           (termNextText ? '<p class="almanac-block-sub is-next">' + esc(termNextText) + "</p>" : "") +
         "</section>" +
       "</div>" +
+      renderAlmanacForecastHtml() +
       '<section class="almanac-block almanac-sun">' +
         '<div class="almanac-block-head almanac-sun-head">' +
           '<span class="almanac-block-label">' + icon("sun") + "<span>太阳位置</span></span>" +
@@ -1122,6 +1253,8 @@
       if (seq !== state.almanacRequestSeq) return;
       if (!el.almanacDialog.open) return;
       if (!data || typeof data !== "object" || !data.date) throw new Error("返回数据不完整，请稍后重试。");
+      state.almanacData = data;
+      state.almanacForecastSignature = almanacForecastSignature();
       renderAlmanacContent(data);
     } catch (error) {
       if (seq !== state.almanacRequestSeq) return;
@@ -1136,13 +1269,170 @@
     closeOtherDialogs(el.almanacDialog);
     const active = document.activeElement;
     state.almanacReturnFocus = active && typeof active.focus === "function" ? active : null;
+    state.almanacData = null;
+    state.almanacForecastSignature = "";
     el.almanacBody.innerHTML = "";
     el.almanacDialog.showModal();
+    // Weather (including the 3-day forecast) is optional and may not have
+    // arrived yet; refresh it once when the card opens without data.
+    if (!state.weather) loadWeather(false);
     loadAlmanac();
   }
 
   function closeAlmanac() {
     if (el.almanacDialog && el.almanacDialog.open) el.almanacDialog.close();
+  }
+
+  // ---------------------------------------------------------------------
+  // 更新日志 dialog (GET /api/changelog, cached after the first success)
+  // ---------------------------------------------------------------------
+  function compareChangelogVersions(a, b) {
+    const left = String(a || "").split(/[^0-9]+/).filter(Boolean).map(Number);
+    const right = String(b || "").split(/[^0-9]+/).filter(Boolean).map(Number);
+    const length = Math.max(left.length, right.length);
+    for (let index = 0; index < length; index += 1) {
+      const l = left[index] || 0;
+      const r = right[index] || 0;
+      if (l !== r) return l - r;
+    }
+    return String(a || "").localeCompare(String(b || ""));
+  }
+
+  function normalizeChangelogVersions(rawVersions) {
+    const list = (Array.isArray(rawVersions) ? rawVersions : [])
+      .filter((item) => item && typeof item === "object")
+      .map((item) => {
+        const sections = (Array.isArray(item.sections) ? item.sections : [])
+          .filter((section) => section && typeof section === "object")
+          .map((section) => ({
+            heading: String(section.heading == null ? "" : section.heading).trim(),
+            items: (Array.isArray(section.items) ? section.items : [])
+              .map((entry) => String(entry == null ? "" : entry).trim())
+              .filter(Boolean),
+          }))
+          .filter((section) => section.heading || section.items.length);
+        return {
+          version: String(item.version == null ? "" : item.version).trim(),
+          date: String(item.date == null ? "" : item.date).trim(),
+          summary: String(item.summary == null ? "" : item.summary).trim(),
+          sections,
+        };
+      })
+      .filter((item) => item.version || item.date || item.summary || item.sections.length);
+    // Newest first: by date descending, then by version number descending.
+    return list.slice().sort((a, b) => {
+      const byDate = b.date.localeCompare(a.date);
+      if (byDate !== 0) return byDate;
+      return compareChangelogVersions(b.version, a.version);
+    });
+  }
+
+  function renderChangelogLoading() {
+    if (!el.changelogBody) return;
+    if (el.changelogSub) el.changelogSub.textContent = "正在读取各版本更新内容…";
+    el.changelogBody.innerHTML =
+      '<div class="changelog-state" role="status">' +
+        '<span class="changelog-spinner" aria-hidden="true"></span>' +
+        "<span>正在读取更新日志…</span>" +
+      "</div>";
+  }
+
+  function renderChangelogError(error) {
+    if (!el.changelogBody) return;
+    const message = error && error.status === 404
+      ? "当前版本暂不支持更新日志，请更新软件后再试。"
+      : ((error && error.message) || "无法读取更新日志，请稍后重试。");
+    if (el.changelogSub) el.changelogSub.textContent = "读取更新日志失败";
+    el.changelogBody.innerHTML =
+      '<div class="changelog-state" role="alert">' +
+        '<span class="almanac-error-icon" aria-hidden="true">' + icon("alert") + "</span>" +
+        "<strong>暂时看不到更新日志</strong>" +
+        "<p>" + esc(message) + "</p>" +
+        '<button class="btn btn-soft" type="button" data-changelog-retry="1">' + icon("rotate") + "<span>重试</span></button>" +
+      "</div>";
+  }
+
+  function renderChangelogContent(versions) {
+    if (!el.changelogBody) return;
+    const list = Array.isArray(versions) ? versions : [];
+    if (el.changelogFootnote) el.changelogFootnote.textContent = "更新日志来自本机 CHANGELOG.md";
+    if (!list.length) {
+      if (el.changelogSub) el.changelogSub.textContent = "暂无更新日志";
+      el.changelogBody.innerHTML =
+        '<div class="changelog-state">' +
+          '<span class="almanac-error-icon" aria-hidden="true">' + icon("history") + "</span>" +
+          "<strong>暂无更新日志</strong>" +
+          "<p>更新记录会在这里显示。</p>" +
+        "</div>";
+      return;
+    }
+    if (el.changelogSub) {
+      el.changelogSub.textContent = "共 " + list.length + " 个版本 · 最新在前";
+    }
+    const items = list.map((item) => {
+      const head =
+        '<div class="changelog-version-head">' +
+          (item.version ? '<span class="changelog-version-badge">v' + esc(item.version) + "</span>" : "") +
+          (item.date ? '<span class="changelog-version-date">' + esc(item.date) + "</span>" : "") +
+        "</div>";
+      const summary = item.summary
+        ? '<p class="changelog-summary">' + esc(item.summary) + "</p>"
+        : "";
+      const sections = item.sections.map((section) => {
+        const heading = section.heading
+          ? '<h4 class="changelog-section-heading">' + esc(section.heading) + "</h4>"
+          : "";
+        const entries = section.items.length
+          ? '<ul class="changelog-items">' + section.items.map((entry) => "<li>" + esc(entry) + "</li>").join("") + "</ul>"
+          : "";
+        return '<section class="changelog-section">' + heading + entries + "</section>";
+      }).join("");
+      const empty = !summary && !sections
+        ? '<p class="changelog-summary">这个版本暂无详细条目。</p>'
+        : "";
+      return '<article class="changelog-version">' + head + summary + sections + empty + "</article>";
+    }).join("");
+    el.changelogBody.innerHTML = '<div class="changelog-list">' + items + "</div>";
+    el.changelogBody.scrollTop = 0;
+  }
+
+  async function loadChangelog(force) {
+    if (!el.changelogBody) return;
+    if (!force && state.changelog) {
+      renderChangelogContent(state.changelog);
+      return;
+    }
+    if (state.changelogLoading) return;
+    const seq = ++state.changelogRequestSeq;
+    state.changelogLoading = true;
+    renderChangelogLoading();
+    try {
+      const data = await apiRequest("/api/changelog", { method: "GET", timeout: CHANGELOG_TIMEOUT });
+      if (seq !== state.changelogRequestSeq) return;
+      if (!data || typeof data !== "object") throw new Error("返回数据格式不正确，请稍后重试。");
+      if (data.ok === false) throw new Error(data.error || "读取更新日志失败，请稍后重试。");
+      const versions = normalizeChangelogVersions(data.versions);
+      state.changelog = versions;
+      renderChangelogContent(versions);
+    } catch (error) {
+      if (seq !== state.changelogRequestSeq) return;
+      renderChangelogError(error);
+    } finally {
+      if (seq === state.changelogRequestSeq) state.changelogLoading = false;
+    }
+  }
+
+  function openChangelog() {
+    if (!el.changelogDialog) return;
+    if (el.changelogDialog.open) return;
+    const active = document.activeElement;
+    state.changelogReturnFocus = active && typeof active.focus === "function" ? active : null;
+    el.changelogDialog.showModal();
+    loadChangelog(false);
+  }
+
+  function closeChangelog() {
+    if (el.changelogDialog && el.changelogDialog.open) el.changelogDialog.close();
   }
 
   // ---------------------------------------------------------------------
@@ -1177,14 +1467,18 @@
 
   function applyBoard(data) {
     const previousSignature = state.boardSignature;
-    const previousNoteTier = currentNoteHeightTier();
     state.app = data.app || state.app || { name: APP_NAME, version: boot.version || "1.0.0" };
     state.settings = data.settings || {};
+    if (typeof state.settings.classic_sidebar_hidden === "boolean" && !state.sidebarSaving) {
+      state.sidebarHidden = state.settings.classic_sidebar_hidden;
+    } else {
+      state.settings.classic_sidebar_hidden = state.sidebarHidden;
+    }
+    if (!state.sidebarSaving) writeSidebarCache(state.sidebarHidden);
     state.defaultDueDate = data.default_due_date || state.defaultDueDate || "";
     state.defaultDueTime = data.default_due_time || state.defaultDueTime || "07:50";
-    syncNoteHeightControl();
+    syncSidebarVisibility();
     syncExportDirPanel();
-    if (currentNoteHeightTier() !== previousNoteTier) scheduleDesktopLayout(true);
     syncDefaultDueLabels();
     state.subjects = data.subjects || [];
     state.levels = data.levels || [];
@@ -1221,7 +1515,7 @@
     } else {
       setOffline(false);
     }
-    if (el.historyDialog && el.historyDialog.open) renderHistoryTimeline();
+    maybeRenderHistoryTimeline();
     if (parentSyncPanelActive() && !state.parentSyncBusy) {
       syncParentSyncSwitch();
       syncParentSyncTokenUi();
@@ -1293,8 +1587,16 @@
 
   function renderBranding() {
     const className = String((state.settings && state.settings.class_name) || "").trim();
-    if (el.brandSub) el.brandSub.textContent = className || "作业发布与查看";
-    if (el.desktopClassName) el.desktopClassName.textContent = className || APP_NAME;
+    const displayName = className || APP_NAME;
+    // Big-screen mode: the class name is the main title and "班级作业板" is the
+    // subtitle (the old brand heading/subheading were swapped by user request).
+    if (el.brandTitle) el.brandTitle.textContent = displayName;
+    if (el.brandSub) el.brandSub.textContent = APP_NAME;
+    if (el.brandBlock) {
+      el.brandBlock.setAttribute("aria-label", className ? className + " · " + APP_NAME : APP_NAME);
+    }
+    if (el.clockClassName) el.clockClassName.textContent = displayName;
+    if (el.desktopClassName) el.desktopClassName.textContent = displayName;
     document.title = className ? className + " · " + APP_NAME : APP_NAME;
   }
 
@@ -1397,6 +1699,7 @@
       el.assignmentGrid.hidden = true;
       el.assignmentGrid.innerHTML = "";
       el.assignmentGrid.setAttribute("aria-busy", "false");
+      state.desktopCardLayout = null;
       state.dueSignature = dueStatusSignature();
       showEmptyState(subject, hasLevels);
       scheduleDesktopRegion();
@@ -1478,12 +1781,15 @@
     el.emptyAddBtn.querySelector("span").textContent = "记第一条作业";
   }
 
-  // Note titles must never be ellipsized: shrink the font until the full title
-  // fits on one line; only very long titles fall back to two lines. Classic
-  // mode keeps the normal wrapping title styling.
+  // Big-screen (classic) cards keep their original compact styling: shrink a
+  // long title until it fits on one line, then fall back to wrapping. Desktop
+  // sticky notes are excluded — their titles always wrap at full size and their
+  // card height is measured from the full content instead.
   function fitNoteTitles() {
-    if (!IS_DESKTOP) return;
-    const titles = $$(".desktop-page .card-title");
+    if (!el.assignmentGrid) return;
+    const titles = $$(".assignment-card .card-title", el.assignmentGrid)
+      .filter((node) => !node.closest(".desktop-columns"));
+    if (!titles.length) return;
     titles.forEach((node) => {
       node.classList.remove("is-title-wrapped");
       node.style.fontSize = "";
@@ -1524,71 +1830,28 @@
     return Number.isFinite(px) ? px : fallback;
   }
 
-  function currentNoteHeightTier() {
-    if (state.noteHeightTierOverride && NOTE_HEIGHT_TIERS[state.noteHeightTierOverride]) {
-      return state.noteHeightTierOverride;
+  // Pick the smallest note-card tier (2U/3U/4U) that can fully contain the
+  // card's natural content height. Anything taller than 4U keeps the 超大
+  // label but grows to its natural height so no title/content is clipped.
+  function chooseDesktopCardTier(naturalHeight, unit) {
+    const natural = Math.max(0, Number(naturalHeight) || 0);
+    const u = Number(unit) > 1 ? Number(unit) : 0;
+    if (!u) return { tier: NOTE_CARD_TIER_MIN, height: Math.ceil(natural) };
+    for (let tier = NOTE_CARD_TIER_MIN; tier <= NOTE_CARD_TIER_MAX; tier += 1) {
+      const height = tier * u;
+      if (natural <= height + NOTE_CARD_TIER_TOLERANCE) return { tier, height };
     }
-    const raw = state.settings && state.settings.note_height_tier;
-    return NOTE_HEIGHT_TIERS[raw] ? raw : NOTE_DEFAULT_TIER;
+    return {
+      tier: NOTE_CARD_TIER_MAX,
+      height: Math.max(NOTE_CARD_TIER_MAX * u, Math.ceil(natural)),
+    };
   }
 
-  function syncNoteHeightControl() {
-    const tier = currentNoteHeightTier();
-    const meta = NOTE_HEIGHT_TIERS[tier] || NOTE_HEIGHT_TIERS[NOTE_DEFAULT_TIER];
-    if (el.noteHeightControl) {
-      $$("[data-note-height-tier]", el.noteHeightControl).forEach((button) => {
-        const active = button.dataset.noteHeightTier === tier;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-pressed", active ? "true" : "false");
-      });
-    }
-    if (el.noteHeightReadout) {
-      const info = state.desktopLayoutInfo;
-      if (IS_DESKTOP && info && info.tier === tier) {
-        const truncated = info.tierHardMax > info.tierMax + 0.5;
-        const screenUnits = Math.max(1, Math.round(info.workMaxHeight / info.unit));
-        el.noteHeightReadout.textContent =
-          "当前：" + meta.label + "档（" + meta.units + " 格" + (truncated ? "，按满高截断" : "") + "）" +
-          " · 本屏上限约 " + screenUnits + " 格（" + Math.round(info.workMaxHeight) + "px）";
-      } else {
-        el.noteHeightReadout.textContent = "当前：" + meta.label + "档（" + meta.units + " 格）";
-      }
-    }
-  }
-
-  async function setNoteHeightTier(tier) {
-    if (!NOTE_HEIGHT_TIERS[tier] || state.noteHeightBusy) return;
-    const previous = currentNoteHeightTier();
-    if (previous === tier) {
-      syncNoteHeightControl();
-      return;
-    }
-    const meta = NOTE_HEIGHT_TIERS[tier];
-    state.noteHeightBusy = true;
-    state.noteHeightTierOverride = tier;
-    syncNoteHeightControl();
-    scheduleDesktopLayout(true);
-    try {
-      const saved = await apiRequest("/api/settings", { method: "PUT", json: { note_height_tier: tier } });
-      if (saved && typeof saved === "object") {
-        const resolved = NOTE_HEIGHT_TIERS[saved.note_height_tier] ? saved.note_height_tier : tier;
-        state.settings = Object.assign({}, state.settings, saved, { note_height_tier: resolved });
-      } else {
-        state.settings = Object.assign({}, state.settings, { note_height_tier: tier });
-      }
-      state.noteHeightTierOverride = null;
-      syncNoteHeightControl();
-      scheduleDesktopLayout(true);
-      toast("便签高度已切换为“" + meta.label + "”档。");
-    } catch (error) {
-      state.noteHeightTierOverride = null;
-      state.settings = Object.assign({}, state.settings, { note_height_tier: previous });
-      syncNoteHeightControl();
-      scheduleDesktopLayout(true);
-      toast("便签高度保存失败：" + settingsErrorMessage(error, "请稍后重试。"), { error: true });
-    } finally {
-      state.noteHeightBusy = false;
-    }
+  function desktopColumnGap() {
+    const column = el.assignmentGrid ? $(".desktop-column", el.assignmentGrid) : null;
+    if (!column) return 8;
+    const gap = parseFloat(window.getComputedStyle(column).rowGap);
+    return Number.isFinite(gap) ? gap : 8;
   }
 
   function measureNoteMetrics() {
@@ -1646,47 +1909,90 @@
       .map((node) => node.dataset.assignmentId || "")
       .join(",");
     const width = el.contentMain ? Math.round(el.contentMain.clientWidth) : window.innerWidth;
-    return [window.innerWidth, width, Math.round(state.fontScale * 100), ids].join("|");
+    const countdown = Boolean(el.countdownStrip && !el.countdownStrip.hidden);
+    return [window.innerWidth, width, Math.round(state.fontScale * 100), countdown, ids].join("|");
   }
 
-  function balanceDesktopColumnCards(left, right, fitTitles) {
-    if (!left || !right) return 0;
-    const cards = $$(".assignment-card", left).concat($$(".assignment-card", right));
+  // Measure every card at its real half-column width, give it an explicit
+  // 2U/3U/4U (or natural >4U) height, then distribute cards greedily into two
+  // balanced columns while preserving their original order.
+  function layoutDesktopCards(columns) {
+    if (!columns || columns.length < 2) return 0;
+    const wrap = columns[0].parentElement;
+    // Collect cards from BOTH columns (a rebalance after resize/font changes
+    // runs on an already-split grid) and restore their original order.
+    const cards = $$(".assignment-card", columns[0]).concat($$(".assignment-card", columns[1]));
     cards.sort((a, b) => {
       const ai = Number(a.style.getPropertyValue("--card-index"));
       const bi = Number(b.style.getPropertyValue("--card-index"));
       if (Number.isFinite(ai) && Number.isFinite(bi) && ai !== bi) return ai - bi;
       return 0;
     });
-    // Measuring in the left column gives every card its real half-width.
+    if (!cards.length) return 0;
+    const metrics = measureNoteMetrics();
+    const unit = metrics.unit;
+    if (wrap) wrap.classList.add("is-measuring");
+    // Re-measure every card at real half-column width in one column.
     const frag = document.createDocumentFragment();
     cards.forEach((card) => frag.appendChild(card));
-    left.innerHTML = "";
-    right.innerHTML = "";
-    left.appendChild(frag);
-    if (fitTitles) fitNoteTitles();
-    // offsetHeight is the layout height; getBoundingClientRect() includes the
-    // sticky-drop entry transform and would skew the balance while it plays.
-    const heights = cards.map((card) => card.offsetHeight);
-    const gap = parseFloat(window.getComputedStyle(left).rowGap) || 0;
+    columns[0].innerHTML = "";
+    columns[1].innerHTML = "";
+    columns[0].appendChild(frag);
+    // Reset any explicit height so the card lays out at its natural content
+    // height (full title, full content, inline media, tags).
+    cards.forEach((card) => {
+      card.style.height = "";
+      delete card.dataset.cardTier;
+      delete card.dataset.cardNaturalHeight;
+      delete card.dataset.cardHeight;
+    });
+    const naturals = cards.map((card) => card.getBoundingClientRect().height);
+    const plans = cards.map((card, index) => {
+      const plan = chooseDesktopCardTier(naturals[index], unit);
+      card.style.height = plan.height.toFixed(2) + "px";
+      card.dataset.cardTier = String(plan.tier);
+      card.dataset.cardNaturalHeight = naturals[index].toFixed(2);
+      card.dataset.cardHeight = plan.height.toFixed(2);
+      return { tier: plan.tier, natural: naturals[index], height: plan.height };
+    });
+    if (wrap) wrap.classList.remove("is-measuring");
+
+    const gap = desktopColumnGap();
     const buckets = [[], []];
     const totals = [0, 0];
     cards.forEach((card, index) => {
-      const height = heights[index] || 0;
       const target = totals[0] <= totals[1] ? 0 : 1;
-      const extra = height + (buckets[target].length ? gap : 0);
+      totals[target] += plans[index].height + (buckets[target].length ? gap : 0);
       buckets[target].push(card);
-      totals[target] += extra;
     });
-    const leftFrag = document.createDocumentFragment();
-    buckets[0].forEach((card) => leftFrag.appendChild(card));
-    const rightFrag = document.createDocumentFragment();
-    buckets[1].forEach((card) => rightFrag.appendChild(card));
-    left.innerHTML = "";
-    right.innerHTML = "";
-    left.appendChild(leftFrag);
-    right.appendChild(rightFrag);
-    return Math.ceil(Math.max(left.getBoundingClientRect().height, right.getBoundingClientRect().height));
+    columns[0].innerHTML = "";
+    columns[1].innerHTML = "";
+    buckets[0].forEach((card) => columns[0].appendChild(card));
+    buckets[1].forEach((card) => columns[1].appendChild(card));
+    const contentHeight = Math.ceil(Math.max(totals[0], totals[1]));
+    state.desktopCardLayout = { unit, gap, cards: plans, contentHeight };
+    return contentHeight;
+  }
+
+  // Height of already-laid-out columns, read from the explicit card heights so
+  // the sticky-drop entry animation cannot skew the measurement.
+  function desktopColumnsMeasuredHeight(columns) {
+    if (!columns || !columns.length) return 0;
+    const gap = desktopColumnGap();
+    let max = 0;
+    columns.forEach((column) => {
+      const cards = $$(".assignment-card", column);
+      if (!cards.length) return;
+      let total = 0;
+      cards.forEach((card) => {
+        const explicit = parseFloat(card.dataset.cardHeight);
+        const height = Number.isFinite(explicit) && explicit > 0 ? explicit : card.offsetHeight || 0;
+        total += height;
+      });
+      total += gap * (cards.length - 1);
+      if (total > max) max = total;
+    });
+    return Math.ceil(max);
   }
 
   function renderDesktopColumns(filtered) {
@@ -1699,7 +2005,7 @@
     const columns = $$(".desktop-column", el.assignmentGrid);
     if (columns.length < 2) return 0;
     columns[0].innerHTML = filtered.map(renderCard).join("");
-    const contentHeight = balanceDesktopColumnCards(columns[0], columns[1], true);
+    const contentHeight = layoutDesktopCards(columns);
     state.desktopBalanceKey = desktopBalanceKey();
     state.desktopForceBalance = false;
     return contentHeight;
@@ -1725,46 +2031,35 @@
 
   function applyDesktopNoteLayout(metrics, contentHeight) {
     if (!IS_DESKTOP || !metrics) return;
-    const tier = currentNoteHeightTier();
-    const tierUnits = (NOTE_HEIGHT_TIERS[tier] || NOTE_HEIGHT_TIERS[NOTE_DEFAULT_TIER]).units;
-    // Each tier caps at its own height, and the workspace can truncate that cap
-    // to the remaining screen height (e.g. 4K@300% 620×656: large/xlarge stop
-    // at the full 632px instead of dropping to the 10-unit medium step).
-    const tierHardMax = tierUnits * metrics.unit;
+    // The window height is no longer a user-selected tier: it always fits the
+    // date bar (+ optional countdown bar), the tallest card column, and the
+    // dock/QR reserve, capped at the workspace height (content then scrolls).
     const workMaxHeight = Math.max(metrics.unit, window.innerHeight - metrics.noteTop - NOTE_BOTTOM_MARGIN);
-    const tierMax = Math.min(tierHardMax, workMaxHeight);
-    const minHeight = Math.min(NOTE_MIN_UNITS * metrics.unit, tierMax);
     const headHeight = metrics.unit + metrics.gapY + (metrics.countdownVisible ? metrics.unit + metrics.gapY : 0);
     const dockReserve = Math.max(metrics.dockHeight, metrics.qrHeight) + metrics.gapY;
-    const required = headHeight + contentHeight + dockReserve + 2;
-    // Snap the content requirement up to whole units, but once the tier/workspace
-    // cap is reached the note may end at a non-multiple height (e.g. 632px).
-    const snapped = Math.max(minHeight, Math.ceil(required / metrics.unit) * metrics.unit);
-    const height = Math.min(tierMax, snapped);
+    const required = headHeight + Math.max(0, contentHeight) + dockReserve + 2;
+    const height = Math.min(workMaxHeight, Math.max(headHeight + dockReserve + 2, Math.ceil(required)));
     const noteBottom = metrics.noteTop + height;
     const cardsTop = metrics.noteTop + headHeight;
     setDesktopStyleVar("--note-height", height.toFixed(2) + "px");
     setDesktopStyleVar("--note-bottom", noteBottom.toFixed(2) + "px");
     setDesktopStyleVar("--note-cards-top", cardsTop.toFixed(2) + "px");
     setDesktopStyleVar("--note-dock-reserve", dockReserve.toFixed(2) + "px");
-    const effectiveUnits = height / metrics.unit;
-    const maxUnits = tierMax / metrics.unit;
+    const effectiveUnits = metrics.unit > 0 ? height / metrics.unit : 0;
     document.body.dataset.noteUnits = String(Math.round(effectiveUnits * 100) / 100);
-    document.body.dataset.noteTier = tier;
-    document.body.dataset.noteTierUnits = String(tierUnits);
-    document.body.dataset.noteMaxUnits = String(Math.round(maxUnits * 100) / 100);
+    delete document.body.dataset.noteTier;
+    delete document.body.dataset.noteTierUnits;
+    delete document.body.dataset.noteMaxUnits;
     document.body.dataset.noteHeight = String(Math.round(height * 100) / 100);
-    document.body.dataset.noteMaxHeight = String(Math.round(tierMax * 100) / 100);
+    document.body.dataset.noteBottom = String(Math.round(noteBottom * 100) / 100);
+    document.body.dataset.noteCardsTop = String(Math.round(cardsTop * 100) / 100);
+    document.body.dataset.noteDockReserve = String(Math.round(dockReserve * 100) / 100);
+    document.body.dataset.noteContentHeight = String(Math.round(contentHeight * 100) / 100);
+    document.body.dataset.noteMaxHeight = String(Math.round(workMaxHeight * 100) / 100);
     document.body.dataset.noteWorkMaxHeight = String(Math.round(workMaxHeight * 100) / 100);
     const availableContent = Math.max(0, noteBottom - dockReserve - cardsTop);
     state.desktopLayoutInfo = {
-      tier,
-      tierUnits,
-      tierHardMax,
-      tierMax,
       workMaxHeight,
-      minHeight,
-      maxUnits,
       units: effectiveUnits,
       unit: metrics.unit,
       noteTop: metrics.noteTop,
@@ -1775,11 +2070,9 @@
       contentHeight,
       availableContent,
       scrolls: contentHeight > availableContent + 1,
-      snapped: snapped <= tierMax + 0.01,
-      truncated: tierHardMax > tierMax + 0.5,
       countdownVisible: metrics.countdownVisible,
+      cards: state.desktopCardLayout ? state.desktopCardLayout.cards : [],
     };
-    syncNoteHeightControl();
   }
 
   function runDesktopNoteLayout(options) {
@@ -1796,15 +2089,13 @@
       const hasColumns = columns.length === 2 && el.assignmentGrid && !el.assignmentGrid.hidden;
       const key = desktopBalanceKey();
       if (hasColumns && (opts.force || state.desktopForceBalance || key !== state.desktopBalanceKey)) {
-        contentHeight = balanceDesktopColumnCards(columns[0], columns[1], true);
+        contentHeight = layoutDesktopCards(columns);
         state.desktopBalanceKey = desktopBalanceKey();
         state.desktopForceBalance = false;
       } else if (hasColumns) {
-        contentHeight = Math.ceil(Math.max(
-          columns[0].getBoundingClientRect().height,
-          columns[1].getBoundingClientRect().height
-        ));
+        contentHeight = desktopColumnsMeasuredHeight(columns);
       } else {
+        state.desktopCardLayout = null;
         contentHeight = measureDesktopContentHeight();
       }
       syncDesktopQrFit();
@@ -1830,12 +2121,58 @@
     }, opts.immediate ? 0 : NOTE_LAYOUT_DELAY);
   }
 
+  // History must not be rebuilt on every 2.5s poll: the archive is only
+  // re-rendered when its visible data signature changes, and a rebuild keeps
+  // the scroll position / focused row instead of jumping back to the top.
+  function historyDataSignature(items) {
+    const list = items || historyAssignments();
+    return list.map((item) => [
+      item.id,
+      item.updated_at || "",
+      item.locked ? 1 : 0,
+      item.due_date || "",
+      item.due_time || "",
+      item.scope || "",
+      item.subject || "",
+      item.level || "",
+      item.subject_name || "",
+      item.level_name || "",
+      item.title || "",
+      item.content || "",
+      (item.attachments || []).map((att) => [att.id, att.name || "", att.thumb_url || "", att.size || 0].join(":")).join(","),
+    ].join("~")).join("|");
+  }
+
   function renderHistoryTimeline() {
-    if (!el.historyBody) return;
+    if (!el.historyBody) return false;
     const items = historyAssignments();
+    const signature = historyDataSignature(items);
+    if (state.historySignature === signature && el.historyBody.dataset.historyRendered === "1") {
+      return false;
+    }
+    const previousScroll = el.historyBody.scrollTop;
+    const active = document.activeElement;
+    const focusNode = active && active.closest ? active.closest("[data-history-id]") : null;
+    const focusHistoryId = focusNode ? focusNode.dataset.historyId : "";
+    state.historySignature = signature;
     if (el.historyCount) {
       el.historyCount.textContent = items.length ? "共 " + items.length + " 项已截止" : "暂无已截止作业";
     }
+    const restoreState = () => {
+      el.historyBody.dataset.historyRendered = "1";
+      const maxScroll = Math.max(0, el.historyBody.scrollHeight - el.historyBody.clientHeight);
+      el.historyBody.scrollTop = Math.min(previousScroll, maxScroll);
+      if (focusHistoryId) {
+        const node = el.historyBody.querySelector('[data-history-id="' + focusHistoryId + '"]');
+        if (node && typeof node.focus === "function") {
+          try {
+            node.focus({ preventScroll: true });
+          } catch (error) {
+            /* best effort */
+          }
+        }
+      }
+    };
     if (!items.length) {
       el.historyBody.innerHTML =
         '<div class="history-empty">' +
@@ -1843,8 +2180,9 @@
         "<strong>暂无历史作业</strong>" +
         "<p>当作业超过截止日期与时间后，会自动归档到这里。</p>" +
         "</div>";
+      restoreState();
       scheduleDesktopRegion(true);
-      return;
+      return true;
     }
     const groups = new Map();
     items.forEach((item) => {
@@ -1863,7 +2201,7 @@
           tags.push('<span class="tag tag-subject">' + esc(item.subject_name) + "</span>");
           if (item.level_name) tags.push('<span class="tag tag-level">' + esc(item.level_name) + "</span>");
         }
-        if (item.locked) tags.push('<span class="tag tag-locked">已锁定</span>');
+        if (item.locked) tags.push(lockTagHtml(true));
         const content = item.content
           ? '<span class="history-content">' + esc(item.content) + "</span>"
           : "";
@@ -1897,7 +2235,15 @@
       );
     }).join("");
     el.historyBody.innerHTML = html;
+    restoreState();
     scheduleDesktopRegion(true);
+    return true;
+  }
+
+  function maybeRenderHistoryTimeline() {
+    if (!el.historyDialog || !el.historyDialog.open || !el.historyBody) return;
+    if (el.historyBody.dataset.historyRendered === "1" && state.historySignature === historyDataSignature()) return;
+    renderHistoryTimeline();
   }
 
   function openHistoryDialog() {
@@ -2098,7 +2444,7 @@
         if (result && result.ok === false) throw new Error(result.error || "导出失败。");
         const target = result && (result.path || result.directory || result.filename);
         if (!target) throw new Error("导出完成，但未返回保存路径。");
-        toast("已导出到：" + target, { duration: 5600 });
+        toast((scopeKey === "history" ? "已导出历史时间轴到：" : "已导出未截止作业到：") + target, { duration: 5600 });
         return;
       }
       const response = await fetch("/api/export/image?scope=" + encodeURIComponent(scopeKey), {
@@ -2125,9 +2471,9 @@
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      toast("已导出图片：" + name);
+      toast((scopeKey === "history" ? "已导出历史时间轴：" : "已导出未截止作业：") + name);
     } catch (error) {
-      toast(settingsErrorMessage(error, "导出图片失败，请稍后重试。"), { error: true });
+      toast(settingsErrorMessage(error, "导出失败，请稍后重试。"), { error: true });
     } finally {
       state.exporting = false;
       if (button) {
@@ -2257,8 +2603,15 @@
     if (el.assignmentDialogSub) {
       if (locked) el.assignmentDialogSub.textContent = "这张作业已锁定；解锁后才能修改、删除或更换附件。";
       else if (isEdit) el.assignmentDialogSub.textContent = "修改后会立即更新白板上的内容。";
-      else el.assignmentDialogSub.textContent = "选择预设或直接填写，保存后会立即显示在白板上。";
+      else el.assignmentDialogSub.textContent = "先选预设，或直接填写；保存后会立即显示在白板上。";
     }
+  }
+
+  // Locked homework shows an icon-only tag (a padlock) everywhere; the
+  // accessible name and tooltip still say 已锁定.
+  function lockTagHtml(locked) {
+    if (!locked) return "";
+    return '<span class="tag tag-locked" title="已锁定" aria-label="已锁定">' + icon("lock") + "</span>";
   }
 
   function renderCard(assignment, index) {
@@ -2271,7 +2624,7 @@
       if (assignment.level_name) tags.push('<span class="tag tag-level">' + esc(assignment.level_name) + "</span>");
     }
     const locked = Boolean(assignment.locked);
-    if (locked) tags.push('<span class="tag tag-locked">已锁定</span>');
+    if (locked) tags.push(lockTagHtml(true));
     const due = dueInfo(assignment.due_date, assignment.due_time);
     const attachmentList = assignment.attachments || [];
     const imageAttachments = attachmentList.filter((item) => item.previewable && item.thumb_url);
@@ -2279,8 +2632,8 @@
     if (fileAttachments.length || (!imageAttachments.length && attachmentList.length)) {
       const count = fileAttachments.length || attachmentList.length;
       const label = imageAttachments.length
-        ? "另有 " + count + " 个文件附件，可在编辑或普通窗口查看"
-        : "有 " + count + " 个附件，可在编辑或普通窗口查看";
+        ? "另有 " + count + " 个文件附件，可在编辑窗口或大屏模式查看"
+        : "有 " + count + " 个附件，可在编辑窗口或大屏模式查看";
       tags.push(
         '<span class="tag tag-muted tag-att-count" title="' + label + '">' + icon("file") +
         '<span>' + count + "</span></span>"
@@ -2321,9 +2674,11 @@
         '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' +
         (locked ? " disabled" : "") + ' aria-label="删除 ' + title + '">' + icon("trash") + "<span>删除</span></button>" +
         "</div></div>";
-    const cardTitle = IS_DESKTOP
-      ? (locked ? "已锁定 · 点击卡片查看并解锁 · 发布于 " : "点击卡片编辑 · 发布于 ")
-      : "发布于 ";
+    // The locked state is conveyed by the padlock tag's title/aria-label;
+    // the card tooltip intentionally avoids repeating the visible wording.
+    const cardTitle = locked
+      ? "点击卡片查看并解锁 · 发布于 "
+      : "点击卡片编辑 · 发布于 ";
     const mediaClass = inlineMedia ? (" has-media" + (imageAttachments.length === 1 ? " has-media-1" : "")) : "";
     return (
       '<article class="assignment-card' + (locked ? " is-locked" : "") + mediaClass + '" data-assignment-id="' + assignment.id + '"' +
@@ -2494,7 +2849,7 @@
     }
     if (el.assignmentDueNote) {
       el.assignmentDueNote.textContent =
-        "截止日期默认取下一个工作日，并按设置中的默认时间（" + time +
+        "截止日期按 YYYY/MM/DD 填写，默认取下一个工作日，并按设置中的默认时间（" + time +
         "）截止；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。";
     }
   }
@@ -2508,10 +2863,40 @@
     return localDateKey(cursor);
   }
 
+  // Deadline dates are typed as YYYY/MM/DD (text + numeric mask) while the
+  // form submits ISO YYYY-MM-DD. Shared helpers with the countdown dialog keep
+  // both inputs consistent.
+  function parseDueInput(raw) {
+    const parsed = parseCountdownInput(raw);
+    return parsed.iso ? { iso: parsed.iso } : { error: DUE_DATE_ERROR };
+  }
+
+  function dueIsoFromDisplay(raw) {
+    return parseDueInput(raw).iso || "";
+  }
+
+  function dueFallbackIso(input) {
+    if (input && isValidDateValue(input.dataset.lastValid)) return input.dataset.lastValid;
+    return isValidDateValue(state.defaultDueDate) ? state.defaultDueDate : "";
+  }
+
+  function setDueInvalidVisual(invalid) {
+    if (!el.assignmentDue) return;
+    el.assignmentDue.classList.toggle("is-invalid", Boolean(invalid));
+    el.assignmentDue.setAttribute("aria-invalid", invalid ? "true" : "false");
+  }
+
   function setAssignmentDueDate(value) {
     if (!el.assignmentDue) return;
-    el.assignmentDue.value = value;
-    el.assignmentDue.dataset.lastValid = value;
+    const raw = String(value == null ? "" : value).trim();
+    let iso = "";
+    if (raw) iso = isValidDateValue(raw) ? raw : dueIsoFromDisplay(raw);
+    const display = iso ? isoToCountdownDisplay(iso) : "";
+    el.assignmentDue.value = display;
+    el.assignmentDue.dataset.lastValid = iso;
+    el.assignmentDue.dataset.invalid = "";
+    el.assignmentDue.dataset.invalidNotified = "";
+    setDueInvalidVisual(false);
   }
 
   function setAssignmentDueTime(value) {
@@ -2522,25 +2907,27 @@
 
   function renderDuePreview() {
     if (!el.assignmentDuePreview) return;
-    const dateValue = el.assignmentDue ? el.assignmentDue.value || "" : "";
+    const rawDate = el.assignmentDue ? String(el.assignmentDue.value || "").trim() : "";
+    const parsedDate = rawDate ? parseDueInput(rawDate) : { iso: "" };
+    const dateIso = parsedDate.iso || "";
     const timeValue = el.assignmentDueTime ? el.assignmentDueTime.value || "" : "";
-    const dateOk = !dateValue || isValidDateValue(dateValue);
+    const dateOk = !rawDate || Boolean(dateIso);
     const timeOk = !timeValue || isValidTimeValue(timeValue);
     el.assignmentDuePreview.classList.toggle("is-error", !dateOk || !timeOk);
     let text = "";
     if (!dateOk) {
-      text = "日期无效：年份需为 4 位数（2000–2100），且日期真实存在。";
+      text = DUE_DATE_ERROR;
     } else if (!timeOk) {
       text = "时间无效：请输入 24 小时制 HH:MM（00:00–23:59）。";
-    } else if (dateValue) {
-      const at = dueTimestamp({ due_date: dateValue, due_time: timeValue });
+    } else if (dateIso) {
+      const at = dueTimestamp({ due_date: dateIso, due_time: timeValue });
       const expired = at !== null && Date.now() >= at;
-      text = "截止时间：" + formatFullDate(dateValue) + (timeValue ? " " + timeValue : " 当天结束") + (expired ? "（已过期）" : "");
+      text = "截止时间：" + formatFullDate(dateIso) + (timeValue ? " " + timeValue : " 当天结束") + (expired ? "（已过期）" : "");
     } else {
       text = "未设置截止日期时，卡片不会显示截止标签。";
     }
     el.assignmentDuePreview.textContent = text;
-    const quickDate = dateValue;
+    const quickDate = dateIso;
     $$("[data-due-quick]", el.assignmentDialog).forEach((button) => {
       const kind = button.dataset.dueQuick;
       const target = kind === "today" ? localDateKey(new Date())
@@ -2560,18 +2947,13 @@
   function bindDateTimeInput(input, kind) {
     if (!input || input.dataset.dateBound === "1") return;
     input.dataset.dateBound = "1";
-    const valid = () => (kind === "date" ? isValidDateValue(input.value) : isValidTimeValue(input.value));
+    const valid = () => isValidTimeValue(input.value);
     const normalize = () => {
       const badInput = Boolean(input.validity && input.validity.badInput);
       if (badInput || (input.value && !valid())) {
-        const fallback = input.dataset.lastValid || (kind === "date" ? state.defaultDueDate : state.defaultDueTime) || "";
+        const fallback = input.dataset.lastValid || state.defaultDueTime || "";
         input.value = fallback;
-        toast(
-          kind === "date"
-            ? "日期无效：年份需为 4 位数（2000–2100），且日期需真实存在；已恢复上一次有效日期。"
-            : "时间无效：请输入 00:00–23:59；已恢复上一次有效时间。",
-          { error: true }
-        );
+        toast("时间无效：请输入 00:00–23:59；已恢复上一次有效时间。", { error: true });
       } else if (!input.value) {
         input.dataset.lastValid = "";
       } else {
@@ -2593,17 +2975,126 @@
     });
   }
 
+  function bindAssignmentDueInput() {
+    const input = el.assignmentDue;
+    if (!input || input.dataset.dueBound === "1") return;
+    input.dataset.dueBound = "1";
+    const restoreInvalid = () => {
+      const fallbackIso = dueFallbackIso(input);
+      input.value = isoToCountdownDisplay(fallbackIso);
+      input.dataset.lastValid = fallbackIso;
+      input.dataset.invalid = "1";
+      input.dataset.invalidNotified = "1";
+      setDueInvalidVisual(true);
+      renderDuePreview();
+    };
+    const normalize = () => {
+      // Keep rejections sticky until the user edits again: the restored valid
+      // date is only a fallback for the field, while save() still refuses the
+      // invalid attempt and asks the user to confirm a real date.
+      if (input.dataset.invalid === "1") {
+        const fallbackIso = dueFallbackIso(input);
+        input.value = isoToCountdownDisplay(fallbackIso);
+        input.dataset.lastValid = fallbackIso;
+        setDueInvalidVisual(true);
+        renderDuePreview();
+        if (input.dataset.invalidNotified !== "1") {
+          input.dataset.invalidNotified = "1";
+          toast(DUE_DATE_RESTORED_ERROR, { error: true });
+        }
+        return;
+      }
+      const raw = String(input.value || "").trim();
+      if (!raw) {
+        input.value = "";
+        input.dataset.lastValid = "";
+        input.dataset.invalid = "";
+        setDueInvalidVisual(false);
+        hideError(el.formError);
+        renderDuePreview();
+        return;
+      }
+      const parsed = parseDueInput(raw);
+      if (!parsed.iso) {
+        restoreInvalid();
+        toast(DUE_DATE_RESTORED_ERROR, { error: true });
+        return;
+      }
+      input.value = isoToCountdownDisplay(parsed.iso);
+      input.dataset.lastValid = parsed.iso;
+      input.dataset.invalid = "";
+      setDueInvalidVisual(false);
+      hideError(el.formError);
+      renderDuePreview();
+    };
+    input.addEventListener("input", () => {
+      const formatted = formatCountdownInput(input.value);
+      if (formatted !== input.value) input.value = formatted;
+      const parsed = parseDueInput(input.value);
+      if (parsed.iso) {
+        // A valid (possibly non-padded) date such as 2027/2/3 or 2027/02/3
+        // must clear any earlier partial-input rejection immediately; blur /
+        // save then normalise it to 2027/02/03.
+        input.dataset.invalid = "";
+        input.dataset.invalidNotified = "";
+        setDueInvalidVisual(false);
+        hideError(el.formError);
+        // Only a full YYYY/MM/DD value becomes the fallback for later invalid
+        // input; partial dates like 2027/02/3 must not overwrite lastValid.
+        if (/^\d{4}\/\d{2}\/\d{2}$/.test(input.value)) {
+          input.dataset.lastValid = parsed.iso;
+        }
+      } else {
+        input.dataset.invalid = input.value.trim() ? "1" : "";
+        if (!input.value.trim()) input.dataset.invalidNotified = "";
+        else if (input.dataset.invalidNotified === "1") input.dataset.invalidNotified = "";
+      }
+      renderDuePreview();
+    });
+    input.addEventListener("paste", (event) => {
+      const clipboard = event.clipboardData || window.clipboardData;
+      if (!clipboard) return;
+      const text = clipboard.getData("text");
+      if (text == null) return;
+      event.preventDefault();
+      // Accept pasted ISO dates (2027-01-15), slash dates (2027/1/5) and raw
+      // digit strings (20270115) by formatting first, then validating.
+      const formatted = formatCountdownInput(String(text).trim());
+      const parsed = parseDueInput(formatted);
+      input.value = parsed.iso ? isoToCountdownDisplay(parsed.iso) : formatted;
+      if (parsed.iso) {
+        input.dataset.lastValid = parsed.iso;
+        input.dataset.invalid = "";
+        input.dataset.invalidNotified = "";
+        setDueInvalidVisual(false);
+        hideError(el.formError);
+      } else {
+        input.dataset.invalid = input.value.trim() ? "1" : "";
+        input.dataset.invalidNotified = "";
+      }
+      renderDuePreview();
+    });
+    input.addEventListener("change", normalize);
+    input.addEventListener("blur", normalize);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        normalize();
+      }
+    });
+  }
+
   function openAssignmentDialog(mode, assignment) {
     const isEdit = mode === "edit" && assignment;
-    const contextSubject = state.filter.subject !== "all" ? state.filter.subject : "chinese";
-    const contextLevel = state.filter.layer !== "all" && subjectHasLevels(state.filter.subject)
-      ? state.filter.layer : "AB";
+    // Create mode deliberately starts with no subject selected: the teacher
+    // either taps a preset or picks a subject explicitly (and then a level
+    // directly below it). Edit mode and presets still fill these in.
     state.assignment = {
       mode: isEdit ? "edit" : "create",
       id: isEdit ? assignment.id : null,
-      scope: isEdit ? assignment.scope : (state.filter.subject === "all" ? "subject" : "subject"),
-      subject: isEdit ? assignment.subject : (state.subjectMap[contextSubject] ? contextSubject : "chinese"),
-      level: isEdit ? (assignment.level || "AB") : contextLevel,
+      scope: isEdit ? assignment.scope : "subject",
+      subject: isEdit ? (assignment.subject || "") : "",
+      level: isEdit ? (assignment.level || "AB") : "AB",
       presetId: null,
       files: [],
       removed: new Set(),
@@ -2614,15 +3105,14 @@
     if (!isEdit) {
       el.assignmentTitle.value = "";
       el.assignmentContent.value = "";
-      el.assignmentDue.value = state.defaultDueDate || "";
+      setAssignmentDueDate(state.defaultDueDate || "");
       if (el.assignmentDueTime) el.assignmentDueTime.value = state.defaultDueTime || "07:50";
     } else {
       el.assignmentTitle.value = assignment.title || "";
       el.assignmentContent.value = assignment.content || "";
-      el.assignmentDue.value = assignment.due_date || "";
+      setAssignmentDueDate(assignment.due_date || "");
       if (el.assignmentDueTime) el.assignmentDueTime.value = assignment.due_time || "";
     }
-    if (el.assignmentDue) el.assignmentDue.dataset.lastValid = el.assignmentDue.value || "";
     if (el.assignmentDueTime) el.assignmentDueTime.dataset.lastValid = el.assignmentDueTime.value || "";
     applyFileInputAccept();
     resetAssignmentFileInput();
@@ -2632,7 +3122,7 @@
     el.assignmentDialogTitle.textContent = isEdit ? "编辑作业" : "记作业";
     el.assignmentDialogSub.textContent = isEdit
       ? "修改后会立即更新白板上的内容。"
-      : "选择预设或直接填写，保存后会立即显示在白板上。";
+      : "先选预设，或直接填写；保存后会立即显示在白板上。";
     el.assignmentSaveBtn.textContent = isEdit ? "保存修改" : "保存作业";
     el.assignmentPresetPanel.hidden = Boolean(isEdit);
     el.assignmentExistingFiles.hidden = !isEdit;
@@ -2645,21 +3135,39 @@
     if (!el.assignmentDialog.open) el.assignmentDialog.showModal();
     const modalBody = $(".assignment-body", el.assignmentDialog);
     if (modalBody) modalBody.scrollTop = 0;
-    window.setTimeout(() => {
+    // Focus after the dialog has painted (next frame) instead of an 80ms
+    // timer, so a quick click on a preset is never stolen by a late focus.
+    const focusInitialControl = () => {
       if (!el.assignmentDialog.open) return;
       if (state.assignment.locked) {
         if (el.assignmentLockBtn) el.assignmentLockBtn.focus();
-      } else if (el.assignmentTitle) {
+        return;
+      }
+      if (state.assignment.mode === "create") {
+        const firstPreset = el.assignmentPresets ? $(".preset-chip", el.assignmentPresets) : null;
+        if (firstPreset) {
+          firstPreset.focus();
+          return;
+        }
+        const firstSubject = el.assignmentSubjects ? $(".subject-option", el.assignmentSubjects) : null;
+        if (firstSubject && el.assignmentSubjectField && !el.assignmentSubjectField.hidden) {
+          firstSubject.focus();
+          return;
+        }
+      }
+      if (el.assignmentTitle) {
         el.assignmentTitle.focus();
       }
-    }, 80);
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(focusInitialControl);
+    } else {
+      focusInitialControl();
+    }
   }
 
   function renderAssignmentPickers() {
     const current = state.assignment;
-    if (!state.assignment.subject && state.subjects.length) {
-      current.subject = state.subjects[0].key;
-    }
     if (!subjectHasLevels(current.subject)) {
       current.level = "AB";
     } else if (!["A", "B", "AB"].includes(current.level)) {
@@ -2672,6 +3180,9 @@
     });
     el.assignmentSubjectField.hidden = current.scope === "all";
     el.assignmentLevelField.hidden = current.scope === "all" || !subjectHasLevels(current.subject);
+    if (el.assignmentSubjectHint) {
+      el.assignmentSubjectHint.hidden = current.scope === "all" || Boolean(current.subject);
+    }
     el.assignmentSubjects.innerHTML = state.subjects.map((subject) => {
       const active = current.subject === subject.key;
       return (
@@ -2870,19 +3381,36 @@
       return;
     }
     if (current.scope === "subject" && !current.subject) {
-      showError(el.formError, "请选择科目。");
+      showError(el.formError, "还没有选择科目：请先点击上方预设，或在“科目”里选择一个科目后再保存。");
+      const firstSubject = el.assignmentSubjects ? $(".subject-option", el.assignmentSubjects) : null;
+      if (firstSubject) firstSubject.focus();
       return;
     }
     if (current.scope === "subject" && subjectHasLevels(current.subject) && !["A", "B", "AB"].includes(current.level)) {
       showError(el.formError, "请选择 A 层、B 层或 A/B 通用。");
       return;
     }
-    const dueDate = el.assignmentDue ? el.assignmentDue.value.trim() : "";
+    const dueRaw = el.assignmentDue ? String(el.assignmentDue.value || "").trim() : "";
+    const dueInvalid = Boolean(el.assignmentDue && el.assignmentDue.dataset.invalid === "1");
     const dueTime = el.assignmentDueTime ? el.assignmentDueTime.value.trim() : "";
-    if (dueDate && !isValidDateValue(dueDate)) {
-      showError(el.formError, "截止日期无效：年份需为 4 位数（2000–2100），日期需真实存在。");
+    if (dueInvalid) {
+      setDueInvalidVisual(true);
+      showError(el.formError, DUE_DATE_RESTORED_ERROR + " 请确认截止日期后再保存。");
       el.assignmentDue.focus();
       return;
+    }
+    if (dueRaw && !parseDueInput(dueRaw).iso) {
+      setDueInvalidVisual(true);
+      showError(el.formError, DUE_DATE_ERROR);
+      el.assignmentDue.focus();
+      return;
+    }
+    const dueDate = dueRaw ? dueIsoFromDisplay(dueRaw) : "";
+    if (el.assignmentDue) {
+      el.assignmentDue.value = dueDate ? isoToCountdownDisplay(dueDate) : "";
+      el.assignmentDue.dataset.lastValid = dueDate;
+      el.assignmentDue.dataset.invalid = "";
+      setDueInvalidVisual(false);
     }
     if (dueTime && !isValidTimeValue(dueTime)) {
       showError(el.formError, "截止时间无效：请使用 24 小时制 HH:MM（00:00–23:59）。");
@@ -3351,11 +3879,11 @@
       const saved = await apiRequest("/api/settings", { method: "PUT", json: { window_mode: mode } });
       if (saved) state.settings = Object.assign({}, state.settings, saved);
       syncWindowModeControl();
-      const modeLabel = mode === "desktop" ? "桌面便签" : "普通窗口";
+      const modeLabel = mode === "desktop" ? "桌面便签" : "大屏模式";
       if (state.native && state.native.window_action) {
         const buttons = el.windowModeControl ? $$("[data-window-mode]", el.windowModeControl) : [];
         buttons.forEach((button) => { button.disabled = true; });
-        toast("正在重启并切换为" + modeLabel + "模式…", { duration: 6000 });
+        toast("正在重启并切换为" + modeLabel + "…", { duration: 6000 });
         try {
           const result = await state.native.window_action("restart");
           if (result && result.restarting) return;
@@ -3365,10 +3893,80 @@
         buttons.forEach((button) => { button.disabled = false; });
         syncWindowModeControl();
       }
-      toast("已切换为" + modeLabel + "模式，请退出并重新打开软件。", { duration: 6200 });
+      toast("已切换为" + modeLabel + "，请退出并重新打开软件。", { duration: 6200 });
     } catch (error) {
       toast("切换显示方式失败：" + (error.message || "请稍后重试。"), { error: true });
       syncWindowModeControl();
+    }
+  }
+
+  // Big-screen mode only: toggle the whole sidebar (subject list + QR upload
+  // card) and persist the choice as classic_sidebar_hidden.
+  function readSidebarCache() {
+    try {
+      const raw = window.localStorage.getItem(SIDEBAR_CACHE_KEY);
+      if (raw === "1") return true;
+      if (raw === "0") return false;
+    } catch (error) {
+      /* localStorage may be unavailable */
+    }
+    return null;
+  }
+
+  function writeSidebarCache(hidden) {
+    try {
+      window.localStorage.setItem(SIDEBAR_CACHE_KEY, hidden ? "1" : "0");
+    } catch (error) {
+      /* best effort */
+    }
+  }
+
+  function syncSidebarVisibility() {
+    const hidden = Boolean(state.sidebarHidden) && !IS_DESKTOP;
+    document.body.classList.toggle("is-sidebar-hidden", hidden);
+    if (!el.sidebarToggleBtn) return;
+    el.sidebarToggleBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
+    const label = hidden ? "显示侧边栏" : "隐藏侧边栏";
+    el.sidebarToggleBtn.setAttribute("aria-label", label);
+    el.sidebarToggleBtn.title = label;
+  }
+
+  async function toggleSidebar() {
+    if (IS_DESKTOP || state.sidebarSaving || !el.sidebarToggleBtn) return;
+    const previous = state.sidebarHidden;
+    const next = !previous;
+    state.sidebarSaving = true;
+    state.sidebarHidden = next;
+    state.settings = Object.assign({}, state.settings, { classic_sidebar_hidden: next });
+    syncSidebarVisibility();
+    el.sidebarToggleBtn.disabled = true;
+    try {
+      const saved = await apiRequest("/api/settings", {
+        method: "PUT",
+        json: { classic_sidebar_hidden: next },
+      });
+      if (saved && typeof saved === "object") {
+        state.settings = Object.assign({}, state.settings, saved, {
+          classic_sidebar_hidden: typeof saved.classic_sidebar_hidden === "boolean"
+            ? saved.classic_sidebar_hidden
+            : next,
+        });
+        if (typeof saved.classic_sidebar_hidden === "boolean") {
+          state.sidebarHidden = saved.classic_sidebar_hidden;
+        }
+      }
+      syncSidebarVisibility();
+      writeSidebarCache(state.sidebarHidden);
+      window.requestAnimationFrame(fitNoteTitles);
+    } catch (error) {
+      state.sidebarHidden = previous;
+      state.settings = Object.assign({}, state.settings, { classic_sidebar_hidden: previous });
+      syncSidebarVisibility();
+      writeSidebarCache(previous);
+      toast("侧边栏设置保存失败：" + settingsErrorMessage(error, "请稍后重试。"), { error: true });
+    } finally {
+      el.sidebarToggleBtn.disabled = false;
+      state.sidebarSaving = false;
     }
   }
 
@@ -3481,7 +4079,7 @@
     syncFontControls();
     syncWindowModeControl();
     syncNativeControls();
-    syncNoteHeightControl();
+    syncSidebarVisibility();
     syncExportDirPanel({ force: true });
     fillPresetSubjectOptions();
     resetPresetForm();
@@ -3870,6 +4468,46 @@
     );
   }
 
+  // Adaptive "最后同步" label: 刚刚 / X 秒前 / X 分钟前 / X 小时前 / X 天前,
+  // then an absolute date-time after 30 days. The exact local timestamp always
+  // goes into the element's title (tooltip).
+  function formatParentSyncRelative(value, nowMs) {
+    const ms = typeof value === "number" ? value : parentSyncTimeMs(value);
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const delta = Math.max(0, now - ms);
+    if (delta < 10000) return "刚刚";
+    if (delta < 60000) return Math.floor(delta / 1000) + " 秒前";
+    if (delta < 3600000) return Math.floor(delta / 60000) + " 分钟前";
+    if (delta < 86400000) return Math.floor(delta / 3600000) + " 小时前";
+    if (delta < 30 * 86400000) return Math.floor(delta / 86400000) + " 天前";
+    const date = new Date(ms);
+    if (Number.isNaN(date.getTime())) return "";
+    return (
+      date.getFullYear() + "-" + pad2(date.getMonth() + 1) + "-" + pad2(date.getDate()) +
+      " " + pad2(date.getHours()) + ":" + pad2(date.getMinutes())
+    );
+  }
+
+  function updateParentSyncRelativeTime(nowMs) {
+    if (!el.parentSyncStatusTime) return;
+    const last = parentSyncLastInfo();
+    const hasLast = Boolean(last && (last.at || typeof last.ok === "boolean" || last.message));
+    const atMs = last && last.at ? parentSyncTimeMs(last.at) : 0;
+    if (atMs > 0) {
+      const relative = formatParentSyncRelative(atMs, nowMs);
+      setNodeText(el.parentSyncStatusTime, "最后同步：" + (relative || "时间未知"));
+      const exactTitle = "精确时间：" + formatParentSyncTime(last.at) + "（本地时间）";
+      if (el.parentSyncStatusTime.title !== exactTitle) el.parentSyncStatusTime.title = exactTitle;
+    } else if (hasLast) {
+      setNodeText(el.parentSyncStatusTime, "最后同步：时间未知");
+      if (el.parentSyncStatusTime.title !== "尚未同步过") el.parentSyncStatusTime.title = "尚未同步过";
+    } else {
+      setNodeText(el.parentSyncStatusTime, "最后同步：从未同步");
+      if (el.parentSyncStatusTime.title !== "尚未同步过") el.parentSyncStatusTime.title = "尚未同步过";
+    }
+  }
+
   function parentSyncLastInfo() {
     const fromSettings = state.settings && state.settings.parent_sync_last;
     const fromStatus = state.parentSync && state.parentSync.last;
@@ -4057,12 +4695,7 @@
     setNodeText(el.parentSyncStatusTitle, title);
 
     if (el.parentSyncStatusTime) {
-      if (hasLast) {
-        const when = formatParentSyncTime(last.at);
-        setNodeText(el.parentSyncStatusTime, "最后同步：" + (when ? when + "（本地时间）" : "时间未知"));
-      } else {
-        setNodeText(el.parentSyncStatusTime, "最后同步：从未同步");
-      }
+      updateParentSyncRelativeTime();
     }
 
     if (el.parentSyncMessageRow && el.parentSyncStatusMessage) {
@@ -4671,14 +5304,11 @@
         if (button) setWindowMode(button.dataset.windowMode);
       });
     }
-    if (el.noteHeightControl) {
-      el.noteHeightControl.addEventListener("click", (event) => {
-        const button = event.target.closest("[data-note-height-tier]");
-        if (button) setNoteHeightTier(button.dataset.noteHeightTier);
-      });
+    if (el.sidebarToggleBtn) {
+      el.sidebarToggleBtn.addEventListener("click", toggleSidebar);
     }
 
-    // “今日天时” triggers: classic clock, desktop clock/button; keyboard too.
+    // “今日天时” triggers: the whole date/time card in both modes; keyboard too.
     if (el.clockBox) {
       el.clockBox.addEventListener("click", openAlmanac);
       el.clockBox.addEventListener("keydown", (event) => {
@@ -4692,13 +5322,15 @@
     if (el.desktopClock) {
       let clockPointer = null;
       el.desktopClock.addEventListener("pointerdown", (event) => {
-        if (event.target.closest("#desktopAlmanacBtn")) return;
         clockPointer = { x: event.screenX, y: event.screenY };
       });
+      el.desktopClock.addEventListener("pointercancel", () => {
+        clockPointer = null;
+      });
       el.desktopClock.addEventListener("click", (event) => {
-        if (event.target.closest("#desktopAlmanacBtn")) return;
         const start = clockPointer;
         clockPointer = null;
+        // A drag on the native window must not also open the almanac card.
         if (start && (Math.abs(event.screenX - start.x) > 8 || Math.abs(event.screenY - start.y) > 8)) return;
         openAlmanac();
       });
@@ -4708,15 +5340,6 @@
           event.preventDefault();
           openAlmanac();
         }
-      });
-    }
-    if (el.desktopAlmanacBtn) {
-      // Keep the button clickable instead of starting a native window drag.
-      el.desktopAlmanacBtn.addEventListener("mousedown", (event) => event.stopPropagation());
-      el.desktopAlmanacBtn.addEventListener("pointerdown", (event) => event.stopPropagation());
-      el.desktopAlmanacBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openAlmanac();
       });
     }
     if (el.almanacBody) {
@@ -4730,6 +5353,8 @@
       });
       el.almanacDialog.addEventListener("close", () => {
         state.almanacRequestSeq += 1;
+        state.almanacData = null;
+        state.almanacForecastSignature = "";
         const target = state.almanacReturnFocus;
         state.almanacReturnFocus = null;
         if (target && document.contains(target)) {
@@ -4791,7 +5416,10 @@
         }
         return;
       }
-      if (!IS_DESKTOP) return;
+      // Both desktop sticky notes and big-screen cards open the editor when
+      // the card body (title/content/blank area) is clicked. Buttons, links
+      // and other interactive children are excluded above.
+      if (event.target.closest("button, a, input, textarea, select, label")) return;
       const card = event.target.closest(".assignment-card");
       if (!card) return;
       const assignment = findAssignment(Number(card.dataset.assignmentId));
@@ -4805,9 +5433,6 @@
       if (!button) return;
       state.assignment.scope = button.dataset.scope;
       state.assignment.presetId = null;
-      if (state.assignment.scope === "subject" && !state.assignment.subject) {
-        state.assignment.subject = state.subjects.length ? state.subjects[0].key : "chinese";
-      }
       renderAssignmentPickers();
       renderAssignmentPresets();
     });
@@ -4837,7 +5462,7 @@
       if (preset) applyPresetToForm(preset);
     });
 
-    bindDateTimeInput(el.assignmentDue, "date");
+    bindAssignmentDueInput();
     bindDateTimeInput(el.assignmentDueTime, "time");
     const dueQuickBlock = $(".due-quick-block", el.assignmentDialog);
     if (dueQuickBlock) {
@@ -5227,7 +5852,42 @@
       flushFontSave();
       stopParentSyncPolling();
       clearParentSyncTokenInput();
+      if (el.changelogDialog && el.changelogDialog.open) closeChangelog();
     });
+
+    // 关于 → 更新日志
+    if (el.aboutChangelogBtn) {
+      el.aboutChangelogBtn.addEventListener("click", openChangelog);
+    }
+    if (el.changelogBody) {
+      el.changelogBody.addEventListener("click", (event) => {
+        if (event.target.closest("[data-changelog-retry]")) loadChangelog(true);
+      });
+    }
+    if (el.changelogDialog) {
+      el.changelogDialog.addEventListener("click", (event) => {
+        if (event.target === el.changelogDialog) closeChangelog();
+      });
+      el.changelogDialog.addEventListener("cancel", (event) => {
+        // Esc closes only the changelog overlay; the settings dialog behind it
+        // stays open at the About tab.
+        event.preventDefault();
+        closeChangelog();
+      });
+      el.changelogDialog.addEventListener("close", () => {
+        state.changelogRequestSeq += 1;
+        state.changelogLoading = false;
+        const target = state.changelogReturnFocus;
+        state.changelogReturnFocus = null;
+        if (target && document.contains(target) && typeof target.focus === "function") {
+          try {
+            target.focus({ preventScroll: true });
+          } catch (error) {
+            /* best effort */
+          }
+        }
+      });
+    }
 
     // Confirm dialog
     el.confirmOkBtn.addEventListener("click", () => resolveConfirm(true));
@@ -5285,6 +5945,11 @@
   // ---------------------------------------------------------------------
   function init() {
     cacheElements();
+    if (!IS_DESKTOP) {
+      const cachedSidebar = readSidebarCache();
+      if (cachedSidebar !== null) state.sidebarHidden = cachedSidebar;
+    }
+    syncSidebarVisibility();
     if (IS_DESKTOP) {
       state.filter = { subject: "all", layer: "all" };
       installDesktopModalHooks();

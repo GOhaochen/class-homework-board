@@ -19,16 +19,22 @@ VALUE_NAME = "ClassHomeworkBoard"
 
 
 def _app_entry(root: Path | None = None) -> Path:
-    """Entry point for source checkouts and the source-free classroom build."""
+    """Entry point for source checkouts and the source-free classroom build.
+
+    Prefer the compiled ``app.pyc`` whenever it exists, matching the Windows
+    launcher: a stale ``app.py`` left in an installed folder must not shadow
+    the current bytecode.  Source checkouts normally have no ``app.pyc`` and
+    keep running ``app.py``.
+    """
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve()
     project_root = root or Path(__file__).resolve().parent.parent
-    source = project_root / "app.py"
-    if source.exists():
-        return source
     compiled = project_root / "app.pyc"
     if compiled.exists():
         return compiled
+    source = project_root / "app.py"
+    if source.exists():
+        return source
     return source
 
 

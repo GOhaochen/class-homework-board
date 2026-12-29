@@ -6,8 +6,8 @@ title 班级作业板
 set "PYTHONUTF8=1"
 
 set "PYW=%~dp0runtime\pythonw.exe"
-set "APP=%~dp0app.py"
-if not exist "%APP%" if exist "%~dp0app.pyc" set "APP=%~dp0app.pyc"
+set "APP=%~dp0app.pyc"
+if not exist "%APP%" set "APP=%~dp0app.py"
 if not exist "%PYW%" if exist "%~dp0.venv\Scripts\pythonw.exe" set "PYW=%~dp0.venv\Scripts\pythonw.exe"
 
 if not exist "%PYW%" (
@@ -20,7 +20,7 @@ if not exist "%PYW%" (
 )
 if not exist "%APP%" (
   echo.
-  echo 【班级作业板】找不到 app.py 或 app.pyc，请重新解压完整压缩包。
+  echo 【班级作业板】找不到 app.pyc 或 app.py，请重新解压完整压缩包。
   echo.
   pause
   exit /b 1

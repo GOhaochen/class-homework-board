@@ -426,11 +426,23 @@ def test_lan_detection_never_blocks_a_request_on_slow_enumeration(monkeypatch):
 def test_autostart_entry_supports_source_and_compiled_builds(tmp_path):
     from homework_board.autostart import _app_entry
 
+    # Both entries present: app.pyc wins (a stale app.py must not shadow it).
     (tmp_path / "app.py").write_text("# source", encoding="utf-8")
-    assert _app_entry(tmp_path) == tmp_path / "app.py"
-    (tmp_path / "app.py").unlink()
     (tmp_path / "app.pyc").write_bytes(b"\x00")
     assert _app_entry(tmp_path) == tmp_path / "app.pyc"
+
+    # Only compiled entry -> use app.pyc.
+    (tmp_path / "app.py").unlink()
+    assert _app_entry(tmp_path) == tmp_path / "app.pyc"
+
+    # Source checkout without bytecode -> fall back to app.py.
+    (tmp_path / "app.pyc").unlink()
+    (tmp_path / "app.py").write_text("# source", encoding="utf-8")
+    assert _app_entry(tmp_path) == tmp_path / "app.py"
+
+    # Neither exists: return the source path (previous fallback behaviour).
+    (tmp_path / "app.py").unlink()
+    assert _app_entry(tmp_path) == tmp_path / "app.py"
 
 
 def test_official_holiday_calendar_and_makeup_workdays():

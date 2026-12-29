@@ -33,12 +33,12 @@ strong { color:#173f36; }
   table { font-size:11.5px; } blockquote { font-size:12px; }
 }
 </style></head><body>
-<h1>三方共阅配置图片教程（v1.4.0）</h1>
-<blockquote><p>3 分钟完成：升级到 v1.4.0 → 设置 → 三方共阅 → 粘贴推送令牌 → 保存并同步 → 把链接发家长群。<br>本教程使用示例班级“高二（3）班”和示例作业；不包含任何真实推送令牌。</p></blockquote>
+<h1>三方共阅配置图片教程（v1.5.0）</h1>
+<blockquote><p>3 分钟完成：升级到 v1.5.0 → 设置 → 三方共阅 → 粘贴推送令牌 → 保存并同步 → 把链接发家长群。<br>本教程使用示例班级“高二（3）班”和示例作业；不包含任何真实推送令牌。</p></blockquote>
 <h2>先看重点：你需要输入什么？</h2>
 <table><thead><tr><th>项目</th><th>是否需要填写</th><th>填什么 / 说明</th></tr></thead><tbody><tr><td><strong>三方共阅地址</strong></td><td>默认已填好</td><td><code>https://homework.fire-tnt.cn</code>（不用改；留空保存会恢复默认）</td></tr><tr><td><strong>推送令牌 <code>PUSH_TOKEN</code></strong></td><td><strong>需要粘贴一次</strong></td><td>由管理员单独提供（见私密令牌卡）；输入时显示为圆点；保存后输入框会自动清空，只显示“已配置”</td></tr><tr><td>启用三方共阅同步开关</td><td>可不手动开</td><td>点“保存并同步”会自动开启；也可在已配置令牌后手动打开</td></tr><tr><td>每小时全量同步开关</td><td>建议保持开启（默认开）</td><td>作业变更走增量；每小时补一次完整快照校准。可关闭，关闭后仅增量（启动/手动仍全量）</td></tr><tr><td><code>CLASS_TOKEN</code> 班级令牌</td><td><strong>不需要输入</strong></td><td>已包含在作业查看页链接里；点“复制链接”复制根链接即可</td></tr><tr><td>账号密码 / Cloudflare API Token / KV ID</td><td><strong>不需要输入</strong></td><td>这些只属于部署者；不要填进软件</td></tr></tbody></table>
 <blockquote><p>如果“推送令牌”下方已经显示 <strong>“已配置推送令牌（不会回显）”</strong>：说明之前保存过，或从旧版 <code>parent-sync.json</code> 自动导入；此时可以留空，直接打开开关或点“保存并同步”。v1.3.0 的“家长页”配置会自动沿用到“三方共阅”。</p></blockquote>
-<h2>名词与品牌说明（v1.4.0）</h2>
+<h2>名词与品牌说明（v1.5.0）</h2>
 <ul>
 <li>软件设置中的入口叫 <strong>三方共阅</strong>（家长 · 学生 · 老师共用；v1.3.0 名为“家长页”）。</li>
 <li>家长/学生/老师打开的 H5 页面只显示品牌 <strong>班级作业板</strong>：不出现“三方共阅 / 家长查看 / 家长端 / 家长页”；页脚有 <strong>Made by BD1BWG</strong> + wordmark logo（链接 <a href="https://fire-tnt.cn">https://fire-tnt.cn</a>）。</li>
@@ -46,14 +46,14 @@ strong { color:#173f36; }
 </ul>
 <h2>开始前</h2>
 <ol>
-<li>1. 确认软件已升级到 <strong>v1.4.0</strong>（安装版运行 <code>班级作业板-更新包-v1.4.0-win64.exe</code>；便携版用 <code>班级作业板-便携升级包-v1.4.0-win64.zip</code> 或新版便携包并保留 <code>data</code>）。</li>
-<li>2. 学校电脑能正常上网；Cloudflare 端已部署 v1.4.0（旧服务端仍可全量，客户端会自动回退全量，但不会启用增量）。</li>
+<li>1. 确认软件已升级到 <strong>v1.5.0</strong>（安装版运行 <code>班级作业板-更新包-v1.5.0-win64.exe</code>；便携版用 <code>班级作业板-便携升级包-v1.5.0-win64.zip</code> 或新版便携包并保留 <code>data</code>）。v1.5.0 未改动云函数/H5，<strong>不需要重新部署 Cloudflare</strong>；v1.4.0 已部署的增量服务端继续兼容。</li>
+<li>2. 学校电脑能正常上网；Cloudflare 端沿用 v1.4.0 的增量部署（如仍是旧服务端，客户端会自动回退全量，但不会启用增量）。</li>
 <li>3. 如果之前装过旧版“每 2 分钟同步任务”，建议在旧程序目录运行 <code>卸载同步任务.bat</code>（会清理“班级作业板-作业查看页同步”与历史“班级作业板-家长页同步”），确认设置已保存令牌后删除旧的 <code>parent-sync.json</code>，避免重复推送。</li>
 <li>4. 当前作业查看页是空的（显示“老师还没有同步作业”）是正常的：完成下面首次同步后会显示真实作业。</li>
 </ol>
 <h2>第 1 步：打开“设置”</h2>
-<p>在班级作业板<strong>底部工具条</strong>点击 <strong>设置</strong>（滑杆图标；普通窗口在右上角）。</p>
-<figure><img src="images/step1-open-settings.png" alt="第 1 步：打开设置"><figcaption>图中 ① 是便签底部工具条里的设置入口；普通窗口在右上角。设置页 1.4.0 起描述已缩句。</figcaption></figure>
+<p>在班级作业板<strong>底部工具条</strong>点击 <strong>设置</strong>（滑杆图标；大屏模式在右上角）。</p>
+<figure><img src="images/step1-open-settings.png" alt="第 1 步：打开设置"><figcaption>图中 ① 是便签底部工具条里的设置入口；大屏模式在右上角。设置页自 1.4.0 起描述已缩句；v1.5.0 起“大屏模式”替代旧称“普通窗口”。</figcaption></figure>
 <h2>第 2 步：进入“三方共阅”，确认地址</h2>
 <p>在设置窗口的标签栏点击 <strong>三方共阅</strong>（v1.3.0 叫“家长页”；宽窗口在左侧，620/800 窄便签在顶部横向标签栏）；确认“三方共阅地址”为默认的 <code>https://homework.fire-tnt.cn</code>。<br>启用开关先不用管：下一步点“保存并同步”会自动打开。</p>
 <figure><img src="images/step2-choose-three-party.png" alt="第 2 步：选择三方共阅"><figcaption>① 点“三方共阅”标签（图中为窄窗口顶部标签栏）；② 确认地址默认；③ 开关可先不动；④ 每小时全量同步默认开启（推荐保持）。</figcaption></figure>
@@ -61,7 +61,7 @@ strong { color:#173f36; }
 <p>把管理员给你的 <strong><code>PUSH_TOKEN</code></strong> 粘贴到“推送令牌”输入框（输入后显示为圆点，属正常）。<br>不要发到家长群、不要截图外传；如需核对，可点右侧“显示”，核对完再点“隐藏”。“每小时全量同步”默认开启，可保持。</p>
 <figure><img src="images/step3-paste-token.png" alt="第 3 步：粘贴推送令牌"><figcaption>① 在“推送令牌”框粘贴 <code>PUSH_TOKEN</code>；② 按需确认“每小时全量同步”开启；③ 点“保存并同步”。</figcaption></figure>
 <h2>第 4 步：保存并同步，等待成功</h2>
-<p>点击 <strong>保存并同步</strong>。按钮会短暂显示“正在保存/正在同步”；随后状态区出现 <strong>同步成功</strong>，并显示最后同步时间、本次为 <strong>全量</strong> 还是 <strong>增量</strong>、作业与图片数量、本次请求字节（约 X KB）。首次推送/保存并同步为全量。<br>保存成功后令牌输入框会自动清空，改为“已配置，留空表示不修改”，这是正常的。</p>
+<p>点击 <strong>保存并同步</strong>。按钮会短暂显示“正在保存/正在同步”；随后状态区出现 <strong>同步成功</strong>，并显示“最后同步”<strong>相对时间</strong>（刚刚 / X 秒前 / X 分钟前 / X 小时前 / X 天前 / 日期时间，悬停看精确时间）、本次为 <strong>全量</strong> 还是 <strong>增量</strong>、作业与图片数量、本次请求字节（约 X KB）。首次推送/保存并同步为全量。<br>保存成功后令牌输入框会自动清空，改为“已配置，留空表示不修改”，这是正常的。</p>
 <figure><img src="images/step4-save-sync.png" alt="第 4 步：保存并同步"><figcaption>① 状态区显示同步成功、时间、全量/增量、作业与图片数、约 X KB；② 复制链接；③ 打开三方共阅预览。</figcaption></figure>
 <ul>
 <li>如果显示 <strong>“内容未变化，已跳过同步”</strong>：表示云端已经是最新，不是失败。</li>
@@ -86,7 +86,7 @@ strong { color:#173f36; }
 <li><strong>全量时机</strong>：启动后首次同步、手动“立即同步”、保存并同步/修改地址或令牌、增量失败回退、以及<strong>每小时全量校准</strong>（默认开启，可关闭）。</li>
 <li><strong>增量</strong>：启用后作业新增/修改/删除/锁定/解锁或班级名变化，约 1.5 秒防抖后只推送变化项与变化作业涉及的图片（未变作业/图片不重发；改带图作业会重发其图片）；单条文字改动约 0.6–2 KB；内容未变时跳过；失败在下一轮自动重试。</li>
 <li><strong>每小时全量</strong>：默认开启（周期 3600s）；即使增量正常，也每小时补一次完整快照校准；关闭后仅增量，启动/手动/配置变化仍为全量；重新开启后距上次全量超过 1 小时则下一轮全量。原 4 小时强制重推由每小时全量取代。</li>
-<li><strong>查看状态</strong>：设置 → 三方共阅的“同步状态”会显示最后同步时间、成功/失败原因、全量/增量、作业/图片数量与请求字节（约 KB）。</li>
+<li><strong>查看状态</strong>：设置 → 三方共阅的“同步状态”会显示“最后同步”相对时间（v1.5.0 起；悬停看精确时间）、成功/失败原因、全量/增量、作业/图片数量与请求字节（约 KB）。</li>
 <li><strong>关闭同步</strong>：关闭“启用三方共阅同步”开关即可；不会再上传。</li>
 </ul>
 <h2>数据量估算（便于理解流量与上限）</h2>
@@ -99,9 +99,10 @@ strong { color:#173f36; }
 <ul>
 <li><strong><code>PUSH_TOKEN</code> 只保存在学校电脑</strong>（<code>data/settings.json</code>），不会上传到作业查看页；界面只写不回显、不写入日志；不要发到家长群、不要提交 Git、不要截图公开。</li>
 <li>三方共阅只上传<strong>未截止作业</strong>的标题/正文/科目/截止时间与压缩图片；不上传学生姓名、家长手机号、原始附件、设置与日志；增量只上传变化项与变化作业涉及的图片（未变作业/图片不重发；改带图作业会重发其图片）。</li>
+<li>v1.5.0 未改动 <code>cloudflare-parent/</code> 的 H5、<code>push.js</code> 与服务端，也未重新部署；现有云端快照与令牌继续有效。</li>
 <li>公开仓库、安装包、源码包、文档与截图不含任何真实令牌、账号或 Cloudflare 凭证。</li>
 <li>服务端、H5 与同步客户端全部开源（<code>cloudflare-parent/</code>，GPL-3.0-or-later）；增量协议、部署与自托管见仓库 <code>cloudflare-parent/README.md</code>。</li>
 </ul>
 <hr>
-<p>班级作业板 v1.4.0 · 三方共阅配置图片教程 · 示例数据仅用于演示</p>
+<p>班级作业板 v1.5.0 · 三方共阅配置图片教程 · 示例数据仅用于演示</p>
 </body></html>

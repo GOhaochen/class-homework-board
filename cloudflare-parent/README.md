@@ -3,7 +3,7 @@
 一个班、免备案、零服务器运维的作业查看页：把学校电脑上的**未截止作业**快照，通过 HTTPS 推送到 Cloudflare，家长、学生、老师在微信里打开固定链接随时查看。
 
 - 公网地址：<https://homework.fire-tnt.cn/>（根路径自动跳转到本班令牌链接）
-- **设置入口（v1.4.0）**：班级作业板 → **设置 → 三方共阅**（推荐，无需另装脚本/计划任务；v1.3.0 曾用名“家长页”，配置与令牌自动沿用）
+- **设置入口（v1.4.0 起；当前 v1.5.0）**：班级作业板 → **设置 → 三方共阅**（推荐，无需另装脚本/计划任务；v1.3.0 曾用名“家长页”，配置与令牌自动沿用；v1.5.0 未改动本目录，无需重新部署）
 - **家长看到的 H5 品牌**：只显示 **班级作业板**（`<title>` 与页头品牌），不出现“家长查看 / 家长端 / 家长页 / 三方共阅”字样；页脚有 **Made by BD1BWG** + wordmark logo（链接 <https://fire-tnt.cn>）
 - 旧版/备选同步方式：`scripts/sync_parent.py` + Windows 批处理（`windows/`，仅全量推送；已由内置同步取代，建议卸载旧计划任务）
 - Cloudflare Pages 项目：`class-homework-parent`
@@ -12,9 +12,9 @@
 
 ![手机端预览](docs/parent-preview-mobile.jpg)
 
-> 预览图为本地验收用示例班级；**生产环境由学校电脑真实同步，当前保留真实班级快照（仅显示未截止作业）**。v1.4.0 发布验收的 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），**未清空生产快照**。
+> 预览图为本地验收用示例班级；**生产环境由学校电脑真实同步，只显示未截止作业**。v1.4.0 发布验收的 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），**未清空生产快照**。**v1.5.0 未修改、未部署本目录**，仅做只读确认（2026-12-29 22:37–22:38 北京时间）：生产 KV 由学校电脑正常同步更新至 `revision=40`、9 项真实未截止作业（due `2026-12-30`）、无图片、`synced_at=2026-12-29T12:09:54.714Z`（北京 20:09:54）、原始字节 sha256 `9ba3fd0e295fe8bd0b4d1a995d398e62b42d4ec2f4979b765e0b0965c5ebce61`（3688 B）；本流程未写入/覆盖/清空，无合成数据；旧备份（sha `3429bda8…`，5 项、旧 schema）留档。H5 只读确认：根 302→200、品牌“班级作业板”、无禁用词、Made by BD1BWG + wordmark、`/api/health` 正常、`/api/parent/<token>` 返回 9 项 0 图。
 
-## 命名与品牌口径（v1.4.0）
+## 命名与品牌口径（v1.4.0 起；v1.5.0 未改动）
 
 | 位置 | 用词 | 说明 |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ Cloudflare Pages + Pages Functions + KV
 
 ### 1. 新版（推荐）：在软件里配置
 
-1. 安装/升级到 **班级作业板 v1.4.0+**（v1.3.0 的“家长页”配置会自动沿用）；
+1. 安装/升级到 **班级作业板 v1.4.0+**（当前 **v1.5.0**；v1.3.0 的“家长页”配置会自动沿用）；
 2. 打开 **设置 → 三方共阅**；
 3. 确认三方共阅地址（默认 `https://homework.fire-tnt.cn`）；
 4. 粘贴管理员提供的 **推送令牌 `PUSH_TOKEN`**（只写不回显；仅保存在本机 `data/settings.json`，不会上传到 H5/日志/仓库）；
@@ -119,7 +119,7 @@ Cloudflare Pages + Pages Functions + KV
 - 建议在家长微信群置顶该链接；页面只读，不展示学生个人信息；**不要把推送令牌发给家长**；
 - 家长打开后看到的品牌是“班级作业板”；页脚有 Made by BD1BWG + logo。
 
-## 增量同步协议（v1.4.0）
+## 增量同步协议（v1.4.0 起；v1.5.0 未改动）
 
 同步协议在原有“全量快照推送”基础上增加 **revision 增量**，向后兼容旧客户端（只发全量）与旧快照（无 revision 视为 0）。
 
@@ -192,7 +192,7 @@ Content-Type: application/json
 - 客户端仅在内存保存 `base_revision`（含 assignments 规范 JSON、class_name、order、上次全量时间）；**不持久化 baseline，软件重启后首次同步固定走全量**；`parent_sync_last` 只用于 UI。409 响应里的最新 revision 不直接采用，回退全量重建 baseline。
 - 客户端回退触发条件：增量请求收到 400/404/405/409、2xx 但 `ok:false`、缺少/非法 `revision`、或服务端以 `mode:"full"` 应答（只回退一次，不循环）；401/403/413/5xx/网络错误/超时/非法 JSON 不回退，记录失败并下一轮重试同一模式。旧服务端全量响应无 revision 时 baseline revision 存为 `None`，有变化时直接全量（不发必失败的增量）。
 
-### 本机调度策略（v1.4.0）
+### 本机调度策略（v1.4.0 起；v1.5.0 未改动）
 
 | 触发 | 推送方式 |
 | --- | --- |
@@ -332,7 +332,7 @@ node cloudflare-parent/tests/push_incremental.test.mjs
 - Pages 默认域名：`https://class-homework-parent-4fr.pages.dev`
 - Secrets：`CLASS_TOKEN`、`PUSH_TOKEN`、`ROOT_REDIRECT`（保存在 Cloudflare Pages；公开仓库/文档不含真实值；部署与验证不打印、不改写密钥）
 - 服务端/客户端源码：本目录全部开源（GPL-3.0-or-later）；发布源码包包含 `cloudflare-parent/` 及其测试，但排除 `.dev.vars`、`.wrangler`、`node_modules`、令牌配置与本地工具
-- 预览图为示例班级；生产环境保留学校电脑真实同步的快照（仅显示未截止作业），首次同步后显示真实作业。v1.4.0 发布 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），未清空生产快照
+- 预览图为示例班级；生产环境由学校电脑真实同步（仅显示未截止作业），首次同步后显示真实作业。v1.4.0 发布 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），未清空生产快照；v1.5.0 本轮未改动/未部署，2026-12-29 22:37–22:38 只读确认生产快照已由真实客户端同步更新（`revision=40`、9 项、无图、sha `9ba3fd0e…`；本流程未写入；旧备份 sha `3429bda8…` 留档）
 
 ### 重新部署
 
@@ -352,7 +352,7 @@ npx wrangler pages secret bulk .dev.vars --project-name class-homework-parent
 npx wrangler pages deploy --project-name class-homework-parent
 ```
 
-> v1.4.0 部署时只需部署 `public/` 静态文件与 `functions/`（含新 `push.js` 增量协议）；KV 结构与旧快照兼容，无需迁移数据。
+> v1.4.0 部署时只需部署 `public/` 静态文件与 `functions/`（含新 `push.js` 增量协议）；KV 结构与旧快照兼容，无需迁移数据。**v1.5.0 未改动 `public/` 与 `functions/`，无需重新部署**；如需重新部署，沿用上述命令即可。
 
 ### 自托管（用自己的 Cloudflare 账号 / 域名）
 
@@ -450,7 +450,7 @@ cloudflare-parent/
 | 计划任务没运行（旧版） | 在“任务计划程序”查看“班级作业板-作业查看页同步”（或历史名称“班级作业板-家长页同步”）历史；确认当前用户已登录；手动运行后台 bat；建议改用内置同步并卸载旧任务 |
 | 自定义域名打不开 | 检查 CNAME 是否指向 `class-homework-parent-4fr.pages.dev`（橙云）；等待证书签发；查看 Pages 自定义域名状态 |
 | 已截止作业仍出现 | 确认已部署最新 Cloudflare Pages；页面刷新；旧快照会由 API + 页面双重过滤；检查作业截止时间是否按本地时区已过 |
-| H5 看到旧品牌/旧页脚 | 确认部署的是 v1.4.0 的 `public/`（`parent.html` 标题应为“班级作业板”，页脚含 Made by BD1BWG）；浏览器强制刷新/清缓存；`_headers` 缓存策略未变 |
+| H5 看到旧品牌/旧页脚 | 确认部署的是 v1.4.0+ 的 `public/`（`parent.html` 标题应为“班级作业板”，页脚含 Made by BD1BWG）；v1.5.0 未改动/未部署，应维持 v1.4.0 状态；浏览器强制刷新/清缓存；`_headers` 缓存策略未变 |
 
 ## 许可证
 

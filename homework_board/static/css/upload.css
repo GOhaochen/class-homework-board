@@ -195,6 +195,25 @@
   font-size: 1.04rem;
 }
 
+.upload-due-input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .015em;
+}
+
+.upload-due-input.is-invalid {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.upload-due-input.is-invalid:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 .18rem rgba(168, 66, 57, .16);
+}
+
+.upload-due-input::placeholder {
+  letter-spacing: .015em;
+}
+
 .upload-presets-wrap .preset-chips {
   gap: .42rem;
 }
@@ -342,6 +361,8 @@
 
 .upload-error {
   margin-top: 0;
+  /* Keep the error readable above the fixed submit bar when scrolled into view. */
+  scroll-margin-bottom: 6rem;
 }
 
 .upload-submit-bar {

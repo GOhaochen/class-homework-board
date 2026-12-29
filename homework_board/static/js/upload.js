@@ -7,6 +7,10 @@
   const WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
   const MAX_FONT_SCALE = 1.6;
   const MIN_FONT_SCALE = 0.8;
+  const DUE_YEAR_MIN = 2000;
+  const DUE_YEAR_MAX = 2100;
+  const DUE_DATE_ERROR = "截止日期无效：请按 YYYY/MM/DD 填写真实日期（年份 2000–2100，如 2026/12/31）。";
+  const DUE_DATE_RESTORED_ERROR = DUE_DATE_ERROR + "已恢复上一次有效日期。";
 
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -41,9 +45,62 @@
     const year = Number(match[1]);
     const month = Number(match[2]);
     const day = Number(match[3]);
-    if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+    if (year < DUE_YEAR_MIN || year > DUE_YEAR_MAX || month < 1 || month > 12 || day < 1 || day > 31) return false;
     const check = new Date(year, month - 1, day);
     return check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === day;
+  }
+
+  // Deadline dates are typed as YYYY/MM/DD (text + numeric input mask) while
+  // the API and dataset.lastValid keep using ISO YYYY-MM-DD internally.
+  function isoToDueDisplay(value) {
+    const text = String(value || "").trim();
+    if (!isValidDateValue(text)) return "";
+    return text.replace(/-/g, "/");
+  }
+
+  function maskDueDigits(raw) {
+    const digits = String(raw || "").replace(/\D/g, "").slice(0, 8);
+    if (digits.length <= 4) return digits;
+    if (digits.length <= 6) return digits.slice(0, 4) + "/" + digits.slice(4);
+    return digits.slice(0, 4) + "/" + digits.slice(4, 6) + "/" + digits.slice(6);
+  }
+
+  function formatDueInput(raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!text) return "";
+    // Keep a slash the user just typed so the year/month parts stay visible
+    // while they are still filling in the remaining digits.
+    const yearSep = /^(\d{4})[\/\-.]$/.exec(text);
+    if (yearSep) return yearSep[1] + "/";
+    const monthSep = /^(\d{4})[\/\-.](\d{1,2})[\/\-.]$/.exec(text);
+    if (monthSep) return monthSep[1] + "/" + monthSep[2] + "/";
+    // Pasting 2027-01-16 / 2027/01/16 (or 2027/1/5) keeps the intended parts
+    // instead of collapsing into an ambiguous digit stream.
+    const separated = /^(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})$/.exec(text);
+    if (separated) {
+      return separated[1] + "/" + separated[2] + "/" + separated[3];
+    }
+    return maskDueDigits(text);
+  }
+
+  function parseDueInput(raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!text) return { error: DUE_DATE_ERROR };
+    const match = /^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/.exec(text);
+    if (!match) return { error: DUE_DATE_ERROR };
+    const iso = match[1] + "-" + pad2(match[2]) + "-" + pad2(match[3]);
+    if (!isValidDateValue(iso)) return { error: DUE_DATE_ERROR };
+    return { iso };
+  }
+
+  function dueIsoFromDisplay(raw) {
+    const parsed = parseDueInput(raw);
+    return parsed.iso || "";
+  }
+
+  function dueFallbackIso(input) {
+    if (input && isValidDateValue(input.dataset.lastValid)) return input.dataset.lastValid;
+    return isValidDateValue(state.defaultDueDate) ? state.defaultDueDate : "";
   }
 
   function isValidTimeValue(value) {
@@ -128,6 +185,21 @@
     if (!el.error) return;
     el.error.hidden = true;
     el.error.textContent = "";
+  }
+
+  function setDueInvalidVisual(invalid) {
+    if (!el.due) return;
+    el.due.classList.toggle("is-invalid", Boolean(invalid));
+    el.due.setAttribute("aria-invalid", invalid ? "true" : "false");
+  }
+
+  function focusDueWithoutScroll() {
+    if (!el.due || typeof el.due.focus !== "function") return;
+    try {
+      el.due.focus({ preventScroll: true });
+    } catch (error) {
+      el.due.focus();
+    }
   }
 
   function updateClock() {
@@ -419,8 +491,11 @@
   function applyDueDefaults() {
     const time = state.defaultDueTime || "07:50";
     if (el.due) {
-      el.due.value = state.defaultDueDate || "";
-      el.due.dataset.lastValid = el.due.value;
+      const defaultIso = isValidDateValue(state.defaultDueDate) ? state.defaultDueDate : "";
+      el.due.value = isoToDueDisplay(defaultIso);
+      el.due.dataset.lastValid = defaultIso;
+      el.due.dataset.invalid = "";
+      setDueInvalidVisual(false);
     }
     if (el.dueTime) {
       el.dueTime.value = time;
@@ -428,8 +503,11 @@
     }
     if (el.dueTimeLabel) el.dueTimeLabel.textContent = "默认 " + time;
     if (el.dueHint) {
+      const defaultDisplay = isoToDueDisplay(state.defaultDueDate);
       el.dueHint.textContent =
-        "截止日期默认取下一个工作日，并按设置中的默认时间（" + time + "）截止；周末和法定节假日自动顺延。";
+        "截止日期按 YYYY/MM/DD 填写" +
+        (defaultDisplay ? "（默认 " + defaultDisplay + "，下一工作日）" : "（默认下一工作日）") +
+        "，并按设置中的默认时间（" + time + "）截止；周末和法定节假日自动顺延。";
     }
   }
 
@@ -451,10 +529,20 @@
       el.title.focus();
       return false;
     }
-    if (el.due && el.due.value && !isValidDateValue(el.due.value)) {
-      showError("截止日期无效：年份需为 4 位数（2000–2100），且日期需真实存在。");
-      el.due.focus();
-      return false;
+    if (el.due) {
+      const dueText = String(el.due.value || "").trim();
+      if (el.due.dataset.invalid === "1") {
+        setDueInvalidVisual(true);
+        focusDueWithoutScroll();
+        showError(DUE_DATE_RESTORED_ERROR);
+        return false;
+      }
+      if (dueText && !parseDueInput(dueText).iso) {
+        setDueInvalidVisual(true);
+        focusDueWithoutScroll();
+        showError(DUE_DATE_ERROR);
+        return false;
+      }
     }
     if (el.dueTime && el.dueTime.value && !isValidTimeValue(el.dueTime.value)) {
       showError("截止时间无效：请输入 24 小时制 HH:MM（00:00–23:59）。");
@@ -477,7 +565,14 @@
       formData.append("subject", state.subject);
       if (hasLevels(state.subject)) formData.append("level", state.level);
     }
-    formData.append("due_date", el.due.value || "");
+    const dueIso = el.due ? dueIsoFromDisplay(el.due.value) : "";
+    if (el.due) {
+      el.due.value = isoToDueDisplay(dueIso);
+      el.due.dataset.lastValid = dueIso;
+      el.due.dataset.invalid = "";
+      setDueInvalidVisual(false);
+    }
+    formData.append("due_date", dueIso);
     formData.append("due_time", el.dueTime ? el.dueTime.value || "" : "");
     state.files.forEach((entry) => formData.append("files", entry.file, entry.file.name));
 
@@ -597,37 +692,113 @@
       hideError();
       renderFileList();
     });
-    const normalizeDue = (input, kind) => {
-      if (!input) return;
-      const badInput = Boolean(input.validity && input.validity.badInput);
-      const valid = kind === "date" ? isValidDateValue(input.value) : isValidTimeValue(input.value);
-      if (badInput || (input.value && !valid)) {
-        input.value = input.dataset.lastValid || (kind === "date" ? state.defaultDueDate : state.defaultDueTime) || "";
-        showError(
-          kind === "date"
-            ? "截止日期无效：年份需为 4 位数（2000–2100），且日期需真实存在；已恢复上一次有效日期。"
-            : "截止时间无效：请输入 00:00–23:59；已恢复上一次有效时间。"
-        );
-      } else if (!input.value) {
-        input.dataset.lastValid = "";
+    if (el.due) {
+      const input = el.due;
+      const normalizeDueDate = () => {
+        // Once a date was rejected, keep the rejection sticky until the user
+        // edits the field again, so the change+blur pair (or clicking submit)
+        // cannot silently fall back to the previous valid date.
+        if (input.dataset.invalid === "1") {
+          const fallbackIso = dueFallbackIso(input);
+          input.value = isoToDueDisplay(fallbackIso);
+          input.dataset.lastValid = fallbackIso;
+          setDueInvalidVisual(true);
+          showError(DUE_DATE_RESTORED_ERROR);
+          return;
+        }
+        const parsed = parseDueInput(input.value);
+        if (!String(input.value || "").trim()) {
+          input.value = "";
+          input.dataset.lastValid = "";
+          input.dataset.invalid = "";
+          setDueInvalidVisual(false);
+          hideError();
+          return;
+        }
+        if (parsed.error || !parsed.iso) {
+          const fallbackIso = dueFallbackIso(input);
+          input.value = isoToDueDisplay(fallbackIso);
+          input.dataset.lastValid = fallbackIso;
+          input.dataset.invalid = "1";
+          setDueInvalidVisual(true);
+          showError(DUE_DATE_RESTORED_ERROR);
+          return;
+        }
+        input.value = isoToDueDisplay(parsed.iso);
+        input.dataset.lastValid = parsed.iso;
+        input.dataset.invalid = "";
+        setDueInvalidVisual(false);
         hideError();
-      } else {
-        input.dataset.lastValid = input.value;
-        hideError();
-      }
-    };
-    [el.due, el.dueTime].forEach((input, index) => {
-      if (!input) return;
-      const kind = index === 0 ? "date" : "time";
-      input.addEventListener("change", () => normalizeDue(input, kind));
-      input.addEventListener("blur", () => normalizeDue(input, kind));
+      };
       input.addEventListener("input", () => {
-        if (input.value && (kind === "date" ? isValidDateValue(input.value) : isValidTimeValue(input.value))) {
+        const formatted = formatDueInput(input.value);
+        if (formatted !== input.value) input.value = formatted;
+        const parsed = parseDueInput(input.value);
+        if (parsed.iso) {
+          // Only promote a fully typed YYYY/MM/DD value to lastValid; a
+          // partially typed date such as 2026/02/3 must not become the
+          // fallback for a later invalid 2026/02/30.
+          if (/^\d{4}\/\d{2}\/\d{2}$/.test(input.value)) {
+            input.dataset.lastValid = parsed.iso;
+          }
+          input.dataset.invalid = "";
+          setDueInvalidVisual(false);
+          hideError();
+        } else {
+          input.dataset.invalid = input.value.trim() ? "1" : "";
+        }
+      });
+      input.addEventListener("paste", (event) => {
+        const clipboard = event.clipboardData || window.clipboardData;
+        if (!clipboard) return;
+        const text = clipboard.getData("text");
+        if (text == null) return;
+        event.preventDefault();
+        input.value = formatDueInput(text);
+        const parsed = parseDueInput(input.value);
+        if (parsed.iso) {
+          input.dataset.lastValid = parsed.iso;
+          input.dataset.invalid = "";
+          setDueInvalidVisual(false);
+          hideError();
+        } else {
+          input.dataset.invalid = input.value.trim() ? "1" : "";
+        }
+      });
+      input.addEventListener("change", normalizeDueDate);
+      input.addEventListener("blur", normalizeDueDate);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          normalizeDueDate();
+        }
+      });
+    }
+    if (el.dueTime) {
+      const input = el.dueTime;
+      const normalizeDueTime = () => {
+        const badInput = Boolean(input.validity && input.validity.badInput);
+        const valid = isValidTimeValue(input.value);
+        if (badInput || (input.value && !valid)) {
+          input.value = input.dataset.lastValid || state.defaultDueTime || "";
+          showError("截止时间无效：请输入 00:00–23:59；已恢复上一次有效时间。");
+        } else if (!input.value) {
+          input.dataset.lastValid = "";
+          hideError();
+        } else {
+          input.dataset.lastValid = input.value;
+          hideError();
+        }
+      };
+      input.addEventListener("change", normalizeDueTime);
+      input.addEventListener("blur", normalizeDueTime);
+      input.addEventListener("input", () => {
+        if (input.value && isValidTimeValue(input.value)) {
           input.dataset.lastValid = input.value;
           hideError();
         }
       });
-    });
+    }
     el.form.addEventListener("submit", submitForm);
     el.form.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;

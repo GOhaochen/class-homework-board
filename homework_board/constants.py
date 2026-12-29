@@ -6,7 +6,7 @@ from __future__ import annotations
 
 APP_NAME = "班级作业板"
 APP_ID = "ClassHomeworkBoard"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 AUTHOR = "BD1BWG"
 LICENSE_NAME = "GPL-3.0-or-later"
 DESCRIPTION = "面向教室电子白板的作业发布、查看与留存工具"

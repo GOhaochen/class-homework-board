@@ -37,11 +37,13 @@ from .weather import WeatherService
 from .config import (
     DUE_TIME_RE,
     SettingsStore,
+    sanitize_classic_sidebar_hidden,
     sanitize_export_dir,
     sanitize_note_height_tier,
     sanitize_parent_sync_hourly_full,
     sanitize_parent_sync_token,
     sanitize_due_time,
+    validate_classic_sidebar_hidden,
     validate_export_dir,
     validate_note_height_tier,
     validate_parent_sync_url,
@@ -99,6 +101,347 @@ STRICT_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 LOOSE_TIME_RE = re.compile(r"^([0-9]{1,2}):([0-9]{2})$")
 DATE_YEAR_MIN = 2000
 DATE_YEAR_MAX = 2100
+
+# ---------------------------------------------------------------------------
+# Changelog (About → 更新日志)
+# ---------------------------------------------------------------------------
+#: Application-root CHANGELOG.md (present in the source tree and release root).
+CHANGELOG_PATH = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+#: At most this many newest versions are returned by ``/api/changelog``.
+CHANGELOG_MAX_VERSIONS = 10
+
+_CHANGELOG_VERSION_RE = re.compile(
+    r"^##\s+[vV]?(?P<version>\d+(?:\.\d+)+)"
+    r"\s*(?:[—–\-]+\s*)?(?P<date>\d{4}-\d{2}-\d{2})?(?P<tail>.*)$"
+)
+_CHANGELOG_HEADING_RE = re.compile(r"^#{3,6}\s+(?P<text>.+?)\s*#*\s*$")
+_CHANGELOG_BULLET_RE = re.compile(r"^(?P<indent>\s*)[-*+]\s+(?P<text>.*)$")
+_MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MARKDOWN_AUTOLINK_RE = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
+_MARKDOWN_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+_MARKDOWN_UNDERSCORE_RE = re.compile(r"__(.+?)__")
+_MARKDOWN_CODE_RE = re.compile(r"`([^`]+)`")
+_MARKDOWN_ESCAPE_RE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!>])")
+_CHANGELOG_HR_RE = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
+
+
+def _strip_markdown(text: Any) -> str:
+    """Turn simple Markdown into readable plain text for the changelog UI.
+
+    Bold markers and backticks are removed while their content is kept, links
+    become their label text and ``<https://…>`` autolinks lose the angle
+    brackets.  Non-link angle brackets (for example ``<title>``) are kept as
+    plain text; the frontend escapes everything before rendering.
+    """
+    value = str(text or "")
+    # Protect inline code first so identifiers such as ``__init__`` or
+    # ``*.pyc`` inside backticks are never mistaken for emphasis syntax.
+    code_spans: list[str] = []
+
+    def protect_code(match: re.Match[str]) -> str:
+        code_spans.append(match.group(1))
+        return f"\x00{len(code_spans) - 1}\x00"
+
+    value = _MARKDOWN_CODE_RE.sub(protect_code, value)
+    value = _MARKDOWN_IMAGE_RE.sub(r"\1", value)
+    value = _MARKDOWN_LINK_RE.sub(r"\1", value)
+    value = _MARKDOWN_AUTOLINK_RE.sub(r"\1", value)
+    value = _MARKDOWN_BOLD_RE.sub(r"\1", value)
+    value = _MARKDOWN_UNDERSCORE_RE.sub(r"\1", value)
+    value = value.replace("`", "")
+    value = _MARKDOWN_ESCAPE_RE.sub(r"\1", value)
+    value = value.replace("\u00a0", " ")
+    value = re.sub(r"[ \t]+", " ", value)
+    value = re.sub(
+        r"\x00(\d+)\x00", lambda match: code_spans[int(match.group(1))], value
+    )
+    return value.strip()
+
+
+def _changelog_quote_paragraphs(quote_lines: Iterable[str]) -> list[str]:
+    """Join consecutive ``>`` lines into Markdown-stripped paragraphs."""
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for raw_line in quote_lines:
+        line = raw_line.strip()
+        value = line[1:].strip() if line.startswith(">") else line
+        if value:
+            current.append(value)
+        elif current:
+            paragraph = _strip_markdown(" ".join(current))
+            if paragraph:
+                paragraphs.append(paragraph)
+            current = []
+    if current:
+        paragraph = _strip_markdown(" ".join(current))
+        if paragraph:
+            paragraphs.append(paragraph)
+    return paragraphs
+
+
+def _split_changelog_versions(text: str) -> list[tuple[str, str, list[str]]]:
+    """Split Markdown into ``(version, date, body_lines)`` blocks, file order."""
+    blocks: list[tuple[str, str, list[str]]] = []
+    current: tuple[str, str, list[str]] | None = None
+    for raw_line in text.splitlines():
+        heading = _CHANGELOG_VERSION_RE.match(raw_line.strip())
+        if heading is not None:
+            current = (
+                heading.group("version"),
+                heading.group("date") or "",
+                [],
+            )
+            blocks.append(current)
+            continue
+        if raw_line.startswith("## "):
+            # Any other H2 heading ends the current version block.
+            current = None
+            continue
+        if current is not None:
+            current[2].append(raw_line)
+    return blocks
+
+
+def _split_table_row(line: str) -> list[str]:
+    value = line.strip()
+    if value.startswith("|"):
+        value = value[1:]
+    if value.endswith("|"):
+        value = value[:-1]
+    return [cell.strip() for cell in value.split("|")]
+
+
+def _is_table_separator(cells: list[str]) -> bool:
+    if not cells:
+        return False
+    return all(
+        bool(re.fullmatch(r":?-{2,}:?", cell.replace(" ", ""))) for cell in cells
+    )
+
+
+def _parse_changelog_block(
+    version: str, date_text: str, lines: list[str]
+) -> dict[str, Any]:
+    summary_paragraphs: list[str] = []
+    sections: list[dict[str, Any]] = []
+    current_section: dict[str, Any] | None = None
+    current_item: list[str] | None = None
+    saw_content = False
+
+    def ensure_section() -> dict[str, Any]:
+        nonlocal current_section
+        if current_section is None:
+            current_section = {"heading": "更新内容", "items": []}
+            sections.append(current_section)
+        return current_section
+
+    def flush_item() -> None:
+        nonlocal current_item
+        if current_item is None:
+            return
+        parts = [part.strip() for part in current_item if part.strip()]
+        current_item = None
+        item_text = _strip_markdown(" ".join(parts))
+        if item_text:
+            ensure_section()["items"].append(item_text)
+
+    def add_paragraph(paragraph: str) -> None:
+        nonlocal saw_content
+        if not paragraph:
+            return
+        if not saw_content and not summary_paragraphs and current_section is None:
+            summary_paragraphs.append(paragraph)
+        else:
+            ensure_section()["items"].append(paragraph)
+        saw_content = True
+
+    index = 0
+    total = len(lines)
+    while index < total:
+        raw_line = lines[index]
+        line = raw_line.strip()
+        if not line:
+            flush_item()
+            index += 1
+            continue
+        if _CHANGELOG_HR_RE.match(line):
+            # Horizontal rule: purely visual, never a changelog item.
+            flush_item()
+            index += 1
+            continue
+
+        if line.startswith("|"):
+            # Markdown table: convert each data row into one readable item.
+            flush_item()
+            rows: list[list[str]] = []
+            while index < total and lines[index].strip().startswith("|"):
+                cells = _split_table_row(lines[index])
+                if cells:
+                    rows.append(cells)
+                index += 1
+            header: list[str] = []
+            data_rows: list[list[str]] = []
+            for row in rows:
+                if _is_table_separator(row):
+                    continue
+                if not header:
+                    header = row
+                else:
+                    data_rows.append(row)
+            for row in data_rows:
+                values = [_strip_markdown(cell) for cell in row]
+                if not any(values):
+                    continue
+                if header and len(header) == len(row):
+                    keys = [_strip_markdown(cell) for cell in header]
+                    parts = [
+                        f"{key}：{value}" if key else value
+                        for key, value in zip(keys, values)
+                        if key or value
+                    ]
+                    item_text = "；".join(part for part in parts if part)
+                else:
+                    item_text = "；".join(value for value in values if value)
+                if item_text:
+                    ensure_section()["items"].append(item_text)
+            saw_content = True
+            continue
+
+        heading_match = _CHANGELOG_HEADING_RE.match(line)
+        if heading_match is not None:
+            flush_item()
+            heading_text = _strip_markdown(heading_match.group("text"))
+            current_section = {"heading": heading_text or "其他", "items": []}
+            sections.append(current_section)
+            saw_content = True
+            index += 1
+            continue
+
+        bullet_match = _CHANGELOG_BULLET_RE.match(raw_line)
+        if bullet_match is not None:
+            flush_item()
+            current_item = [bullet_match.group("text")]
+            saw_content = True
+            index += 1
+            continue
+
+        if line.startswith(">"):
+            flush_item()
+            quote_lines: list[str] = []
+            while index < total and lines[index].strip().startswith(">"):
+                quote_lines.append(lines[index])
+                index += 1
+            paragraphs = _changelog_quote_paragraphs(quote_lines)
+            if paragraphs:
+                if (
+                    not saw_content
+                    and not summary_paragraphs
+                    and current_section is None
+                ):
+                    summary_paragraphs.extend(paragraphs)
+                else:
+                    section = ensure_section()
+                    section["items"].extend(paragraphs)
+                saw_content = True
+            continue
+
+        if current_item is not None:
+            # Continuation line of the previous bullet (merged with a space).
+            current_item.append(line)
+            index += 1
+            continue
+
+        # Plain paragraph: gather consecutive plain lines before deciding
+        # whether it is the version summary or a section item.
+        paragraph_parts = [line]
+        index += 1
+        while index < total:
+            next_line = lines[index].strip()
+            if (
+                not next_line
+                or next_line.startswith(("#", ">", "|"))
+                or _CHANGELOG_BULLET_RE.match(lines[index]) is not None
+            ):
+                break
+            paragraph_parts.append(next_line)
+            index += 1
+        add_paragraph(_strip_markdown(" ".join(paragraph_parts)))
+
+    flush_item()
+    return {
+        "version": version,
+        "date": date_text,
+        "summary": "\n".join(part for part in summary_paragraphs if part),
+        "sections": [
+            {"heading": section["heading"], "items": section["items"]}
+            for section in sections
+            if section["heading"] or section["items"]
+        ],
+    }
+
+
+def _changelog_sort_key(entry: dict[str, Any]) -> tuple[tuple[int, ...], str]:
+    parts: list[int] = []
+    for piece in str(entry.get("version") or "").split("."):
+        try:
+            parts.append(int(piece))
+        except ValueError:
+            parts.append(0)
+    return (tuple(parts), str(entry.get("date") or ""))
+
+
+def parse_changelog_markdown(
+    text: str, *, limit: int = CHANGELOG_MAX_VERSIONS
+) -> list[dict[str, Any]]:
+    """Parse ``CHANGELOG.md`` into the ``/api/changelog`` version list.
+
+    Supports the project's Markdown format::
+
+        ## 1.4.0 — 2026-12-29
+
+        > Optional summary (may span multiple ``>`` paragraphs)
+
+        ### Section heading
+
+        - Bullet item (continuation lines are merged)
+
+    Output entries are ``{version, date, summary, sections:[{heading, items}]}``
+    sorted newest first and capped at *limit*.  Malformed input degrades
+    gracefully (unknown headings are ignored, empty input yields ``[]``).
+    """
+    if not isinstance(text, str) or not text.strip():
+        return []
+    try:
+        max_versions = int(limit)
+    except (TypeError, ValueError):
+        max_versions = CHANGELOG_MAX_VERSIONS
+    if max_versions <= 0:
+        return []
+    try:
+        versions = [
+            _parse_changelog_block(version, date_text, lines)
+            for version, date_text, lines in _split_changelog_versions(text)
+        ]
+    except Exception:  # pragma: no cover - parser is defensive
+        logger.debug("解析更新日志失败", exc_info=True)
+        return []
+    versions = [entry for entry in versions if entry["version"]]
+    versions.sort(key=_changelog_sort_key, reverse=True)
+    return versions[:max_versions]
+
+
+def load_changelog(
+    path: Path | None = None, *, limit: int = CHANGELOG_MAX_VERSIONS
+) -> list[dict[str, Any]]:
+    """Read and parse ``CHANGELOG.md``; missing/broken files yield ``[]``."""
+    target = Path(path) if path is not None else CHANGELOG_PATH
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        logger.debug("读取更新日志失败：%s", target, exc_info=True)
+        return []
+    return parse_changelog_markdown(text, limit=limit)
 
 
 class ApiError(Exception):
@@ -560,6 +903,10 @@ def create_app(
             "lan_ip": settings.get("lan_ip", ""),
             "on_top": bool(settings.get("on_top", False)),
             "window_mode": settings.get("window_mode", "desktop"),
+            # Large-screen mode: hide the left sidebar, persisted per install.
+            "classic_sidebar_hidden": sanitize_classic_sidebar_hidden(
+                settings.get("classic_sidebar_hidden", False)
+            ),
             "onboarding_seen": bool(settings.get("onboarding_seen", False)),
             "default_due_time": sanitize_due_time(
                 settings.get("default_due_time"), DEFAULT_DUE_TIME
@@ -936,8 +1283,20 @@ def create_app(
             payload = weather_service.get(city, force=force)
         except Exception:
             logger.exception("读取天气失败")
-            payload = {"available": False, "reason": "天气暂时不可用。"}
+            payload = {
+                "available": False,
+                "reason": "天气暂时不可用。",
+                "forecast": [],
+            }
         response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
+    # -- changelog (About → 更新日志) --------------------------------------
+    @app.get("/api/changelog")
+    @local_only
+    def api_changelog():
+        response = jsonify({"ok": True, "versions": load_changelog()})
         response.headers["Cache-Control"] = "no-store, max-age=0"
         return response
 
@@ -1395,7 +1754,7 @@ def create_app(
         if "window_mode" in payload:
             mode = payload["window_mode"]
             if mode not in {"desktop", "classic"}:
-                raise ApiError("显示方式只能是桌面便签或普通窗口。")
+                raise ApiError("显示方式只能是大屏模式或桌面便签。")
             updates["window_mode"] = mode
         if "autostart" in payload:
             enabled = _bool(payload["autostart"], "开机自启")
@@ -1408,6 +1767,13 @@ def create_app(
             updates["onboarding_seen"] = _strict_bool(
                 payload["onboarding_seen"], "新手引导状态"
             )
+        if "classic_sidebar_hidden" in payload:
+            try:
+                updates["classic_sidebar_hidden"] = validate_classic_sidebar_hidden(
+                    payload["classic_sidebar_hidden"]
+                )
+            except ValueError as exc:
+                raise ApiError(str(exc)) from exc
         if "export_dir" in payload:
             try:
                 updates["export_dir"] = validate_export_dir(payload["export_dir"])

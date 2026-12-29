@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -68,6 +69,54 @@ def wait_until(predicate, timeout: float = 15.0, interval: float = 0.1):
             return value
         time.sleep(interval)
     raise AssertionError("等待条件超时")
+
+
+def weather_mock_payload() -> dict:
+    """Deterministic 3-day forecast for the 今日天时 / 未来天气 checks."""
+    weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+    today = date.today()
+    forecast = []
+    for index, (condition, category, high, low, precip) in enumerate(
+        [
+            ("晴", "sun", 9.4, -1.2, 10),
+            ("小雨", "rain", 7.3, 0.0, 80),
+            ("阴", "cloud", 5.0, -3.6, 42),
+        ]
+    ):
+        day = today + timedelta(days=index)
+        forecast.append(
+            {
+                "date": day.isoformat(),
+                "weekday": weekdays[day.weekday()],
+                "condition": condition,
+                "category": category,
+                "high": high,
+                "low": low,
+                "precipitation_probability": precip,
+            }
+        )
+    return {
+        "available": True,
+        "city": "北京",
+        "temperature": 7.2,
+        "high": 9.4,
+        "low": -1.2,
+        "condition": "多云",
+        "category": "cloud",
+        "forecast": forecast,
+        "updated_at": "2026-12-29T21:00:00+08:00",
+        "stale": False,
+        "provider": "open-meteo",
+    }
+
+
+def install_weather_mock(context) -> None:
+    payload = json.dumps(weather_mock_payload(), ensure_ascii=False)
+
+    def handler(route) -> None:
+        route.fulfill(status=200, content_type="application/json", body=payload)
+
+    context.route("**/api/weather*", handler)
 
 
 class ParentPushMock:
@@ -217,9 +266,19 @@ def main() -> int:
             wait_for_health(port)
             base = f"http://127.0.0.1:{port}"
             board_meta = fetch_json(base + "/api/board")
-            assert board_meta["app"]["version"] == "1.4.0"
+            assert board_meta["app"]["version"] == "1.5.0"
             assert board_meta["default_due_time"] == "07:50"
             assert board_meta["settings"]["default_due_time"] == "07:50"
+            # Give the board a class name so the classic topbar swap can be
+            # verified (class name as h1, “班级作业板” as subtitle).
+            set_class = urllib.request.Request(
+                base + "/api/settings",
+                data=json.dumps({"class_name": "高二（3）班"}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Homework-Board": "1"},
+                method="PUT",
+            )
+            with urllib.request.urlopen(set_class, timeout=10) as response:
+                response.read()
             past_day = (date.today() - timedelta(days=2)).isoformat()
             future_day = (date.today() + timedelta(days=3)).isoformat()
             with sync_playwright() as playwright:
@@ -229,6 +288,7 @@ def main() -> int:
                     reduced_motion="reduce",
                     permissions=["clipboard-read", "clipboard-write"],
                 )
+                install_weather_mock(desktop)
                 page = desktop.new_page()
                 page.set_default_timeout(15000)
                 errors: list[str] = []
@@ -278,6 +338,14 @@ def main() -> int:
                 page.wait_for_timeout(600)
                 assert not page.locator("#guideDialog").evaluate("el => el.open")
 
+                # v1.5.0: classic (“大屏模式”) topbar shows the class name as
+                # the main title and “班级作业板” as subtitle; the old “天时”
+                # buttons are gone and the clock itself is clickable.
+                assert page.locator("#brandTitle").inner_text() == "高二（3）班"
+                assert page.locator("#brandSub").inner_text() == "班级作业板"
+                assert page.locator("#clockAlmanacBtn").count() == 0
+                assert page.locator("#clockBox").get_attribute("role") == "button"
+                assert "点击卡片查看今日天时" in page.locator(".clock-hint").inner_text()
                 assert page.locator(".nav-item").count() == 10
                 assert page.locator(".empty-state").is_visible()
                 assert page.locator("#emptyGuideBtn").is_visible()
@@ -290,6 +358,37 @@ def main() -> int:
 
                 # 1) Add an all-subject homework with an image attachment.
                 page.locator("#addAssignmentBtn").click()
+                page.wait_for_function("document.querySelector('#assignmentDialog')?.open === true")
+                page.wait_for_timeout(280)
+                # v1.5.0: a new assignment starts from presets (focus + first
+                # section), not from a pre-selected subject; the level picker
+                # sits directly below the subject picker.
+                assert page.locator("#assignmentSubjects .is-active").count() == 0
+                assert page.evaluate(
+                    "() => Boolean(document.activeElement && document.activeElement.closest('#assignmentPresets'))"
+                ), "新建作业应默认聚焦预设区"
+                page.locator("#assignmentSubjects [data-subject-pick='math']").click()
+                page.wait_for_timeout(150)
+                assert page.locator("#assignmentLevelField").is_visible()
+                order = page.evaluate(
+                    """() => {
+                        const panel = document.querySelector("#assignmentPresetPanel");
+                        const scope = document.querySelector("#assignmentScope");
+                        const subject = document.querySelector("#assignmentSubjectField");
+                        const level = document.querySelector("#assignmentLevelField");
+                        const before = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+                        return {
+                            presetBeforeScope: before(panel, scope),
+                            scopeBeforeSubject: before(scope, subject),
+                            subjectBeforeLevel: before(subject, level),
+                            subjectTop: subject.getBoundingClientRect().top,
+                            subjectBottom: subject.getBoundingClientRect().bottom,
+                            levelTop: level.getBoundingClientRect().top,
+                        };
+                    }"""
+                )
+                assert order["presetBeforeScope"] and order["scopeBeforeSubject"] and order["subjectBeforeLevel"], order
+                assert order["levelTop"] >= order["subjectBottom"] - 1, order
                 # A 全科通用 preset must be usable for any subject and must not
                 # switch the publish scope; only the scope control does that.
                 page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").first.click()
@@ -382,6 +481,8 @@ def main() -> int:
                 assert "08:30" in page.locator("#defaultDueTimeHint").inner_text()
                 page.locator('[data-settings-tab="network"]').click()
                 assert page.locator("#exportImageBtn").is_visible()
+                assert "未截止" in page.locator("#exportImageBtn").inner_text()
+                assert "已截止" in page.locator("#exportImageBtn").get_attribute("title")
                 # Export directory: browser mode can type a path; saving it
                 # makes "导出作业图片" write directly to that folder.
                 assert page.locator("#exportChooseFolderBtn").is_disabled()
@@ -394,7 +495,7 @@ def main() -> int:
                 )
                 page.locator("#exportImageBtn").click()
                 page.wait_for_function(
-                    "document.querySelector('#toastStack')?.textContent.includes('已导出到')",
+                    "document.querySelector('#toastStack')?.textContent.includes('已导出未截止作业到')",
                     timeout=25000,
                 )
                 exported_files = sorted(export_dir.glob("*.png"))
@@ -411,7 +512,19 @@ def main() -> int:
                     "document.querySelector('#defaultDueTimeHint').textContent.includes('07:50')"
                 )
                 page.locator('[data-settings-tab="about"]').click()
-                assert page.locator("#aboutVersionInline").inner_text() == "1.4.0"
+                assert page.locator("#aboutVersionInline").inner_text() == "1.5.0"
+                # v1.5.0: 关于 → 更新日志 reads the bundled CHANGELOG.md.
+                page.locator("#aboutChangelogBtn").click()
+                page.wait_for_function("document.querySelector('#changelogDialog')?.open === true")
+                page.wait_for_function(
+                    "document.querySelector('#changelogBody')?.textContent.includes('1.5.0')",
+                    timeout=15000,
+                )
+                changelog_text = page.locator("#changelogBody").inner_text()
+                assert "1.5.0" in changelog_text and "1.4.0" in changelog_text
+                assert "更新日志" in page.locator("#changelogDialog").inner_text()
+                page.locator("#changelogDialog [data-close-dialog]").first.click()
+                page.wait_for_function("!document.querySelector('#changelogDialog')?.open")
                 page.locator("#settingsDialog [data-close-dialog]").first.click()
                 assert page.locator(".brand-version").count() == 0
                 assert page.locator("#historyBtn").is_visible()
@@ -435,15 +548,30 @@ def main() -> int:
                 phone_page.set_default_timeout(15000)
                 phone_page.on("pageerror", lambda exc: errors.append(str(exc)))
                 phone_page.goto(base + "/upload", wait_until="networkidle")
+                # v1.5.0: upload due date is text YYYY/MM/DD (not native date).
+                upload_due = phone_page.locator("#uploadDue")
+                assert upload_due.get_attribute("type") == "text"
+                assert upload_due.get_attribute("placeholder") == "YYYY/MM/DD"
+                phone_due = date.today() + timedelta(days=10)
+                phone_due_display = phone_due.strftime("%Y/%m/%d")
+                upload_due.fill(phone_due_display)
+                upload_due.blur()
+                phone_page.wait_for_timeout(200)
                 phone_page.locator("#uploadPresets .preset-chip").filter(has_text="背诵单词").click()
                 phone_page.locator("#uploadContent").fill("Unit 3 单词表")
                 phone_page.locator("#uploadSubmit").click()
                 phone_page.locator("#uploadSuccess").wait_for(state="visible")
                 assert "背诵单词" in phone_page.locator("#uploadSuccessSummary").inner_text()
 
-                # The board polls and should show the phone submission.
+                # The board polls and should show the phone submission; the
+                # typed YYYY/MM/DD date is stored as ISO YYYY-MM-DD.
                 page.locator(".assignment-card").filter(has_text="背诵单词").first.wait_for()
                 assert page.locator(".assignment-card").count() >= 3
+                upload_assignments = [
+                    item for item in fetch_json(base + "/api/board")["assignments"]
+                    if item.get("title") == "背诵单词" and item.get("content") == "Unit 3 单词表"
+                ]
+                assert upload_assignments and upload_assignments[-1]["due_date"] == phone_due.isoformat()
 
                 # 6b) Ensure the note density check has at least 8 *active*
                 # assignments, including a long title that must auto-shrink
@@ -457,11 +585,17 @@ def main() -> int:
                     "密度测试 4",
                     "密度测试 5",
                 ]
+                long_content = (
+                    "长内容完整显示验证："
+                    + "请逐条完成下列任务并写清过程与依据，不得省略步骤；"
+                    * 9
+                    + "全部完成后交课代表检查。"
+                )
                 for title in seed_titles:
                     seed = json.dumps({
                         "title": title,
                         "scope": "all",
-                        "content": "用于验证便签一次完整显示 8 张卡片。",
+                        "content": long_content if title == "密度测试 5" else "用于验证便签一次完整显示 8 张卡片。",
                         "due_date": future_day,
                         "due_time": "07:50",
                     }).encode("utf-8")
@@ -600,6 +734,11 @@ def main() -> int:
                 assert "作业" in meta_text and "图片" in meta_text
                 assert page.locator("#parentSyncStatusTime").text_content().startswith("最后同步：")
                 assert "从未同步" not in page.locator("#parentSyncStatusTime").text_content()
+                # v1.5.0: relative sync time (刚刚 / N 秒前 / N 分钟前 …)
+                # instead of an absolute timestamp; exact time stays in title.
+                rel_time = page.locator("#parentSyncStatusTime").text_content().strip()
+                assert re.match(r"^最后同步：(刚刚|\d+ 秒前|\d+ 分钟前)$", rel_time), rel_time
+                assert page.locator("#parentSyncStatusTime").get_attribute("title"), "应保留精确同步时间提示"
                 # Server responses never include the token.
                 status = fetch_json(base + "/api/parent-sync/status")
                 assert status["enabled"] is True and status["token_configured"] is True
@@ -738,6 +877,7 @@ def main() -> int:
                 # keeps the width, stacks the full-width date + countdown bars,
                 # and auto-fits the note height inside the selected tier.
                 note = browser.new_context(viewport={"width": 620, "height": 656}, reduced_motion="reduce")
+                install_weather_mock(note)
                 note_page = note.new_page()
                 note_page.set_default_timeout(15000)
                 note_page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -769,46 +909,118 @@ def main() -> int:
                 card_texts = note_cards.all_inner_texts()
                 assert not any("历史归档" in text for text in card_texts), "已截止作业不应出现在便签"
                 assert not any("已截止" in text for text in card_texts)
-                # Column heights are balanced by measured card height.
-                columns = note_page.evaluate(
-                    """() => [...document.querySelectorAll(".desktop-column")]
-                        .map((node) => node.getBoundingClientRect().height)"""
-                )
-                assert len(columns) == 2
-                assert abs(columns[0] - columns[1]) <= 48, f"两列高度差过大：{columns}"
-                full_cards = note_page.evaluate(
+                # v1.5.0: each assignment card auto-selects a height tier
+                # (medium=2U / large=3U / xlarge=4U, U = date-bar height) and
+                # grows beyond 4U when needed to keep content complete.  The
+                # two columns are balanced by real card heights (an odd card
+                # count may leave one tier of difference).
+                card_metrics = note_page.evaluate(
                     """() => {
-                        const main = document.querySelector("#contentMain").getBoundingClientRect();
-                        return [...document.querySelectorAll(".assignment-card")].filter((card) => {
-                            const rect = card.getBoundingClientRect();
-                            return rect.top >= main.top - 1 && rect.bottom <= main.bottom + 1;
-                        }).length;
-                    }"""
-                )
-                # Two full-width top bars consume one extra row compared with
-                # v1.3.0, so 8 active cards may need a small scroll at 4K300;
-                # at least 6 must be fully visible without scrolling.
-                assert full_cards >= 6, f"便签只完整显示 {full_cards} 张卡片"
-                title_fit = note_page.evaluate(
-                    """() => {
-                        const node = [...document.querySelectorAll(".card-title")]
-                            .find((item) => item.textContent.includes("寒假阅读清单"));
-                        if (!node) return null;
-                        const style = getComputedStyle(node);
+                        const unit = document.querySelector("#desktopClock").getBoundingClientRect().height;
+                        const cards = [...document.querySelectorAll(".assignment-card")];
+                        const columns = [...document.querySelectorAll(".desktop-column")]
+                            .map((node) => node.getBoundingClientRect().height);
                         return {
-                            scrollWidth: node.scrollWidth,
-                            clientWidth: node.clientWidth,
-                            fontSize: parseFloat(style.fontSize),
-                            textOverflow: style.textOverflow,
-                            wrapped: node.classList.contains("is-title-wrapped"),
+                            unit,
+                            columns,
+                            heights: cards.map((card) => card.getBoundingClientRect().height),
                         };
                     }"""
                 )
+                assert len(card_metrics["columns"]) == 2
+                unit = card_metrics["unit"]
+                assert abs(unit - 59.1875) <= 1.5, unit
+                max_card = max(card_metrics["heights"])
+                # Greedy two-column balancing must stay within one tallest card.
+                assert abs(card_metrics["columns"][0] - card_metrics["columns"][1]) <= max_card + 4, card_metrics
+                for height in card_metrics["heights"]:
+                    assert height >= 2 * unit - 2, f"作业卡不应低于中档 2U：{height}"
+                    snapped = min((2, 3, 4), key=lambda k: abs(height - k * unit))
+                    assert abs(height - snapped * unit) <= 2.5 or height > 4 * unit - 2, (
+                        f"作业卡高度应为 U 的整数倍（2U/3U/4U）或超过 4U 自然增高：{height} U={unit}"
+                    )
+                assert any(
+                    abs(height - 2 * unit) <= 2.5
+                    for height in card_metrics["heights"]
+                ), card_metrics["heights"]
+                assert any(
+                    abs(height - 3 * unit) <= 2.5 or abs(height - 4 * unit) <= 2.5
+                    for height in card_metrics["heights"]
+                ), card_metrics["heights"]
+                note_fit = note_page.evaluate(
+                    """() => {
+                        const page = document.querySelector(".desktop-page");
+                        const content = document.querySelector("#contentMain");
+                        const style = getComputedStyle(page);
+                        const main = content.getBoundingClientRect();
+                        const cards = [...document.querySelectorAll(".assignment-card")];
+                        return {
+                            noteH: parseFloat(style.getPropertyValue("--note-height")),
+                            noteB: parseFloat(style.getPropertyValue("--note-bottom")),
+                            gridScroll: content.scrollHeight,
+                            gridClient: content.clientHeight,
+                            fullCards: cards.filter((card) => {
+                                const rect = card.getBoundingClientRect();
+                                return rect.top >= main.top - 1 && rect.bottom <= main.bottom + 1;
+                            }).length,
+                        };
+                    }"""
+                )
+                # The window height is auto-fitted and capped by the work area;
+                # the taller cards require scrolling and at least one card is
+                # fully visible without scrolling.
+                assert note_fit["noteH"] <= 632.5, note_fit
+                assert note_fit["noteB"] <= 656, note_fit
+                assert note_fit["fullCards"] >= 1, note_fit
+                assert note_fit["gridScroll"] > note_fit["gridClient"] + 20, note_fit
+                # Titles and bodies are shown in full (no ellipsis/clamp).
+                title_fit = note_page.evaluate(
+                    """() => {
+                        const cards = [...document.querySelectorAll(".assignment-card")];
+                        const card = cards.find((item) => item.textContent.includes("寒假阅读清单"));
+                        if (!card) return null;
+                        const title = card.querySelector(".card-title");
+                        const body = card.querySelector(".card-content");
+                        const read = (node) => {
+                            if (!node) return null;
+                            const style = getComputedStyle(node);
+                            return {
+                                scrollWidth: node.scrollWidth,
+                                clientWidth: node.clientWidth,
+                                scrollHeight: node.scrollHeight,
+                                clientHeight: node.clientHeight,
+                                textOverflow: style.textOverflow,
+                                lineClamp: style.webkitLineClamp,
+                            };
+                        };
+                        return {title: read(title), body: read(body), text: card.innerText};
+                    }"""
+                )
                 assert title_fit, "没有找到长标题卡片"
-                assert title_fit["scrollWidth"] <= title_fit["clientWidth"] + 1
-                assert title_fit["fontSize"] < 16
-                assert title_fit["textOverflow"] != "ellipsis"
-                assert not title_fit["wrapped"]
+                assert title_fit["title"]["scrollWidth"] <= title_fit["title"]["clientWidth"] + 1
+                assert title_fit["title"]["scrollHeight"] <= title_fit["title"]["clientHeight"] + 1
+                assert title_fit["title"]["textOverflow"] != "ellipsis"
+                assert title_fit["title"]["lineClamp"] in ("none", "0", "unset", "")
+                assert "用于验证便签一次完整显示" in title_fit["text"]
+                assert title_fit["body"]["scrollHeight"] <= title_fit["body"]["clientHeight"] + 1
+                long_fit = note_page.evaluate(
+                    """() => {
+                        const card = [...document.querySelectorAll(".assignment-card")]
+                            .find((item) => item.textContent.includes("长内容完整显示验证"));
+                        if (!card) return null;
+                        const body = card.querySelector(".card-content");
+                        return {
+                            height: card.getBoundingClientRect().height,
+                            bodyScroll: body.scrollHeight,
+                            bodyClient: body.clientHeight,
+                            text: card.innerText,
+                        };
+                    }"""
+                )
+                assert long_fit, "没有找到长正文卡片"
+                assert long_fit["height"] > 4 * unit - 2, f"长正文卡片应超过 4U 完整显示：{long_fit}"
+                assert long_fit["bodyScroll"] <= long_fit["bodyClient"] + 1
+                assert "全部完成后交课代表检查" in long_fit["text"]
                 top_boxes = note_page.evaluate(
                     """() => {
                         const rect = (node) => {
@@ -886,6 +1098,12 @@ def main() -> int:
                 locked_card = note_page.locator(".assignment-card.is-locked").first
                 assert locked_card.get_attribute("data-locked") == "1"
                 assert locked_card.locator(".tag-locked").count() == 1
+                # v1.5.0: the locked tag is an icon, not the “已锁定” text.
+                locked_tag = locked_card.locator(".tag-locked").first
+                assert locked_tag.locator("svg").count() == 1
+                assert locked_tag.inner_text().strip() == ""
+                assert locked_tag.get_attribute("aria-label") == "已锁定"
+                assert "已锁定" not in locked_card.inner_text()
                 locked_card.locator(".card-title").click()
                 note_page.wait_for_function("document.querySelector('#assignmentDialog')?.open === true")
                 assert note_page.locator("#assignmentLockBtnText").inner_text() == "解锁"
@@ -904,97 +1122,82 @@ def main() -> int:
                 note_page.wait_for_timeout(250)
                 assert note_page.locator(".assignment-card.is-locked").count() == 0
 
-                # 8b) Height tiers: the width stays 620 while the note height
-                # follows the selected tier (5/10/15/20 small units; 1 unit =
-                # the date/countdown bar height) and auto-fits content.  At
-                # 4K300 the work area caps the tall tiers at the full note
-                # height (656 - 16 top - 8 bottom = 632), so 大/超大 truncate
-                # to 632 while 中 stays 592.  The top edge stays fixed and the
-                # dock + QR follow the note's bottom edge.
+                # 8b) v1.5.0 removed the window-height tier selector: the
+                # window auto-fits its content, while each assignment card
+                # picks its own tier (verified above).  The date/time card is
+                # clickable and the old “天时” buttons are gone.
                 note_page.locator("#desktopSettingsBtn").click()
                 note_page.wait_for_function("document.querySelector('#settingsDialog')?.open === true")
                 note_page.locator('[data-settings-tab="display"]').click()
-                note_page.locator("#noteHeightControl").wait_for(state="visible")
-
-                def note_layout() -> dict:
-                    return note_page.evaluate(
-                        """() => {
-                            const page = document.querySelector(".desktop-page");
-                            const style = getComputedStyle(page);
-                            const box = (sel) => {
-                                const r = document.querySelector(sel).getBoundingClientRect();
-                                return {x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right, top: r.top};
-                            };
-                            return {
-                                tier: page.dataset.noteTier || document.body.dataset.noteTier || "",
-                                noteH: parseFloat(style.getPropertyValue("--note-height")),
-                                noteB: parseFloat(style.getPropertyValue("--note-bottom")),
-                                clock: box("#desktopClock"),
-                                countdown: box("#countdownStrip"),
-                                grid: box("#assignmentGrid"),
-                                dock: box("#desktopDock"),
-                                qr: box("#desktopQrCard"),
-                                readout: document.querySelector("#noteHeightReadout")?.textContent || "",
-                            };
-                        }"""
-                    )
-
-                template_layout = note_layout()
-                unit = template_layout["clock"]["h"]
-                template_width = template_layout["clock"]["w"]
-                assert abs(unit - 59.1875) <= 1
-                tier_heights: dict[str, float] = {}
-                for tier in ("small", "medium", "large", "xlarge"):
-                    note_page.locator(f'[data-note-height-tier="{tier}"]').click()
-                    wait_until(
-                        lambda t=tier: note_page.evaluate(
-                            "(t) => (document.querySelector('.desktop-page')?.dataset.noteTier"
-                            " || document.body.dataset.noteTier) === t",
-                            t,
-                        ),
-                        timeout=10,
-                    )
-                    note_page.wait_for_timeout(550)
-                    layout = note_layout()
-                    tier_heights[tier] = layout["noteH"]
-                    assert abs(layout["clock"]["top"] - 16) <= 1, "便签顶部应固定"
-                    assert abs(layout["clock"]["w"] - template_width) <= 1, "切换高度不应改变宽度"
-                    assert abs(layout["countdown"]["w"] - layout["clock"]["w"]) <= 1
-                    assert abs(layout["grid"]["w"] - layout["clock"]["w"]) <= 1
-                    assert layout["dock"]["b"] <= 656 and layout["qr"]["b"] <= 656
-                    assert abs(layout["dock"]["b"] - layout["noteB"]) <= 2, "工具条应跟随便签底边"
-                    assert abs(layout["qr"]["b"] - layout["noteB"]) <= 2, "二维码应跟随便签底边"
-                assert abs(tier_heights["small"] - 5 * unit) <= 2, tier_heights
-                assert abs(tier_heights["medium"] - 10 * unit) <= 2, tier_heights
-                work_max = 656 - 16 - 8
-                assert abs(tier_heights["large"] - min(15 * unit, work_max)) <= 2, tier_heights
-                assert abs(tier_heights["xlarge"] - min(20 * unit, work_max)) <= 2, tier_heights
-                assert tier_heights["small"] < tier_heights["medium"] < tier_heights["large"]
-                # Return to the default 超大 tier for the remaining checks.
-                note_page.locator('[data-note-height-tier="xlarge"]').click()
-                note_page.wait_for_timeout(600)
-                assert "超大" in note_page.locator("#noteHeightReadout").inner_text()
+                display_text = note_page.locator('[data-settings-panel="display"]').inner_text()
+                assert "大屏模式" in display_text
+                assert "普通窗口" not in display_text
+                assert "便签高度" not in display_text
+                assert note_page.locator("#noteHeightControl").count() == 0
+                assert note_page.locator("#noteHeightReadout").count() == 0
+                assert "自动" in display_text
                 note_page.locator("#settingsDialog [data-close-dialog]").first.click()
                 note_page.wait_for_timeout(500)
-                settled = note_layout()
-                assert settled["tier"] == "xlarge"
-                assert settled["noteH"] >= tier_heights["medium"]
+                assert note_page.locator("#desktopAlmanacBtn").count() == 0
+                assert note_page.locator(".desktop-clock").get_attribute("role") == "button"
+                hint_text = note_page.locator(".desktop-clock-hint").inner_text()
+                assert "点击卡片查看今日天时" in hint_text
+                # The hint is plain text, not a pill/button.
+                hint_style = note_page.evaluate(
+                    """() => {
+                        const el = document.querySelector(".desktop-clock-hint");
+                        const s = getComputedStyle(el);
+                        return {bg: s.backgroundColor, border: s.borderTopWidth, radius: s.borderRadius};
+                    }"""
+                )
+                assert hint_style["bg"] in ("rgba(0, 0, 0, 0)", "transparent"), hint_style
+                assert hint_style["border"] in ("0px", "0"), hint_style
 
-                # 8c) Date/time card: click “天时” to open the offline almanac
-                # (lunar date, solar term, sun position, geography fact).
-                note_page.locator("#desktopAlmanacBtn").click()
+                # 8c) Clicking the date/time card opens the offline almanac
+                # (lunar date, solar term, sun position, geography fact) and
+                # the v1.5.0 three-day weather forecast.
+                note_page.locator("#desktopClock").click()
                 note_page.wait_for_function("document.querySelector('#almanacDialog')?.open === true")
                 note_page.wait_for_function(
                     "document.querySelector('#almanacBody')?.textContent.includes('太阳位置')",
                     timeout=15000,
                 )
                 almanac_text = note_page.locator("#almanacBody").inner_text()
-                for needle in ("农历", "节气", "太阳位置", "日出", "日落", "正午太阳高度", "地理小知识"):
+                for needle in ("农历", "节气", "太阳位置", "日出", "日落", "正午太阳高度", "地理小知识", "未来天气", "今天", "明天", "后天"):
                     assert needle in almanac_text, f"今日天时缺少：{needle}"
                 assert "生肖" in almanac_text
+                assert "9°" in almanac_text or "9.4" in almanac_text or "最高" in almanac_text
                 note_page.keyboard.press("Escape")
                 note_page.wait_for_function("!document.querySelector('#almanacDialog')?.open")
                 note_page.wait_for_timeout(250)
+
+                # Card heights and the note's bottom edge stay consistent after
+                # opening/closing the almanac; dock/QR follow the content edge.
+                settled = note_page.evaluate(
+                    """() => {
+                        const page = document.querySelector(".desktop-page");
+                        const style = getComputedStyle(page);
+                        const box = (sel) => {
+                            const r = document.querySelector(sel).getBoundingClientRect();
+                            return {x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right, top: r.top};
+                        };
+                        return {
+                            noteH: parseFloat(style.getPropertyValue("--note-height")),
+                            noteB: parseFloat(style.getPropertyValue("--note-bottom")),
+                            clock: box("#desktopClock"),
+                            countdown: box("#countdownStrip"),
+                            grid: box("#assignmentGrid"),
+                            dock: box("#desktopDock"),
+                            qr: box("#desktopQrCard"),
+                        };
+                    }"""
+                )
+                assert abs(settled["clock"]["top"] - 16) <= 1, "便签顶部应固定"
+                assert abs(settled["countdown"]["w"] - settled["clock"]["w"]) <= 1
+                assert abs(settled["grid"]["w"] - settled["clock"]["w"]) <= 1
+                assert settled["dock"]["b"] <= 656 and settled["qr"]["b"] <= 656
+                assert abs(settled["dock"]["b"] - settled["noteB"]) <= 2, "工具条应跟随便签底边"
+                assert abs(settled["qr"]["b"] - settled["noteB"]) <= 2, "二维码应跟随便签底边"
 
                 # Dock and QR are attached to the note's bottom edge, which is
                 # above the window bottom after auto-fit.
@@ -1029,21 +1232,46 @@ def main() -> int:
                 assert len(time_parts) == 2
                 assert 0 <= int(time_parts[0]) <= 23 and 0 <= int(time_parts[1]) <= 59
                 due_date_input = note_page.locator("#assignmentDue")
+                # All date inputs are text YYYY/MM/DD now (the old native date
+                # input displayed YYYY/MM/日 in Chinese Windows).
+                assert due_date_input.get_attribute("type") == "text"
+                assert due_date_input.get_attribute("placeholder") == "YYYY/MM/DD"
                 due_date_input.click()
                 note_page.keyboard.press("Control+A")
-                note_page.keyboard.type("1234561201")
+                note_page.keyboard.type("2026/13/40")
                 note_page.keyboard.press("Tab")
                 note_page.wait_for_timeout(300)
                 date_value = due_date_input.input_value()
-                assert len(date_value) == 10 and date_value[4] == "-" and date_value[7] == "-"
+                assert len(date_value) == 10 and date_value[4] == "/" and date_value[7] == "/"
                 assert 2000 <= int(date_value[:4]) <= 2100
                 assert "日期无效" in note_page.locator("#toastStack").inner_text()
+                # Single-digit month/day typing (2027/2/3) is valid and is
+                # clamped to 2027/02/03 on blur instead of being rejected.
+                due_date_input.click()
+                note_page.keyboard.press("Control+A")
+                note_page.keyboard.type("2027/2/3")
+                note_page.keyboard.press("Tab")
+                note_page.wait_for_timeout(300)
+                assert due_date_input.input_value() == "2027/02/03", due_date_input.input_value()
+                assert due_date_input.get_attribute("data-invalid") in (None, "")
+                assert "日期无效" not in note_page.locator("#formError").inner_text()
+                # A valid typed YYYY/MM/DD value is accepted and shown in the
+                # same format.
+                due_date_input.click()
+                note_page.keyboard.press("Control+A")
+                note_page.keyboard.type("2027/01/15")
+                note_page.keyboard.press("Tab")
+                note_page.wait_for_timeout(250)
+                assert due_date_input.input_value() == "2027/01/15"
                 # "今天" + default 07:50 would already be expired when the
                 # smoke runs in the evening; expired items are intentionally
                 # hidden from the board, so pick tomorrow to keep it active.
                 note_page.locator('[data-due-quick="tomorrow"]').click()
                 note_page.locator('[data-time-quick="default"]').click()
                 note_page.locator("#assignmentPresets .preset-chip").filter(has_text="练习册").click()
+                # v1.5.0: a new assignment starts without a default subject;
+                # pick one (or switch to 全科) after starting from the preset.
+                note_page.locator("#assignmentSubjects [data-subject-pick='chinese']").click()
                 note_page.locator("#assignmentContent").fill("桌面便签测试")
                 note_page.locator("#assignmentSaveBtn").click()
                 note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.wait_for()
@@ -1060,9 +1288,41 @@ def main() -> int:
                 note_page.wait_for_function("document.querySelector('#historyDialog')?.open === true")
                 assert note_page.locator(".history-item").count() >= 5
                 assert "已截止" in note_page.locator("#historyCount").inner_text()
+                assert "历史时间轴" in note_page.locator("#historyExportBtn").inner_text()
+                assert "仅包含已截止" in note_page.locator("#historyDialog").inner_text()
                 history_text = note_page.locator(".history-item").all_inner_texts()
                 for title in ("历史归档 1", "历史归档 2", "历史归档 3", "历史归档 4", "历史归档 5"):
                     assert any(title in text for text in history_text), f"历史中缺少 {title}"
+                # v1.5.0: polling must not re-render the open history dialog or
+                # reset its scroll position / focus.
+                hist_state = note_page.evaluate(
+                    """() => {
+                        const body = document.querySelector("#historyBody");
+                        body.scrollTop = 120;
+                        const first = document.querySelector(".history-item");
+                        first.focus();
+                        window.__historyMutations = 0;
+                        window.__historyObserver = new MutationObserver((records) => {
+                            window.__historyMutations += records.length;
+                        });
+                        window.__historyObserver.observe(body, {childList: true, subtree: true});
+                        return {scrollTop: body.scrollTop, active: document.activeElement === first};
+                    }"""
+                )
+                note_page.wait_for_timeout(3400)
+                hist_after = note_page.evaluate(
+                    """() => {
+                        window.__historyObserver.disconnect();
+                        return {
+                            mutations: window.__historyMutations,
+                            scrollTop: document.querySelector("#historyBody").scrollTop,
+                            active: document.activeElement === document.querySelector(".history-item"),
+                        };
+                    }"""
+                )
+                assert hist_after["mutations"] == 0, f"历史弹窗不应轮询重绘：{hist_after}"
+                assert abs(hist_after["scrollTop"] - hist_state["scrollTop"]) <= 2, (hist_state, hist_after)
+                assert hist_after["active"], "历史重绘后焦点应保持"
                 with note_page.expect_download(timeout=20000) as history_download:
                     note_page.locator("#historyExportBtn").click()
                 assert history_download.value.suggested_filename.endswith(".png")
@@ -1074,6 +1334,8 @@ def main() -> int:
 
                 note_page.locator("#desktopSettingsBtn").click()
                 assert note_page.locator("#windowModeControl").is_visible()
+                assert "大屏模式" in note_page.locator("#windowModeControl").inner_text()
+                assert "普通窗口" not in note_page.locator("#windowModeControl").inner_text()
                 assert note_page.locator(".window-size-section").is_visible()
                 assert not note_page.locator("#windowFullscreenBtn").is_visible()
                 assert note_page.locator("#weatherCityInput").count() == 1
@@ -1103,6 +1365,136 @@ def main() -> int:
                 assert note_page.locator("#qrDialog").evaluate("el => el.open")
                 note_page.locator("#qrDialog [data-close-dialog]").first.click()
                 note.close()
+
+                # v1.5.0: with no homework the note must shrink to its content
+                # and keep the dock + QR at the note's bottom edge (not pinned
+                # to the screen bottom).  Uses a second isolated empty server.
+                empty_port = free_port()
+                empty_proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(ROOT / "app.py"),
+                        "--no-window",
+                        "--port",
+                        str(empty_port),
+                        "--data-dir",
+                        str(Path(tmp) / "empty-data"),
+                    ],
+                    cwd=ROOT,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                try:
+                    wait_for_health(empty_port)
+                    empty_ctx = browser.new_context(viewport={"width": 620, "height": 656}, reduced_motion="reduce")
+                    empty_page = empty_ctx.new_page()
+                    empty_page.set_default_timeout(15000)
+                    empty_page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    empty_page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+                    empty_page.goto(f"http://127.0.0.1:{empty_port}/desktop", wait_until="networkidle")
+                    empty_page.wait_for_timeout(650)
+                    assert empty_page.locator(".empty-state").is_visible()
+                    empty_layout = empty_page.evaluate(
+                        """() => {
+                            const page = document.querySelector(".desktop-page");
+                            const style = getComputedStyle(page);
+                            const box = (sel) => {
+                                const r = document.querySelector(sel).getBoundingClientRect();
+                                return {b: r.bottom, top: r.top, h: r.height};
+                            };
+                            return {
+                                noteH: parseFloat(style.getPropertyValue("--note-height")),
+                                noteB: parseFloat(style.getPropertyValue("--note-bottom")),
+                                dock: box("#desktopDock"),
+                                qr: box("#desktopQrCard"),
+                                empty: box(".empty-state"),
+                            };
+                        }"""
+                    )
+                    assert empty_layout["noteH"] < 600, f"空状态便签应收短：{empty_layout}"
+                    assert empty_layout["noteB"] < 640, f"空状态便签底边不应贴屏幕底部：{empty_layout}"
+                    assert empty_layout["empty"]["b"] < empty_layout["dock"]["top"] + 20, empty_layout
+                    assert abs(empty_layout["dock"]["b"] - empty_layout["noteB"]) <= 2, empty_layout
+                    assert abs(empty_layout["qr"]["b"] - empty_layout["noteB"]) <= 2, empty_layout
+                    empty_ctx.close()
+                finally:
+                    empty_proc.terminate()
+                    try:
+                        empty_proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        empty_proc.kill()
+
+                # v1.5.0 大屏模式 (classic) checks on a fresh 1440×900 context:
+                # class name main title / brand subtitle, enlarged tags, click
+                # card to edit, clock card opens 今日天时 with forecast, and the
+                # sidebar+QR hide/show toggle persisted via classic_sidebar_hidden.
+                classic = browser.new_context(
+                    viewport={"width": 1440, "height": 900},
+                    reduced_motion="reduce",
+                )
+                install_weather_mock(classic)
+                classic_page = classic.new_page()
+                classic_page.set_default_timeout(15000)
+                classic_page.on("pageerror", lambda exc: errors.append(str(exc)))
+                classic_page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+                classic_page.goto(base + "/", wait_until="networkidle")
+                classic_page.wait_for_timeout(800)
+                assert classic_page.locator("#brandTitle").inner_text() == "高二（3）班"
+                assert classic_page.locator("#brandSub").inner_text() == "班级作业板"
+                assert classic_page.locator("#clockAlmanacBtn").count() == 0
+                classic_tag_font = classic_page.evaluate(
+                    """() => {
+                        const tag = document.querySelector(".assignment-card .tag-subject");
+                        return tag ? parseFloat(getComputedStyle(tag).fontSize) : 0;
+                    }"""
+                )
+                assert classic_tag_font >= 12.5, f"大屏模式标签应放大：{classic_tag_font}"
+                # Clicking a card (body) opens the editor; the edit/delete
+                # controls stop propagation so they keep working.
+                classic_card = classic_page.locator(".assignment-card").filter(has_text="函数专题").first
+                classic_card.locator(".card-content").click()
+                classic_page.wait_for_function("document.querySelector('#assignmentDialog')?.open === true")
+                classic_page.locator("#assignmentDialog [data-close-dialog]").first.click()
+                classic_page.wait_for_timeout(250)
+                # Clock card click opens 今日天时 (no “天时” button) + forecast.
+                classic_page.locator("#clockBox").click()
+                classic_page.wait_for_function("document.querySelector('#almanacDialog')?.open === true")
+                classic_page.wait_for_function(
+                    "document.querySelector('#almanacBody')?.textContent.includes('未来天气')",
+                    timeout=15000,
+                )
+                classic_almanac = classic_page.locator("#almanacBody").inner_text()
+                assert "太阳位置" in classic_almanac and "今天" in classic_almanac and "后天" in classic_almanac
+                classic_page.keyboard.press("Escape")
+                classic_page.wait_for_function("!document.querySelector('#almanacDialog')?.open")
+                classic_page.wait_for_timeout(200)
+                # Hide/show sidebar + QR and persist across reload.
+                assert classic_page.locator(".sidebar").is_visible()
+                assert classic_page.locator("#uploadCard").is_visible()
+                width_before = classic_page.locator("#assignmentGrid").bounding_box()["width"]
+                assert classic_page.locator("#sidebarToggleBtn").get_attribute("aria-pressed") == "false"
+                classic_page.locator("#sidebarToggleBtn").click()
+                classic_page.wait_for_function("document.body.classList.contains('is-sidebar-hidden')")
+                classic_page.wait_for_timeout(300)
+                assert not classic_page.locator(".sidebar").is_visible()
+                assert not classic_page.locator("#uploadCard").is_visible()
+                assert classic_page.locator("#sidebarToggleBtn").get_attribute("aria-pressed") == "true"
+                assert "显示侧边栏" in classic_page.locator("#sidebarToggleBtn").get_attribute("title")
+                width_after = classic_page.locator("#assignmentGrid").bounding_box()["width"]
+                assert width_after > width_before + 80, (width_before, width_after)
+                assert classic_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                classic_page.reload(wait_until="networkidle")
+                classic_page.wait_for_timeout(700)
+                assert classic_page.evaluate("document.body.classList.contains('is-sidebar-hidden')")
+                assert not classic_page.locator(".sidebar").is_visible()
+                assert classic_page.locator("#sidebarToggleBtn").get_attribute("aria-pressed") == "true"
+                classic_page.locator("#sidebarToggleBtn").click()
+                classic_page.wait_for_function("!document.body.classList.contains('is-sidebar-hidden')")
+                classic_page.wait_for_timeout(250)
+                assert classic_page.locator(".sidebar").is_visible()
+                assert classic_page.locator("#uploadCard").is_visible()
+                assert classic_page.locator("#sidebarToggleBtn").get_attribute("aria-pressed") == "false"
+                classic.close()
 
                 if errors:
                     raise AssertionError("浏览器控制台出现错误：" + "\n".join(errors))

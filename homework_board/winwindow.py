@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
 from ctypes import wintypes
+from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -51,6 +53,20 @@ SWP_FRAMECHANGED = 0x0020
 HWND_TOP = 0
 HWND_TOPMOST = -1
 HWND_NOTOPMOST = -2
+
+# Foreground activation / window discovery constants.
+ASFW_ANY = 0xFFFFFFFF
+MONITOR_DEFAULTTONEAREST = 2
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+SPI_GETWORKAREA = 0x0030
+
+# The desktop/classic window is owned by the bundled pythonw.exe (or a source
+# checkout's Python).  The launcher exe exits immediately, but include it for
+# completeness and for launchers that keep a window around.
+DEFAULT_APP_PROCESS_NAMES = ("pythonw.exe", "python.exe", "班级作业板.exe")
+# pywebview creates a WinForms Form on Windows; its window class starts with
+# "WindowsForms10." (the trailing suffix varies per .NET build).
+APP_WINDOW_CLASS_HINTS = ("WindowsForms10",)
 
 # DWM attributes (Windows 10/11; unsupported attributes simply fail and are
 # ignored on older builds).
@@ -93,6 +109,28 @@ class _DWM_BLURBEHIND(ctypes.Structure):
     ]
 
 
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+@dataclass(frozen=True)
+class TopLevelWindow:
+    """Snapshot of one top-level window used to identify the running app."""
+
+    hwnd: int
+    title: str = ""
+    class_name: str = ""
+    process_name: str = ""
+    process_path: str = ""
+    visible: bool = True
+    pid: int = 0
+
+
 # ---------------------------------------------------------------------------
 # Pure helpers (unit-testable on any platform)
 # ---------------------------------------------------------------------------
@@ -122,11 +160,235 @@ def is_topmost_exstyle(exstyle: int) -> bool:
     return bool(int(exstyle) & WS_EX_TOPMOST)
 
 
+def _basename(value: str) -> str:
+    """Return the final path component for both Windows and POSIX paths."""
+    text = str(value or "").strip().strip('"')
+    if not text:
+        return ""
+    return text.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+
+
+def _normalize_path(value: str) -> str:
+    """Best-effort normalized absolute path for executable comparisons."""
+    text = str(value or "").strip().strip('"').replace("\\", "/")
+    if not text:
+        return ""
+    # QueryFullProcessImageNameW may return an extended-length path.
+    if text.startswith("//?/"):
+        text = text[4:]
+    prefix = "//" if text.startswith("//") else ""
+    body = text[2:] if prefix else text
+    parts: list[str] = []
+    for part in body.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts and parts[-1] != "..":
+                parts.pop()
+            continue
+        parts.append(part)
+    normalized = prefix + "/".join(parts)
+    return normalized.casefold()
+
+
+def same_executable_path(left: str, right: str) -> bool:
+    """True when two Windows/POSIX executable paths point at the same file."""
+    normalized_left = _normalize_path(left)
+    normalized_right = _normalize_path(right)
+    return bool(normalized_left) and normalized_left == normalized_right
+
+
+def process_name_matches(
+    process_name: str,
+    allowed: Any = DEFAULT_APP_PROCESS_NAMES,
+) -> bool:
+    """True when *process_name* (or a full path) is one of the app processes."""
+    name = _basename(process_name).casefold()
+    if not name:
+        return False
+    return any(name == _basename(item).casefold() for item in allowed if item)
+
+
+def window_class_matches(
+    class_name: str,
+    hints: Any = APP_WINDOW_CLASS_HINTS,
+) -> bool:
+    """True when a Win32 window class looks like a pywebview WinForms window."""
+    name = str(class_name or "").strip().casefold()
+    if not name:
+        return False
+    return any(
+        name.startswith(str(hint).strip().casefold())
+        for hint in hints
+        if str(hint or "").strip()
+    )
+
+
+def window_title_matches(title: str, app_name: str) -> bool:
+    """True when a window title is the app title or ``<class> · <app>``.
+
+    ``board.js`` sets ``document.title`` to ``className + " · " + APP_NAME``
+    (or plain ``APP_NAME`` before a class name is configured), so the classic
+    window title is normally not an exact match for ``APP_NAME``.  Both
+    ``· APP_NAME`` and ``·APP_NAME`` (with arbitrary class names, including
+    embedded spaces or middle dots) are accepted; browser suffixes such as
+    ``" - Microsoft Edge"`` are deliberately *not* matched.
+    """
+    clean_title = str(title or "").strip()
+    clean_app = str(app_name or "").strip()
+    if not clean_title or not clean_app:
+        return False
+    if clean_title == clean_app:
+        return True
+    if "·" not in clean_title:
+        return False
+    _, _, suffix = clean_title.rpartition("·")
+    return suffix.strip() == clean_app
+
+
+def window_match_score(
+    candidate: TopLevelWindow,
+    app_name: str,
+    *,
+    allowed_processes: Any = DEFAULT_APP_PROCESS_NAMES,
+    class_hints: Any = APP_WINDOW_CLASS_HINTS,
+    self_executable: str = "",
+) -> int:
+    """Rank how likely *candidate* is this app's own window (0 = not a match).
+
+    Title matching alone is intentionally not enough when the window clearly
+    belongs to another program (a browser tab, an Explorer folder named
+    ``班级作业板``, ...).  A window is accepted when:
+
+    * its title matches and its process/class is the app's (or unknown, e.g.
+      when process details cannot be read), or
+    * it runs from the same executable as the current process and either has
+      the WinForms class or mentions the app in its title (covers a
+      cleared/changed page title while skipping hidden IME/helper windows), or
+    * it is a Python/WinForms window whose title still mentions the app, or a
+      WinForms window from a Python process whose title was cleared/changed.
+    """
+    app = str(app_name or "").strip()
+    if not app:
+        return 0
+    title = str(candidate.title or "").strip()
+    process_name = candidate.process_name or _basename(candidate.process_path)
+    process_known = bool(process_name)
+    class_known = bool(str(candidate.class_name or "").strip())
+    proc_ok = process_name_matches(process_name, allowed_processes)
+    cls_ok = window_class_matches(candidate.class_name, class_hints)
+    exe_ok = bool(self_executable) and same_executable_path(
+        candidate.process_path, self_executable
+    )
+    title_match = window_title_matches(title, app)
+    title_contains = app in title
+
+    if title_match:
+        if exe_ok:
+            score = 100
+        elif proc_ok or cls_ok:
+            score = 90
+        elif not process_known and not class_known:
+            # Process/class details unavailable (restricted process): the
+            # title is the only signal we can use, so keep it as a last resort.
+            score = 50
+        else:
+            # Another program carrying the app name in its title (browser tab,
+            # Explorer folder, editor title, ...).
+            return 0
+    elif exe_ok and (cls_ok or title_contains):
+        # Same runtime executable: our window even if the page title has been
+        # cleared or changed.  Requiring the WinForms class (or app name in the
+        # title) skips hidden helper windows owned by the same process (IME,
+        # MSCTFIME, DDE, ...), which never have an app title or class.
+        score = 80
+    elif proc_ok and title_contains:
+        score = 70
+    elif cls_ok and title_contains:
+        score = 65
+    elif proc_ok and cls_ok:
+        # pywebview WinForms window from the app runtime whose title is
+        # temporarily empty or was replaced by a custom page title.
+        score = 60
+    else:
+        return 0
+    if candidate.visible:
+        score += 5
+    return score
+
+
+def select_app_window(
+    candidates: Any,
+    app_name: str,
+    *,
+    allowed_processes: Any = DEFAULT_APP_PROCESS_NAMES,
+    class_hints: Any = APP_WINDOW_CLASS_HINTS,
+    self_executable: str = "",
+    exclude_pid: int | None = None,
+) -> int | None:
+    """Pick the best matching window handle from *candidates* (pure function)."""
+    best_hwnd: int | None = None
+    best_key: tuple[int, int, int] | None = None
+    for index, candidate in enumerate(candidates):
+        if exclude_pid and int(candidate.pid or 0) == int(exclude_pid):
+            continue
+        if not candidate.hwnd:
+            continue
+        score = window_match_score(
+            candidate,
+            app_name,
+            allowed_processes=allowed_processes,
+            class_hints=class_hints,
+            self_executable=self_executable,
+        )
+        if score <= 0:
+            continue
+        # Highest score first; prefer visible windows, then EnumWindows'
+        # top-to-bottom Z-order (earlier windows are on top).
+        key = (score, 1 if candidate.visible else 0, -index)
+        if best_key is None or key > best_key:
+            best_key = key
+            best_hwnd = int(candidate.hwnd)
+    return best_hwnd
+
+
+def center_window_position(
+    work_rect: tuple[int, int, int, int],
+    window_width: int,
+    window_height: int,
+) -> tuple[int, int] | None:
+    """Return ``(x, y)`` physical pixels that center a window in a work area.
+
+    ``work_rect`` uses Win32 ``RECT`` order ``(left, top, right, bottom)`` and
+    physical pixels, matching ``GetMonitorInfoW``/``GetWindowRect`` under
+    PerMonitorV2.  Negative coordinates (a monitor left of/above the primary)
+    are preserved.  Windows larger than the work area are pinned to the top-left
+    corner so the caption stays reachable.
+    """
+    try:
+        left, top, right, bottom = (int(value) for value in work_rect)
+        width = int(window_width)
+        height = int(window_height)
+    except (TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0 or right <= left or bottom <= top:
+        return None
+    work_width = right - left
+    work_height = bottom - top
+    x = left + max(0, (work_width - width) // 2)
+    y = top + max(0, (work_height - height) // 2)
+    return int(x), int(y)
+
+
 # ---------------------------------------------------------------------------
 # Thin Win32 wrappers (monkeypatch-friendly for tests)
 # ---------------------------------------------------------------------------
 def _user32():
     return ctypes.windll.user32
+
+
+def _kernel32():
+    return ctypes.windll.kernel32
 
 
 def _dwmapi():
@@ -210,6 +472,266 @@ def _set_foreground_window(hwnd: int) -> bool:
     user32.SetForegroundWindow.argtypes = [HWND]
     user32.SetForegroundWindow.restype = BOOL
     return bool(user32.SetForegroundWindow(HWND(hwnd)))
+
+
+def _as_hwnd(value: Any) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    inner = getattr(value, "value", None)
+    if inner is not None:
+        try:
+            return int(inner)
+        except (TypeError, ValueError):
+            return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _is_window(hwnd: int) -> bool:
+    user32 = _user32()
+    checker = getattr(user32, "IsWindow", None)
+    if checker is None:
+        return bool(hwnd)
+    checker.argtypes = [HWND]
+    checker.restype = BOOL
+    return bool(checker(HWND(hwnd)))
+
+
+def _get_window_text(hwnd: int) -> str:
+    user32 = _user32()
+    getter = getattr(user32, "GetWindowTextW", None)
+    if getter is None:
+        return ""
+    getter.argtypes = [HWND, wintypes.LPWSTR, INT]
+    getter.restype = INT
+    buffer = ctypes.create_unicode_buffer(1024)
+    length = int(getter(HWND(hwnd), buffer, len(buffer)) or 0)
+    if length <= 0:
+        return ""
+    return buffer.value[:length]
+
+
+def _get_class_name(hwnd: int) -> str:
+    user32 = _user32()
+    getter = getattr(user32, "GetClassNameW", None)
+    if getter is None:
+        return ""
+    getter.argtypes = [HWND, wintypes.LPWSTR, INT]
+    getter.restype = INT
+    buffer = ctypes.create_unicode_buffer(256)
+    length = int(getter(HWND(hwnd), buffer, len(buffer)) or 0)
+    if length <= 0:
+        return ""
+    return buffer.value[:length]
+
+
+def _get_window_pid(hwnd: int) -> int:
+    user32 = _user32()
+    getter = getattr(user32, "GetWindowThreadProcessId", None)
+    if getter is None:
+        return 0
+    getter.argtypes = [HWND, ctypes.POINTER(wintypes.DWORD)]
+    getter.restype = wintypes.DWORD
+    pid = wintypes.DWORD(0)
+    getter(HWND(hwnd), ctypes.byref(pid))
+    return int(pid.value)
+
+
+def _get_window_thread_id(hwnd: int) -> int:
+    user32 = _user32()
+    getter = getattr(user32, "GetWindowThreadProcessId", None)
+    if getter is None:
+        return 0
+    getter.argtypes = [HWND, ctypes.POINTER(wintypes.DWORD)]
+    getter.restype = wintypes.DWORD
+    return int(getter(HWND(hwnd), None) or 0)
+
+
+def _get_process_image_path(pid: int) -> str:
+    """Return the full executable path for a process id (best effort)."""
+    if not pid:
+        return ""
+    try:
+        kernel32 = _kernel32()
+        open_process = getattr(kernel32, "OpenProcess", None)
+        query = getattr(kernel32, "QueryFullProcessImageNameW", None)
+        close_handle = getattr(kernel32, "CloseHandle", None)
+        if open_process is None or query is None or close_handle is None:
+            return ""
+        open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        open_process.restype = wintypes.HANDLE
+        handle = open_process(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return ""
+        try:
+            query.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.LPWSTR,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            query.restype = wintypes.BOOL
+            size = wintypes.DWORD(1024)
+            buffer = ctypes.create_unicode_buffer(int(size.value))
+            if query(handle, 0, buffer, ctypes.byref(size)):
+                return buffer.value
+            return ""
+        finally:
+            close_handle.argtypes = [wintypes.HANDLE]
+            close_handle.restype = wintypes.BOOL
+            close_handle(handle)
+    except Exception:
+        logger.debug("读取进程路径失败（pid=%s）", pid, exc_info=True)
+        return ""
+
+
+def _get_foreground_window() -> int:
+    user32 = _user32()
+    getter = getattr(user32, "GetForegroundWindow", None)
+    if getter is None:
+        return 0
+    getter.argtypes = []
+    getter.restype = HWND
+    return _as_hwnd(getter())
+
+
+def _bring_window_to_top(hwnd: int) -> bool:
+    user32 = _user32()
+    fn = getattr(user32, "BringWindowToTop", None)
+    if fn is None:
+        return False
+    fn.argtypes = [HWND]
+    fn.restype = BOOL
+    return bool(fn(HWND(hwnd)))
+
+
+def _allow_set_foreground_window(process_id: int) -> bool:
+    user32 = _user32()
+    fn = getattr(user32, "AllowSetForegroundWindow", None)
+    if fn is None:
+        return False
+    fn.argtypes = [wintypes.DWORD]
+    fn.restype = BOOL
+    return bool(fn(int(process_id) & 0xFFFFFFFF))
+
+
+def _get_current_thread_id() -> int:
+    kernel32 = _kernel32()
+    getter = getattr(kernel32, "GetCurrentThreadId", None)
+    if getter is None:
+        return 0
+    getter.argtypes = []
+    getter.restype = wintypes.DWORD
+    return int(getter() or 0)
+
+
+def _attach_thread_input(current_thread: int, target_thread: int, attach: bool) -> bool:
+    user32 = _user32()
+    fn = getattr(user32, "AttachThreadInput", None)
+    if fn is None or not current_thread or not target_thread:
+        return False
+    fn.argtypes = [wintypes.DWORD, wintypes.DWORD, BOOL]
+    fn.restype = BOOL
+    return bool(fn(int(current_thread), int(target_thread), bool(attach)))
+
+
+def _set_focus(hwnd: int) -> bool:
+    user32 = _user32()
+    fn = getattr(user32, "SetFocus", None)
+    if fn is None:
+        return False
+    fn.argtypes = [HWND]
+    fn.restype = HWND
+    return bool(fn(HWND(hwnd)))
+
+
+def _enum_top_level_windows() -> list[int]:
+    """Enumerate all top-level window handles with EnumWindows."""
+    user32 = _user32()
+    enum_windows = getattr(user32, "EnumWindows", None)
+    if enum_windows is None:
+        return []
+    callback_factory = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+    callback_type = callback_factory(BOOL, HWND, ctypes.c_ssize_t)
+    handles: list[int] = []
+
+    def _collect(hwnd: Any, _lparam: Any) -> bool:
+        try:
+            value = _as_hwnd(hwnd)
+            if value:
+                handles.append(value)
+        except Exception:
+            logger.debug("EnumWindows 回调处理失败", exc_info=True)
+        return True
+
+    callback = callback_type(_collect)
+    # ctypes does not keep Python callbacks alive by itself; hold the reference
+    # until EnumWindows returns (and a little beyond, defensively).
+    keep_alive = [callback]
+    try:
+        enum_windows.argtypes = [callback_type, ctypes.c_ssize_t]
+        enum_windows.restype = BOOL
+        enum_windows(callback, 0)
+    finally:
+        keep_alive.clear()
+    return handles
+
+
+def _get_primary_work_area() -> tuple[int, int, int, int] | None:
+    try:
+        user32 = _user32()
+        spi = getattr(user32, "SystemParametersInfoW", None)
+        if spi is None:
+            return None
+        spi.argtypes = [UINT, UINT, ctypes.c_void_p, UINT]
+        spi.restype = BOOL
+        rect = wintypes.RECT()
+        if not spi(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
+            return None
+        result = (
+            int(rect.left),
+            int(rect.top),
+            int(rect.right),
+            int(rect.bottom),
+        )
+        if result[2] > result[0] and result[3] > result[1]:
+            return result
+    except Exception:
+        logger.debug("读取主显示器工作区失败", exc_info=True)
+    return None
+
+
+def _get_monitor_work_area(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Work area of the monitor nearest to *hwnd* (physical pixels)."""
+    try:
+        user32 = _user32()
+        monitor_from_window = getattr(user32, "MonitorFromWindow", None)
+        get_info = getattr(user32, "GetMonitorInfoW", None)
+        if monitor_from_window is not None and get_info is not None:
+            monitor_from_window.argtypes = [HWND, wintypes.DWORD]
+            monitor_from_window.restype = ctypes.c_void_p
+            get_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MONITORINFO)]
+            get_info.restype = BOOL
+            monitor = monitor_from_window(HWND(hwnd), MONITOR_DEFAULTTONEAREST)
+            if monitor:
+                info = _MONITORINFO()
+                info.cbSize = ctypes.sizeof(_MONITORINFO)
+                if get_info(monitor, ctypes.byref(info)):
+                    result = (
+                        int(info.rcWork.left),
+                        int(info.rcWork.top),
+                        int(info.rcWork.right),
+                        int(info.rcWork.bottom),
+                    )
+                    if result[2] > result[0] and result[3] > result[1]:
+                        return result
+    except Exception:
+        logger.debug("读取当前显示器工作区失败", exc_info=True)
+    return _get_primary_work_area()
 
 
 def _set_window_pos(
@@ -462,6 +984,266 @@ def show_and_activate(hwnd: int) -> bool:
         return _set_foreground_window(hwnd)
     except Exception:
         logger.debug("显示便签窗口失败", exc_info=True)
+        return False
+
+
+def list_top_level_windows() -> list[TopLevelWindow]:
+    """Snapshot all top-level windows (title, class, process, visibility)."""
+    if not IS_WINDOWS:
+        return []
+    try:
+        handles = _enum_top_level_windows()
+    except Exception:
+        logger.debug("EnumWindows 枚举失败", exc_info=True)
+        return []
+    process_cache: dict[int, str] = {}
+    windows: list[TopLevelWindow] = []
+    for hwnd in handles:
+        try:
+            title = _get_window_text(hwnd)
+            class_name = _get_class_name(hwnd)
+            visible = _is_window_visible(hwnd)
+            pid = _get_window_pid(hwnd)
+            if pid not in process_cache:
+                process_cache[pid] = _get_process_image_path(pid) if pid else ""
+            process_path = process_cache[pid]
+            windows.append(
+                TopLevelWindow(
+                    hwnd=int(hwnd),
+                    title=title,
+                    class_name=class_name,
+                    process_name=_basename(process_path),
+                    process_path=process_path,
+                    visible=visible,
+                    pid=int(pid),
+                )
+            )
+        except Exception:
+            logger.debug("读取顶层窗口信息失败（hwnd=%s）", hwnd, exc_info=True)
+    return windows
+
+
+def find_app_window(
+    app_name: str,
+    *,
+    allowed_processes: Any = DEFAULT_APP_PROCESS_NAMES,
+    class_hints: Any = APP_WINDOW_CLASS_HINTS,
+    self_executable: str | None = None,
+    exclude_pid: int | None = None,
+    candidates: Any = None,
+) -> int | None:
+    """Find the running app's top-level window handle, or None.
+
+    The page title is normally ``<班级名> · 班级作业板``; :func:`select_app_window`
+    ranks matching titles together with process/class evidence so browser tabs
+    and other programs are not mistaken for the app.
+    """
+    if candidates is None:
+        if not IS_WINDOWS:
+            return None
+        candidates = list_top_level_windows()
+    executable = sys.executable if self_executable is None else self_executable
+    return select_app_window(
+        candidates,
+        app_name,
+        allowed_processes=allowed_processes,
+        class_hints=class_hints,
+        self_executable=executable,
+        exclude_pid=exclude_pid,
+    )
+
+
+def _force_foreground_window(hwnd: int) -> bool:
+    """Fallback for Windows' foreground lock using AttachThreadInput."""
+    try:
+        current = _get_current_thread_id()
+        foreground = _get_foreground_window()
+        foreground_thread = _get_window_thread_id(foreground) if foreground else 0
+        target_thread = _get_window_thread_id(hwnd)
+        attached: list[int] = []
+        for thread in (foreground_thread, target_thread):
+            if thread and thread != current and thread not in attached:
+                if _attach_thread_input(current, thread, True):
+                    attached.append(thread)
+        try:
+            _bring_window_to_top(hwnd)
+            ok = _set_foreground_window(hwnd)
+            _set_focus(hwnd)
+            return ok
+        finally:
+            for thread in attached:
+                _attach_thread_input(current, thread, False)
+    except Exception:
+        logger.debug("强制前台回退失败（hwnd=%s）", hwnd, exc_info=True)
+        return False
+
+
+def _raise_window_zorder(hwnd: int) -> bool:
+    """Bring a covered window above other non-topmost windows without focus.
+
+    Last-resort fallback when Windows' foreground lock refuses
+    ``SetForegroundWindow`` (typically when a launcher exe started this
+    process).  A brief topmost round-trip raises the window in the Z-order
+    without changing its permanent topmost setting.
+    """
+    try:
+        if is_window_topmost(hwnd):
+            return _bring_window_to_top(hwnd)
+        flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        raised = _set_window_pos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        dropped = _set_window_pos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        return bool(raised and dropped)
+    except Exception:
+        logger.debug("提升窗口层级失败（hwnd=%s）", hwnd, exc_info=True)
+        return False
+
+
+def activate_window(hwnd: int) -> bool:
+    """Restore/show *hwnd* and bring it to the foreground.
+
+    A minimized window is restored (``SW_RESTORE``); otherwise ``SW_SHOW`` is
+    used, which reveals hidden windows while preserving maximized/fullscreen
+    state.  ``BringWindowToTop``, ``AllowSetForegroundWindow`` and an
+    ``AttachThreadInput`` fallback make activation reliable when the second
+    instance was started by a shortcut/launcher.  If Windows still refuses to
+    give the window focus, a topmost round-trip raises it above covered
+    windows.  Returns False only when the window could not be made visible or
+    foreground (so the caller can fall back to opening a visible browser page
+    instead of failing silently).
+    """
+    if not IS_WINDOWS or not hwnd:
+        return False
+    try:
+        if not _is_window(hwnd):
+            return False
+        allow = _allow_set_foreground_window(ASFW_ANY)
+        minimized = _is_iconic(hwnd)
+        was_visible = _show_window(hwnd, SW_RESTORE if minimized else SW_SHOW)
+        brought_to_top = _bring_window_to_top(hwnd)
+        foreground = _set_foreground_window(hwnd)
+        if not foreground:
+            foreground = _force_foreground_window(hwnd)
+        already_foreground = _get_foreground_window() == hwnd
+        raised = False
+        if not foreground and not already_foreground:
+            # Windows refuses SetForegroundWindow when a launcher exe (rather
+            # than the foreground process) started this instance.  Raising the
+            # Z-order still reveals a covered/maximized window.
+            raised = _raise_window_zorder(hwnd)
+        revealed = False
+        if not was_visible:
+            try:
+                revealed = bool(_is_window_visible(hwnd))
+            except Exception:
+                revealed = False
+        success = bool(minimized or foreground or already_foreground or raised or revealed)
+        logger.info(
+            "激活已有窗口：hwnd=%s，最小化=%s，原可见=%s，恢复/显示=%s，置顶=%s，前台=%s，"
+            "允许前台=%s，提层=%s，成功=%s",
+            hwnd,
+            minimized,
+            was_visible,
+            brought_to_top,
+            foreground,
+            allow,
+            raised,
+            success,
+        )
+        return success
+    except Exception:
+        logger.debug("激活已有窗口失败（hwnd=%s）", hwnd, exc_info=True)
+        return False
+
+
+def activate_app_window(
+    app_name: str,
+    *,
+    allowed_processes: Any = DEFAULT_APP_PROCESS_NAMES,
+    class_hints: Any = APP_WINDOW_CLASS_HINTS,
+    self_executable: str | None = None,
+) -> bool:
+    """Find the already-running app window and activate it."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        hwnd = find_app_window(
+            app_name,
+            allowed_processes=allowed_processes,
+            class_hints=class_hints,
+            self_executable=self_executable,
+            exclude_pid=os.getpid(),
+        )
+        if not hwnd:
+            logger.debug("未找到标题/进程匹配的已有窗口：%s", app_name)
+            return False
+        return activate_window(hwnd)
+    except Exception:
+        logger.debug("枚举并激活已有窗口失败", exc_info=True)
+        return False
+
+
+def get_monitor_work_area(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Work area of the monitor nearest to *hwnd* (physical pixels)."""
+    if not IS_WINDOWS or not hwnd:
+        return None
+    return _get_monitor_work_area(hwnd)
+
+
+def center_window(hwnd: int) -> bool:
+    """Center a normal window in its current monitor's work area.
+
+    Uses physical pixels throughout (the process runs PerMonitorV2 aware, so
+    ``GetWindowRect`` and ``GetMonitorInfoW`` agree), respects taskbar/desktop
+    work-area offsets and multi-monitor coordinates, and skips windows that are
+    maximized/fullscreen (pywebview fullscreen is a borderless maximized window).
+    """
+    if not IS_WINDOWS or not hwnd:
+        return False
+    try:
+        try:
+            if _is_zoomed(hwnd):
+                logger.debug("窗口已最大化/全屏，跳过居中：hwnd=%s", hwnd)
+                return False
+        except Exception:
+            logger.debug("读取最大化状态失败，仍尝试居中", exc_info=True)
+        rect = _get_window_rect(hwnd)
+        if rect is None:
+            return False
+        width = int(rect[2]) - int(rect[0])
+        height = int(rect[3]) - int(rect[1])
+        if width <= 0 or height <= 0:
+            return False
+        work_area = _get_monitor_work_area(hwnd)
+        if work_area is None:
+            return False
+        position = center_window_position(work_area, width, height)
+        if position is None:
+            return False
+        x, y = position
+        ok = _set_window_pos(
+            hwnd,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        if ok:
+            logger.info(
+                "窗口已居中：hwnd=%s，位置=%s,%s，尺寸=%sx%s，工作区=%s",
+                hwnd,
+                x,
+                y,
+                width,
+                height,
+                work_area,
+            )
+        else:
+            logger.debug("窗口居中 SetWindowPos 失败：hwnd=%s", hwnd)
+        return bool(ok)
+    except Exception:
+        logger.debug("窗口居中失败（hwnd=%s）", hwnd, exc_info=True)
         return False
 
 

@@ -1,11 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 BD1BWG
-"""Render a printable PNG overview of the homework board with Pillow.
+"""Render a printable PNG of the homework board with Pillow.
 
 The exporter is deliberately independent of Flask: callers pass the same
 public assignment dictionaries that ``/api/board`` returns, plus the class name,
 the export scope and the current time.  It only uses local system fonts and
 never touches the network or external resources.
+
+Two layouts are available:
+
+* ``scope="all"`` — a two-column card overview containing **only active
+  (not yet overdue) assignments**, soonest deadline first with undated items
+  last.  Overdue items are never drawn here.
+* ``scope="history"`` — a vertical **timeline** containing only overdue
+  assignments, most recently due first and grouped by deadline date.  The
+  deadline date/weekday/time sits in the left column next to a rail with
+  nodes; each node points at a card with subject/level tags, title, content,
+  attachment count and deadline.
+
+Exports never draw lock icons, "locked" badges or locked counts; the
+``locked`` property of an assignment is intentionally ignored.
 
 Font preference: Windows Microsoft YaHei (``msyh.ttc`` / ``msyhbd.ttc``) and
 SimHei, then Linux Noto Sans CJK / WenQuanYi / DejaVu, then macOS PingFang.
@@ -54,6 +68,25 @@ CHIP_HEIGHT = 32
 EMPTY_CARD_HEIGHT = 280
 MIN_CANVAS_HEIGHT = 760
 
+# -- history timeline geometry ----------------------------------------------
+# The timeline is a single full-width column: a right-aligned date/weekday/
+# time column on the left, a vertical rail with nodes, then a wide card.
+TIMELINE_DATE_COL_WIDTH = 220
+TIMELINE_RAIL_COL_WIDTH = 64
+TIMELINE_CARD_X = MARGIN_X + TIMELINE_DATE_COL_WIDTH + TIMELINE_RAIL_COL_WIDTH
+TIMELINE_CARD_WIDTH = CANVAS_WIDTH - MARGIN_X - TIMELINE_CARD_X
+TIMELINE_CARD_PAD = 26
+TIMELINE_CARD_RADIUS = 22
+TIMELINE_CARD_SHADOW_OFFSET = 5
+TIMELINE_CARD_GAP = 18
+TIMELINE_GROUP_GAP = 36
+TIMELINE_RAIL_X = MARGIN_X + TIMELINE_DATE_COL_WIDTH + TIMELINE_RAIL_COL_WIDTH // 2
+TIMELINE_LABEL_RIGHT_X = MARGIN_X + TIMELINE_DATE_COL_WIDTH - 24
+#: Node centre is aligned with the badge row of its card.
+TIMELINE_NODE_OFFSET_Y = TIMELINE_CARD_PAD + BADGE_HEIGHT // 2
+TIMELINE_NODE_RADIUS = 11
+TIMELINE_NODE_SMALL_RADIUS = 6
+
 # -- palette (warm paper matching the board UI) -----------------------------
 PAPER_TOP = (250, 247, 240)
 PAPER_BOTTOM = (239, 232, 220)
@@ -74,6 +107,8 @@ DANGER_SOFT = (250, 230, 224)
 NEUTRAL_SOFT = (240, 235, 225)
 LEVEL_FG = (105, 96, 82)
 DEFAULT_SUBJECT_COLOR = (155, 122, 54)
+TIMELINE_RAIL = (214, 201, 176)
+TIMELINE_NODE_SMALL = (196, 170, 118)
 
 WEEKDAY_NAMES = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -360,11 +395,16 @@ def order_assignments(
     scope: str = "all",
     now: datetime | None = None,
 ) -> list[Mapping[str, Any]]:
-    """Order assignments for export.
+    """Select and order assignments for export.
 
-    * ``all``: active assignments first (soonest deadline first, undated last),
-      then overdue assignments (most recently due first).
-    * ``history``: only overdue assignments, most recently due first.
+    * ``all`` (overview): **only active** assignments (not yet overdue),
+      soonest deadline first and undated items last.  Overdue assignments are
+      excluded so the exported overview never shows expired homework.
+    * ``history`` (timeline): **only overdue** assignments, most recently due
+      first (reverse deadline order).
+
+    Assignments without a valid ``due_date`` are never considered overdue, so
+    they only appear in ``all`` (at the end).
     """
     scope = normalize_scope(scope)
     items = list(assignments)
@@ -379,7 +419,7 @@ def order_assignments(
     overdue.sort(key=_due_sort_key, reverse=True)
     if scope == "history":
         return overdue
-    return active + overdue
+    return active
 
 
 def suggested_filename(scope: str = "all", now: datetime | None = None) -> str:
@@ -521,6 +561,10 @@ class _Fonts:
     meta: Any
     empty: Any
     footer: Any
+    timeline_date: Any
+    timeline_meta: Any
+    timeline_time: Any
+    timeline_count: Any
 
 
 def _build_fonts(
@@ -539,63 +583,52 @@ def _build_fonts(
         meta=font(20),
         empty=font(32, bold=True),
         footer=font(18),
+        timeline_date=font(30, bold=True),
+        timeline_meta=font(19),
+        timeline_time=font(23, bold=True),
+        timeline_count=font(17),
     )
 
 
 PILL_PAD_X = 13
-PILL_ICON_SIZE = 15
-PILL_ICON_GAP = 6
 
 
-def _pill_width(text: str, font: Any, *, icon: bool = False) -> int:
-    width = _text_width(font, text)
-    if icon:
-        width += PILL_ICON_SIZE + PILL_ICON_GAP
-    return int(math.ceil(width + PILL_PAD_X * 2))
+def _pill_width(text: str, font: Any) -> int:
+    return int(math.ceil(_text_width(font, text) + PILL_PAD_X * 2))
 
 
-def _draw_lock_glyph(
+def _draw_right_aligned(
     draw: ImageDraw.ImageDraw,
-    x: float,
-    y: float,
-    size: float,
-    color: tuple[int, int, int],
-    hole_color: tuple[int, int, int],
+    right_x: float,
+    y_top: float,
+    text: str,
+    font: Any,
+    fill: tuple[int, int, int],
 ) -> None:
-    unit = size
-    stroke = max(2, int(round(unit * 0.15)))
-    body_top = y + unit * 0.42
-    draw.rounded_rectangle(
-        (x + unit * 0.10, body_top, x + unit * 0.90, y + unit),
-        radius=max(2, int(round(unit * 0.18))),
-        fill=color,
+    """Draw *text* with its right edge exactly at *right_x*."""
+    if not text:
+        return
+    bbox = _font_bbox(font, text)
+    draw.text(
+        (right_x - bbox[2], y_top - bbox[1]),
+        text,
+        font=font,
+        fill=fill,
     )
-    draw.arc(
-        (x + unit * 0.24, y, x + unit * 0.76, y + unit * 0.78),
-        start=180,
-        end=360,
-        fill=color,
-        width=stroke,
-    )
-    draw.line(
-        [(x + unit * 0.24, y + unit * 0.38), (x + unit * 0.24, y + unit * 0.58)],
-        fill=color,
-        width=stroke,
-    )
-    draw.line(
-        [(x + unit * 0.76, y + unit * 0.38), (x + unit * 0.76, y + unit * 0.58)],
-        fill=color,
-        width=stroke,
-    )
-    draw.ellipse(
-        (
-            x + unit * 0.43,
-            y + unit * 0.58,
-            x + unit * 0.57,
-            y + unit * 0.72,
-        ),
-        fill=hole_color,
-    )
+
+
+def _truncate_text(text: str, font: Any, max_width: float) -> str:
+    """Fit *text* into *max_width*, appending an ellipsis when needed."""
+    text = _normalize_text(text)
+    if not text or max_width <= 0:
+        return ""
+    if _text_width(font, text) <= max_width:
+        return text
+    ellipsis = "…"
+    trimmed = text
+    while trimmed and _text_width(font, trimmed + ellipsis) > max_width:
+        trimmed = trimmed[:-1]
+    return (trimmed.rstrip() + ellipsis) if trimmed else ellipsis
 
 
 def _draw_pill(
@@ -607,47 +640,38 @@ def _draw_pill(
     foreground: tuple[int, int, int],
     background: tuple[int, int, int],
     *,
-    icon: str | None = None,
     height: int = BADGE_HEIGHT,
 ) -> int:
     left = int(round(x))
     top = int(round(y))
-    width = _pill_width(text, font, icon=icon is not None)
+    width = _pill_width(text, font)
     draw.rounded_rectangle(
         (left, top, left + width, top + height),
         radius=height // 2,
         fill=background,
     )
-    text_x = left + PILL_PAD_X
-    if icon == "lock":
-        _draw_lock_glyph(
-            draw,
-            text_x,
-            top + (height - PILL_ICON_SIZE) / 2.0,
-            PILL_ICON_SIZE,
-            foreground,
-            background,
-        )
-        text_x += PILL_ICON_SIZE + PILL_ICON_GAP
-    _draw_centered(draw, text_x, top + height / 2.0, text, font, foreground)
+    _draw_centered(draw, left + PILL_PAD_X, top + height / 2.0, text, font, foreground)
     return width
 
 
-# -- card layout -------------------------------------------------------------
+# -- card content / layout ---------------------------------------------------
+@dataclass(frozen=True)
+class _CardContent:
+    subject_name: str
+    subject_color: tuple[int, int, int]
+    level_name: str | None
+    title_lines: tuple[str, ...]
+    content_lines: tuple[str, ...]
+    content_empty: bool
+    attachment_count: int
+
+
 @dataclass(frozen=True)
 class _CardLayout:
     assignment: Mapping[str, Any]
     height: int
-    subject_name: str
-    subject_color: tuple[int, int, int]
-    level_name: str | None
-    locked: bool
-    overdue: bool
-    title_lines: tuple[str, ...]
-    content_lines: tuple[str, ...]
-    content_empty: bool
+    content: _CardContent
     due_text: str
-    attachment_count: int
 
 
 def _due_label(assignment: Mapping[str, Any]) -> str:
@@ -658,9 +682,13 @@ def _due_label(assignment: Mapping[str, Any]) -> str:
     return f"截止 {raw_date}" + (f" {raw_time}" if raw_time else "")
 
 
-def _measure_card(
-    assignment: Mapping[str, Any], fonts: _Fonts, *, now: datetime
-) -> _CardLayout:
+def _card_content(
+    assignment: Mapping[str, Any],
+    fonts: _Fonts,
+    *,
+    inner_width: int,
+) -> _CardContent:
+    """Wrap subject/level/title/content/attachments for any card width."""
     # Public API dictionaries carry display names/colors directly; raw DB rows
     # only have subject/level keys, so fall back to the shared metadata.
     subject_key = assignment.get("subject")
@@ -679,10 +707,7 @@ def _measure_card(
         level_name = next(
             (item["name"] for item in LEVELS if item["key"] == level_key), None
         )
-    locked = bool(assignment.get("locked"))
-    overdue = is_overdue(assignment, now)
 
-    inner_width = CARD_WIDTH - 2 * CARD_PAD
     title_text = _normalize_text(assignment.get("title")) or "（无标题）"
     title_lines = tuple(
         _wrap_text(title_text, fonts.title, inner_width, TITLE_MAX_LINES)
@@ -703,46 +728,107 @@ def _measure_card(
     attachments = assignment.get("attachments") or []
     attachment_count = len(attachments) if isinstance(attachments, (list, tuple)) else 0
 
-    height = (
-        CARD_PAD
+    return _CardContent(
+        subject_name=subject_name,
+        subject_color=subject_color,
+        level_name=level_name,
+        title_lines=title_lines,
+        content_lines=content_lines,
+        content_empty=content_empty,
+        attachment_count=attachment_count,
+    )
+
+
+def _card_height(content: _CardContent, *, pad: int) -> int:
+    return (
+        pad
         + BADGE_HEIGHT
         + 16
-        + len(title_lines) * TITLE_LINE_HEIGHT
+        + len(content.title_lines) * TITLE_LINE_HEIGHT
         + 10
-        + len(content_lines) * BODY_LINE_HEIGHT
+        + len(content.content_lines) * BODY_LINE_HEIGHT
         + 16
         + 1
         + 16
         + META_HEIGHT
-        + CARD_PAD
+        + pad
+    )
+
+
+def _measure_card(assignment: Mapping[str, Any], fonts: _Fonts) -> _CardLayout:
+    content = _card_content(
+        assignment, fonts, inner_width=CARD_WIDTH - 2 * CARD_PAD
     )
     return _CardLayout(
         assignment=assignment,
-        height=height,
-        subject_name=subject_name,
-        subject_color=subject_color,
-        level_name=level_name,
-        locked=locked,
-        overdue=overdue,
-        title_lines=title_lines,
-        content_lines=content_lines,
-        content_empty=content_empty,
+        height=_card_height(content, pad=CARD_PAD),
+        content=content,
         due_text=_due_label(assignment),
-        attachment_count=attachment_count,
     )
+
+
+def _draw_badge_row(
+    draw: ImageDraw.ImageDraw,
+    *,
+    left: int,
+    right: int,
+    badge_y: int,
+    content: _CardContent,
+    fonts: _Fonts,
+    history: bool = False,
+) -> None:
+    """Subject/level tags on the left; only history cards get a status tag."""
+    subject_soft = _mix(content.subject_color, (255, 255, 255), 0.86)
+    cursor_x = left
+    cursor_x += (
+        _draw_pill(
+            draw,
+            cursor_x,
+            badge_y,
+            content.subject_name,
+            fonts.badge,
+            content.subject_color,
+            subject_soft,
+        )
+        + 8
+    )
+    if content.level_name:
+        _draw_pill(
+            draw,
+            cursor_x,
+            badge_y,
+            content.level_name,
+            fonts.badge,
+            LEVEL_FG,
+            NEUTRAL_SOFT,
+        )
+    # Lock state is deliberately never drawn on exports.
+    if history:
+        tag = "已截止"
+        tag_width = _pill_width(tag, fonts.badge)
+        _draw_pill(
+            draw,
+            right - tag_width,
+            badge_y,
+            tag,
+            fonts.badge,
+            DANGER,
+            DANGER_SOFT,
+        )
 
 
 def _draw_card(
     draw: ImageDraw.ImageDraw, x: int, y: int, layout: _CardLayout, fonts: _Fonts
 ) -> None:
     height = layout.height
+    width = CARD_WIDTH
     draw.rounded_rectangle(
-        (x, y + CARD_SHADOW_OFFSET, x + CARD_WIDTH, y + height + CARD_SHADOW_OFFSET),
+        (x, y + CARD_SHADOW_OFFSET, x + width, y + height + CARD_SHADOW_OFFSET),
         radius=CARD_RADIUS,
         fill=CARD_SHADOW,
     )
     draw.rounded_rectangle(
-        (x, y, x + CARD_WIDTH, y + height),
+        (x, y, x + width, y + height),
         radius=CARD_RADIUS,
         fill=CARD_BG,
         outline=CARD_BORDER,
@@ -750,68 +836,28 @@ def _draw_card(
     )
 
     left = x + CARD_PAD
-    right = x + CARD_WIDTH - CARD_PAD
+    right = x + width - CARD_PAD
+    content = layout.content
 
-    # -- badge row: subject / level on the left, status badges on the right --
+    # -- badge row: subject / level; exports never show lock or overdue tags --
     badge_y = y + CARD_PAD
-    subject_soft = _mix(layout.subject_color, (255, 255, 255), 0.86)
-    cursor_x = left
-    cursor_x += (
-        _draw_pill(
-            draw,
-            cursor_x,
-            badge_y,
-            layout.subject_name,
-            fonts.badge,
-            layout.subject_color,
-            subject_soft,
-        )
-        + 8
+    _draw_badge_row(
+        draw,
+        left=left,
+        right=right,
+        badge_y=badge_y,
+        content=content,
+        fonts=fonts,
+        history=False,
     )
-    if layout.level_name:
-        _draw_pill(
-            draw,
-            cursor_x,
-            badge_y,
-            layout.level_name,
-            fonts.badge,
-            LEVEL_FG,
-            NEUTRAL_SOFT,
-        )
-
-    right_cursor = right
-    if layout.locked:
-        badge_w = _pill_width("已锁定", fonts.badge, icon=True)
-        _draw_pill(
-            draw,
-            right_cursor - badge_w,
-            badge_y,
-            "已锁定",
-            fonts.badge,
-            GREEN,
-            GREEN_SOFT,
-            icon="lock",
-        )
-        right_cursor -= badge_w + 8
-    if layout.overdue:
-        badge_w = _pill_width("已截止", fonts.badge)
-        _draw_pill(
-            draw,
-            right_cursor - badge_w,
-            badge_y,
-            "已截止",
-            fonts.badge,
-            DANGER,
-            DANGER_SOFT,
-        )
 
     cursor_y = badge_y + BADGE_HEIGHT + 16
-    for line in layout.title_lines:
+    for line in content.title_lines:
         _draw_line(draw, left, cursor_y, line, fonts.title, INK)
         cursor_y += TITLE_LINE_HEIGHT
     cursor_y += 10
-    content_color = FAINT if layout.content_empty else INK_SOFT
-    for line in layout.content_lines:
+    content_color = FAINT if content.content_empty else INK_SOFT
+    for line in content.content_lines:
         _draw_line(draw, left, cursor_y, line, fonts.body, content_color)
         cursor_y += BODY_LINE_HEIGHT
     cursor_y += 16
@@ -819,83 +865,393 @@ def _draw_card(
     cursor_y += 16
 
     center_y = cursor_y + META_HEIGHT / 2.0
-    due_color = DANGER if layout.overdue else INK_SOFT
-    _draw_centered(draw, left, center_y, layout.due_text, fonts.meta, due_color)
-    attachment_text = f"附件 {layout.attachment_count}"
+    _draw_centered(draw, left, center_y, layout.due_text, fonts.meta, INK_SOFT)
+    attachment_text = f"附件 {content.attachment_count}"
     attachment_width = _text_width(fonts.meta, attachment_text)
     _draw_centered(
         draw, right - attachment_width, center_y, attachment_text, fonts.meta, MUTED
     )
 
 
-# -- header / empty state / footer ------------------------------------------
-def _draw_header(
+# -- history timeline --------------------------------------------------------
+@dataclass(frozen=True)
+class _TimelineEntry:
+    assignment: Mapping[str, Any]
+    top: int
+    height: int
+    content: _CardContent
+    due_text: str
+    date_iso: str
+    date_label: str
+    weekday_label: str
+    year_label: str
+    time_label: str
+    group_first: bool
+    group_size: int
+
+
+@dataclass(frozen=True)
+class _TimelineLayout:
+    entries: tuple[_TimelineEntry, ...] = ()
+    height: int = 0
+
+
+def _parse_due_day(raw: Any) -> date | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _timeline_date_parts(
+    assignment: Mapping[str, Any],
+) -> tuple[str, str, str, str, str]:
+    """Return ``(date_iso, date_label, weekday, year_label, time_label)``."""
+    raw_date = str(assignment.get("due_date") or "").strip()
+    raw_time = str(assignment.get("due_time") or "").strip()
+    day = _parse_due_day(raw_date)
+    if day is not None:
+        date_label = f"{day.month}月{day.day}日"
+        weekday_label = WEEKDAY_NAMES[day.weekday()]
+        year_label = f"{day.year}年"
+    else:
+        date_label = raw_date or "未设置日期"
+        weekday_label = ""
+        year_label = ""
+    return raw_date, date_label, weekday_label, year_label, raw_time or "全天"
+
+
+def _measure_timeline(
+    assignments: Sequence[Mapping[str, Any]], fonts: _Fonts
+) -> _TimelineLayout:
+    """Measure timeline cards and group them by deadline date.
+
+    ``assignments`` is already ordered (history: most recently due first), so
+    consecutive items sharing a ``due_date`` form one date group.
+    """
+    groups: list[tuple[str, list[Mapping[str, Any]]]] = []
+    for item in assignments:
+        key = str(item.get("due_date") or "").strip()
+        if groups and groups[-1][0] == key:
+            groups[-1][1].append(item)
+        else:
+            groups.append((key, [item]))
+
+    entries: list[_TimelineEntry] = []
+    cursor = 0
+    inner_width = TIMELINE_CARD_WIDTH - 2 * TIMELINE_CARD_PAD
+    for group_index, (_date_key, items) in enumerate(groups):
+        if group_index > 0:
+            cursor += TIMELINE_GROUP_GAP
+        for item_index, item in enumerate(items):
+            if item_index > 0:
+                cursor += TIMELINE_CARD_GAP
+            content = _card_content(item, fonts, inner_width=inner_width)
+            height = _card_height(content, pad=TIMELINE_CARD_PAD)
+            (
+                date_iso,
+                date_label,
+                weekday_label,
+                year_label,
+                time_label,
+            ) = _timeline_date_parts(item)
+            entries.append(
+                _TimelineEntry(
+                    assignment=item,
+                    top=cursor,
+                    height=height,
+                    content=content,
+                    due_text=_due_label(item),
+                    date_iso=date_iso,
+                    date_label=date_label,
+                    weekday_label=weekday_label,
+                    year_label=year_label,
+                    time_label=time_label,
+                    group_first=item_index == 0,
+                    group_size=len(items),
+                )
+            )
+            cursor += height
+    return _TimelineLayout(entries=tuple(entries), height=cursor)
+
+
+def _draw_timeline_card(
+    draw: ImageDraw.ImageDraw, x: int, y: int, entry: _TimelineEntry, fonts: _Fonts
+) -> None:
+    height = entry.height
+    width = TIMELINE_CARD_WIDTH
+    pad = TIMELINE_CARD_PAD
+    content = entry.content
+    draw.rounded_rectangle(
+        (
+            x,
+            y + TIMELINE_CARD_SHADOW_OFFSET,
+            x + width,
+            y + height + TIMELINE_CARD_SHADOW_OFFSET,
+        ),
+        radius=TIMELINE_CARD_RADIUS,
+        fill=CARD_SHADOW,
+    )
+    draw.rounded_rectangle(
+        (x, y, x + width, y + height),
+        radius=TIMELINE_CARD_RADIUS,
+        fill=CARD_BG,
+        outline=CARD_BORDER,
+        width=1,
+    )
+    left = x + pad
+    right = x + width - pad
+    badge_y = y + pad
+    _draw_badge_row(
+        draw,
+        left=left,
+        right=right,
+        badge_y=badge_y,
+        content=content,
+        fonts=fonts,
+        history=True,
+    )
+
+    cursor_y = badge_y + BADGE_HEIGHT + 16
+    for line in content.title_lines:
+        _draw_line(draw, left, cursor_y, line, fonts.title, INK)
+        cursor_y += TITLE_LINE_HEIGHT
+    cursor_y += 10
+    content_color = FAINT if content.content_empty else INK_SOFT
+    for line in content.content_lines:
+        _draw_line(draw, left, cursor_y, line, fonts.body, content_color)
+        cursor_y += BODY_LINE_HEIGHT
+    cursor_y += 16
+    draw.line([(left, cursor_y), (right, cursor_y)], fill=DIVIDER, width=1)
+    cursor_y += 16
+
+    center_y = cursor_y + META_HEIGHT / 2.0
+    _draw_centered(draw, left, center_y, entry.due_text, fonts.meta, DANGER)
+    attachment_text = f"附件 {content.attachment_count}"
+    attachment_width = _text_width(fonts.meta, attachment_text)
+    _draw_centered(
+        draw, right - attachment_width, center_y, attachment_text, fonts.meta, MUTED
+    )
+
+
+def _draw_timeline(
     draw: ImageDraw.ImageDraw,
+    content_top: int,
+    timeline: _TimelineLayout,
+    fonts: _Fonts,
+) -> None:
+    """Draw the rail, nodes, date column and cards for history exports."""
+    entries = timeline.entries
+    if not entries:
+        return
+    rail_x = TIMELINE_RAIL_X
+    label_width = TIMELINE_LABEL_RIGHT_X - MARGIN_X
+    first_node_y = content_top + entries[0].top + TIMELINE_NODE_OFFSET_Y
+    last_node_y = content_top + entries[-1].top + TIMELINE_NODE_OFFSET_Y
+    draw.line(
+        [(rail_x, first_node_y), (rail_x, last_node_y)],
+        fill=TIMELINE_RAIL,
+        width=4,
+    )
+
+    for entry in entries:
+        card_top = content_top + entry.top
+        node_y = card_top + TIMELINE_NODE_OFFSET_Y
+        draw.line(
+            [(rail_x, node_y), (TIMELINE_CARD_X, node_y)],
+            fill=TIMELINE_RAIL,
+            width=3,
+        )
+        _draw_timeline_card(draw, TIMELINE_CARD_X, card_top, entry, fonts)
+
+    # Nodes sit on top of the rail and connector lines.
+    for entry in entries:
+        node_y = content_top + entry.top + TIMELINE_NODE_OFFSET_Y
+        if entry.group_first:
+            radius = TIMELINE_NODE_RADIUS
+            draw.ellipse(
+                (rail_x - radius, node_y - radius, rail_x + radius, node_y + radius),
+                fill=ACCENT,
+            )
+            inner = 4
+            draw.ellipse(
+                (rail_x - inner, node_y - inner, rail_x + inner, node_y + inner),
+                fill=CARD_BG,
+            )
+        else:
+            radius = TIMELINE_NODE_SMALL_RADIUS
+            draw.ellipse(
+                (rail_x - radius, node_y - radius, rail_x + radius, node_y + radius),
+                fill=TIMELINE_NODE_SMALL,
+            )
+
+    # Left column: date/weekday/time (only the first row of a date group
+    # repeats the date; later rows show just their deadline time).
+    for entry in entries:
+        card_top = content_top + entry.top
+        if entry.group_first:
+            cursor_y = card_top + 20
+            date_text = _truncate_text(
+                entry.date_label, fonts.timeline_date, label_width
+            )
+            _draw_right_aligned(
+                draw, TIMELINE_LABEL_RIGHT_X, cursor_y, date_text,
+                fonts.timeline_date, INK,
+            )
+            cursor_y += 44
+            sub_parts = [part for part in (entry.year_label, entry.weekday_label) if part]
+            if sub_parts:
+                sub_text = _truncate_text(
+                    " · ".join(sub_parts), fonts.timeline_meta, label_width
+                )
+                _draw_right_aligned(
+                    draw, TIMELINE_LABEL_RIGHT_X, cursor_y, sub_text,
+                    fonts.timeline_meta, MUTED,
+                )
+            cursor_y += 28
+            time_text = _truncate_text(
+                entry.time_label, fonts.timeline_time, label_width
+            )
+            _draw_right_aligned(
+                draw, TIMELINE_LABEL_RIGHT_X, cursor_y, time_text,
+                fonts.timeline_time, ACCENT,
+            )
+            if entry.group_size > 1:
+                cursor_y += 34
+                _draw_right_aligned(
+                    draw,
+                    TIMELINE_LABEL_RIGHT_X,
+                    cursor_y,
+                    f"共 {entry.group_size} 项",
+                    fonts.timeline_count,
+                    FAINT,
+                )
+        else:
+            time_text = _truncate_text(
+                entry.time_label, fonts.timeline_time, label_width
+            )
+            _draw_right_aligned(
+                draw, TIMELINE_LABEL_RIGHT_X, card_top + 26, time_text,
+                fonts.timeline_time, INK_SOFT,
+            )
+
+
+# -- header / empty state / footer ------------------------------------------
+@dataclass(frozen=True)
+class _Chip:
+    text: str
+    foreground: tuple[int, int, int]
+    background: tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class _HeaderPlan:
+    brand: str
+    title: str
+    title_lines: tuple[str, ...]
+    subtitle: str
+    chips: tuple[_Chip, ...]
+
+
+def _date_label(display_now: datetime) -> str:
+    return (
+        f"{display_now.year}年{display_now.month}月{display_now.day}日 "
+        f"{WEEKDAY_NAMES[display_now.weekday()]}"
+    )
+
+
+def _plan_header(
     *,
     class_name: str,
     scope: str,
     display_now: datetime,
-    items: Sequence[Mapping[str, Any]],
+    item_count: int,
     fonts: _Fonts,
+) -> _HeaderPlan:
+    """Plan all header wording so rendering and layout inspection agree."""
+    date_text = _date_label(display_now)
+    if scope == "history":
+        brand = f"{APP_NAME} · 历史作业时间轴"
+        title = f"{class_name} 历史作业时间轴" if class_name else "班级历史作业时间轴"
+        subtitle = (
+            f"已截止作业按截止时间倒序 · 共 {item_count} 项 · "
+            f"生成于 {display_now:%H:%M}"
+        )
+        chips = (
+            _Chip(date_text, ACCENT, ACCENT_SOFT),
+            _Chip(
+                f"已截止 {item_count} 项",
+                DANGER if item_count else MUTED,
+                DANGER_SOFT if item_count else NEUTRAL_SOFT,
+            ),
+        )
+    else:
+        brand = f"{APP_NAME} · 作业总览"
+        title = f"{class_name} 作业总览" if class_name else "班级作业总览"
+        subtitle = (
+            f"{date_text} · 当前未截止作业 · 共 {item_count} 项 · "
+            f"生成于 {display_now:%H:%M}"
+        )
+        chips = (
+            _Chip(f"共 {item_count} 项", ACCENT, ACCENT_SOFT),
+            _Chip(
+                f"未截止 {item_count} 项",
+                GREEN if item_count else MUTED,
+                GREEN_SOFT if item_count else NEUTRAL_SOFT,
+            ),
+        )
+    title_lines = tuple(
+        _wrap_text(title, fonts.header, CANVAS_WIDTH - 2 * MARGIN_X, 2)
+    ) or (title,)
+    return _HeaderPlan(
+        brand=brand,
+        title=title,
+        title_lines=title_lines,
+        subtitle=subtitle,
+        chips=chips,
+    )
+
+
+def _header_height(plan: _HeaderPlan) -> int:
+    return (
+        MARGIN_TOP
+        + 34
+        + len(plan.title_lines) * HEADER_LINE_HEIGHT
+        + 4
+        + 36
+        + CHIP_HEIGHT
+        + 14
+        + 28
+    )
+
+
+def _draw_header(
+    draw: ImageDraw.ImageDraw, plan: _HeaderPlan, fonts: _Fonts
 ) -> int:
     y = MARGIN_TOP
-    draw.ellipse(
-        (MARGIN_X, y + 6, MARGIN_X + 12, y + 18), fill=ACCENT
-    )
-    _draw_line(draw, MARGIN_X + 22, y + 2, f"{APP_NAME} · 作业总览", fonts.brand, ACCENT)
+    draw.ellipse((MARGIN_X, y + 6, MARGIN_X + 12, y + 18), fill=ACCENT)
+    _draw_line(draw, MARGIN_X + 22, y + 2, plan.brand, fonts.brand, ACCENT)
     y += 34
-
-    title_text = f"{class_name} 作业总览" if class_name else "班级作业总览"
-    title_lines = _wrap_text(
-        title_text, fonts.header, CANVAS_WIDTH - 2 * MARGIN_X, 2
-    ) or ["班级作业总览"]
-    for line in title_lines:
+    for line in plan.title_lines:
         _draw_line(draw, MARGIN_X, y, line, fonts.header, INK)
         y += HEADER_LINE_HEIGHT
     y += 4
-
-    date_text = (
-        f"{display_now.year}年{display_now.month}月{display_now.day}日 "
-        f"{WEEKDAY_NAMES[display_now.weekday()]}"
-    )
-    scope_text = "历史作业（已截止）" if scope == "history" else "全部作业"
-    meta_text = f"{date_text} · {scope_text} · 生成于 {display_now:%H:%M}"
-    _draw_line(draw, MARGIN_X, y, meta_text, fonts.header_meta, INK_SOFT)
+    _draw_line(draw, MARGIN_X, y, plan.subtitle, fonts.header_meta, INK_SOFT)
     y += 36
-
-    total = len(items)
-    overdue = sum(1 for item in items if is_overdue(item, display_now))
-    locked = sum(1 for item in items if bool(item.get("locked")))
-    active = total - overdue
-    chips: list[tuple[str, tuple[int, int, int], tuple[int, int, int]]] = [
-        (f"共 {total} 项", ACCENT, ACCENT_SOFT),
-        (
-            f"未截止 {active} 项",
-            GREEN if active else MUTED,
-            GREEN_SOFT if active else NEUTRAL_SOFT,
-        ),
-        (
-            f"已截止 {overdue} 项",
-            DANGER if overdue else MUTED,
-            DANGER_SOFT if overdue else NEUTRAL_SOFT,
-        ),
-        (
-            f"已锁定 {locked} 项",
-            GREEN if locked else MUTED,
-            GREEN_SOFT if locked else NEUTRAL_SOFT,
-        ),
-    ]
     chip_x = MARGIN_X
-    for text, foreground, background in chips:
+    for chip in plan.chips:
         chip_x += (
             _draw_pill(
                 draw,
                 chip_x,
                 y,
-                text,
+                chip.text,
                 fonts.badge,
-                foreground,
-                background,
+                chip.foreground,
+                chip.background,
                 height=CHIP_HEIGHT,
             )
             + 10
@@ -905,6 +1261,18 @@ def _draw_header(
         [(MARGIN_X, y), (CANVAS_WIDTH - MARGIN_X, y)], fill=DIVIDER, width=2
     )
     return y + 28
+
+
+def _empty_state_texts(scope: str) -> tuple[str, str]:
+    if scope == "history":
+        return (
+            "暂无历史作业",
+            "目前没有已截止的作业；已截止的作业会按截止时间显示在这里。",
+        )
+    return (
+        "暂无未截止作业",
+        "当前没有未截止的作业；发布新作业后即可导出作业总览图片。",
+    )
 
 
 def _draw_empty_state(
@@ -929,12 +1297,7 @@ def _draw_empty_state(
         outline=CARD_BORDER,
         width=1,
     )
-    if scope == "history":
-        title = "暂无历史作业"
-        subtitle = "目前没有已截止的作业；已截止的作业会按截止时间显示在这里。"
-    else:
-        title = "暂无作业"
-        subtitle = "还没有发布任何作业；发布后即可导出作业总览图片。"
+    title, subtitle = _empty_state_texts(scope)
     center_x = x + width / 2.0
     title_w = _text_width(fonts.empty, title)
     _draw_centered(draw, center_x - title_w / 2.0, y + height / 2.0 - 20, title, fonts.empty, INK)
@@ -955,8 +1318,8 @@ def _draw_footer(
     *,
     footer_divider_y: int,
     footer_text_y: int,
-    display_now: datetime,
-    item_count: int,
+    footer_left: str,
+    footer_right: str,
     fonts: _Fonts,
 ) -> None:
     draw.line(
@@ -964,18 +1327,260 @@ def _draw_footer(
         fill=DIVIDER,
         width=1,
     )
-    left_text = f"{APP_NAME} v{VERSION} · 作业总览"
-    _draw_line(draw, MARGIN_X, footer_text_y, left_text, fonts.footer, MUTED)
-    right_text = f"{display_now:%Y-%m-%d %H:%M} · 共 {item_count} 项"
-    right_w = _text_width(fonts.footer, right_text)
+    _draw_line(draw, MARGIN_X, footer_text_y, footer_left, fonts.footer, MUTED)
+    right_w = _text_width(fonts.footer, footer_right)
     _draw_line(
         draw,
         CANVAS_WIDTH - MARGIN_X - right_w,
         footer_text_y,
-        right_text,
+        footer_right,
         fonts.footer,
         MUTED,
     )
+
+
+# -- export planning / layout inspection -------------------------------------
+@dataclass(frozen=True)
+class _ExportPlan:
+    scope: str
+    class_name: str
+    display_now: datetime
+    fonts: _Fonts
+    ordered: tuple[Mapping[str, Any], ...]
+    header: _HeaderPlan
+    footer_left: str
+    footer_right: str
+    content_top: int
+    content_height: int
+    canvas_height: int
+    footer_divider_y: int
+    footer_text_y: int
+    cards: tuple[_CardLayout, ...]
+    columns: tuple[tuple[tuple[int, _CardLayout], ...], ...]
+    timeline: _TimelineLayout
+
+
+def _plan_export(
+    assignments: Sequence[Mapping[str, Any]],
+    *,
+    class_name: str = "",
+    scope: str = "all",
+    now: datetime | None = None,
+    font_candidates: Sequence[tuple[str, int]] | None = None,
+) -> _ExportPlan:
+    """Apply scope filtering, ordering, wrapping and canvas sizing."""
+    normalized_scope = normalize_scope(scope)
+    display_now = _local_naive(now)
+    normalized_class = _normalize_text(class_name)
+    fonts = _build_fonts(font_candidates)
+    ordered = tuple(
+        order_assignments(assignments, scope=normalized_scope, now=display_now)
+    )
+    header = _plan_header(
+        class_name=normalized_class,
+        scope=normalized_scope,
+        display_now=display_now,
+        item_count=len(ordered),
+        fonts=fonts,
+    )
+    content_top = _header_height(header)
+
+    cards: list[_CardLayout] = []
+    columns: list[list[tuple[int, _CardLayout]]] = [[] for _ in range(COLUMNS)]
+    timeline = _TimelineLayout()
+    if ordered:
+        if normalized_scope == "history":
+            timeline = _measure_timeline(ordered, fonts)
+            content_height = timeline.height
+        else:
+            cards = [_measure_card(item, fonts) for item in ordered]
+            column_heights = [0] * COLUMNS
+            for layout in cards:
+                column = min(
+                    range(COLUMNS), key=lambda index: column_heights[index]
+                )
+                columns[column].append((column_heights[column], layout))
+                column_heights[column] += layout.height + CARD_GAP
+            content_height = max(column_heights) - CARD_GAP
+    else:
+        content_height = EMPTY_CARD_HEIGHT
+
+    content_end = content_top + content_height
+    footer_text_y = content_end + 44
+    canvas_height = footer_text_y + 24 + MARGIN_BOTTOM
+    if canvas_height < MIN_CANVAS_HEIGHT:
+        canvas_height = MIN_CANVAS_HEIGHT
+        footer_text_y = canvas_height - MARGIN_BOTTOM - 20
+    footer_divider_y = footer_text_y - 22
+    footer_left = f"{APP_NAME} v{VERSION} · " + (
+        "历史作业时间轴" if normalized_scope == "history" else "作业总览"
+    )
+    footer_right = f"{display_now:%Y-%m-%d %H:%M} · 共 {len(ordered)} 项"
+    return _ExportPlan(
+        scope=normalized_scope,
+        class_name=normalized_class,
+        display_now=display_now,
+        fonts=fonts,
+        ordered=ordered,
+        header=header,
+        footer_left=footer_left,
+        footer_right=footer_right,
+        content_top=content_top,
+        content_height=content_height,
+        canvas_height=canvas_height,
+        footer_divider_y=footer_divider_y,
+        footer_text_y=footer_text_y,
+        cards=tuple(cards),
+        columns=tuple(tuple(entry) for entry in columns),
+        timeline=timeline,
+    )
+
+
+def _paper_canvas(height: int) -> Image.Image:
+    """Warm paper gradient background with the green/gold top bar."""
+    gradient = Image.new("RGB", (1, height))
+    gradient_pixels = gradient.load()
+    for row in range(height):
+        ratio = row / max(1, height - 1)
+        gradient_pixels[0, row] = _mix(PAPER_TOP, PAPER_BOTTOM, ratio)
+    image = gradient.resize((CANVAS_WIDTH, height))
+    draw = ImageDraw.Draw(image)
+    # Decorative header bar: deep green with a gold accent segment.
+    draw.rectangle((0, 0, CANVAS_WIDTH, 8), fill=GREEN)
+    draw.rectangle((0, 0, int(CANVAS_WIDTH * 0.32), 8), fill=ACCENT)
+    return image
+
+
+def _layout_item(
+    assignment: Mapping[str, Any], content: _CardContent, due_text: str
+) -> dict[str, Any]:
+    """Serialize one card's text for :func:`build_export_layout`."""
+    return {
+        "id": assignment.get("id"),
+        "title": _normalize_text(assignment.get("title")) or "（无标题）",
+        "title_lines": list(content.title_lines),
+        "content_lines": list(content.content_lines),
+        "content_empty": content.content_empty,
+        "subject": content.subject_name,
+        "level": content.level_name,
+        "due_date": str(assignment.get("due_date") or "").strip(),
+        "due_time": str(assignment.get("due_time") or "").strip(),
+        "due_text": due_text,
+        "attachments": content.attachment_count,
+    }
+
+
+def build_export_layout(
+    assignments: Sequence[Mapping[str, Any]],
+    *,
+    class_name: str = "",
+    scope: str = "all",
+    now: datetime | None = None,
+    font_candidates: Sequence[tuple[str, int]] | None = None,
+) -> dict[str, Any]:
+    """Return the text and geometry plan behind :func:`render_overview_png`.
+
+    This is the stable seam for tests and debugging: it applies the same scope
+    filtering, ordering, wrapping and timeline grouping as the renderer and
+    exposes item text, header/footer labels, canvas size and timeline geometry
+    without needing OCR on the PNG.
+    """
+    plan = _plan_export(
+        assignments,
+        class_name=class_name,
+        scope=scope,
+        now=now,
+        font_candidates=font_candidates,
+    )
+    items: list[dict[str, Any]] = []
+    if plan.scope == "history":
+        for entry in plan.timeline.entries:
+            item = _layout_item(entry.assignment, entry.content, entry.due_text)
+            item.update(
+                {
+                    "top": entry.top,
+                    "height": entry.height,
+                    "date_label": entry.date_label,
+                    "weekday": entry.weekday_label,
+                    "time_label": entry.time_label,
+                    "group_first": entry.group_first,
+                    "group_size": entry.group_size,
+                }
+            )
+            items.append(item)
+    else:
+        for card in plan.cards:
+            item = _layout_item(card.assignment, card.content, card.due_text)
+            item["height"] = card.height
+            items.append(item)
+
+    timeline_payload: dict[str, Any] | None = None
+    if plan.scope == "history":
+        timeline_payload = {
+            "rail_x": TIMELINE_RAIL_X,
+            "label_right_x": TIMELINE_LABEL_RIGHT_X,
+            "card_x": TIMELINE_CARD_X,
+            "card_width": TIMELINE_CARD_WIDTH,
+            "node_offset_y": TIMELINE_NODE_OFFSET_Y,
+            "height": plan.timeline.height,
+            "entries": [
+                {
+                    "index": index,
+                    "top": entry.top,
+                    "height": entry.height,
+                    "node_y": entry.top + TIMELINE_NODE_OFFSET_Y,
+                    "date": entry.date_iso,
+                    "date_label": entry.date_label,
+                    "weekday": entry.weekday_label,
+                    "year": entry.year_label,
+                    "time": entry.time_label,
+                    "group_first": entry.group_first,
+                    "group_size": entry.group_size,
+                }
+                for index, entry in enumerate(plan.timeline.entries)
+            ],
+        }
+    empty_title, empty_subtitle = _empty_state_texts(plan.scope)
+    return {
+        "scope": plan.scope,
+        "width": CANVAS_WIDTH,
+        "height": plan.canvas_height,
+        "class_name": plan.class_name,
+        "generated_at": f"{plan.display_now:%Y-%m-%d %H:%M}",
+        "header": {
+            "brand": plan.header.brand,
+            "title": plan.header.title,
+            "title_lines": list(plan.header.title_lines),
+            "subtitle": plan.header.subtitle,
+            "chips": [chip.text for chip in plan.header.chips],
+        },
+        "footer": {
+            "left": plan.footer_left,
+            "right": plan.footer_right,
+            "text": f"{plan.footer_left} · {plan.footer_right}",
+        },
+        "empty": not plan.ordered,
+        "empty_state": {"title": empty_title, "subtitle": empty_subtitle},
+        "content_top": plan.content_top,
+        "content_height": plan.content_height,
+        "footer_divider_y": plan.footer_divider_y,
+        "footer_text_y": plan.footer_text_y,
+        "items": items,
+        "timeline": timeline_payload,
+        "columns": [
+            [
+                {
+                    "id": layout.assignment.get("id"),
+                    "offset": offset,
+                    "height": layout.height,
+                }
+                for offset, layout in column
+            ]
+            for column in plan.columns
+        ]
+        if plan.scope == "all" and plan.ordered
+        else [],
+    }
 
 
 # -- public entry point ------------------------------------------------------
@@ -987,101 +1592,51 @@ def render_overview_png(
     now: datetime | None = None,
     font_candidates: Sequence[tuple[str, int]] | None = None,
 ) -> bytes:
-    """Render the homework overview as PNG bytes.
+    """Render the overview (``all``) or history timeline (``history``) as PNG.
 
     ``assignments`` uses the public API shape (``title``, ``content``,
     ``subject_name``, ``subject_color``, ``level_name``, ``due_date``,
-    ``due_time``, ``locked``, ``attachments`` ...).  ``scope`` is ``all`` or
-    ``history``.  ``font_candidates`` is mainly for tests; by default local
-    system CJK fonts are discovered automatically.
+    ``due_time``, ``attachments`` ...).  ``scope="all"`` draws only active
+    assignments; ``scope="history"`` draws only overdue assignments on a
+    timeline.  Lock state is never shown.  ``font_candidates`` is mainly for
+    tests; by default local system CJK fonts are discovered automatically.
     """
-    scope = normalize_scope(scope)
-    display_now = _local_naive(now)
-    class_name = _normalize_text(class_name)
-    fonts = _build_fonts(font_candidates)
-    ordered = order_assignments(assignments, scope=scope, now=display_now)
-
-    # Measure first so the canvas can be sized to fit every card.
-    scratch = Image.new("RGB", (CANVAS_WIDTH, 600))
-    scratch_draw = ImageDraw.Draw(scratch)
-    header_bottom = _draw_header(
-        scratch_draw,
+    plan = _plan_export(
+        assignments,
         class_name=class_name,
         scope=scope,
-        display_now=display_now,
-        items=ordered,
-        fonts=fonts,
+        now=now,
+        font_candidates=font_candidates,
     )
-    content_top = header_bottom
-
-    layouts: list[_CardLayout] = []
-    column_heights = [0] * COLUMNS
-    columns: list[list[tuple[int, _CardLayout]]] = [[] for _ in range(COLUMNS)]
-    if ordered:
-        layouts = [
-            _measure_card(item, fonts, now=display_now) for item in ordered
-        ]
-        for layout in layouts:
-            column = min(range(COLUMNS), key=lambda index: column_heights[index])
-            columns[column].append((column_heights[column], layout))
-            column_heights[column] += layout.height + CARD_GAP
-        content_height = max(column_heights) - CARD_GAP
-    else:
-        content_height = EMPTY_CARD_HEIGHT
-
-    content_end = content_top + content_height
-    footer_text_y = content_end + 44
-    canvas_height = footer_text_y + 24 + MARGIN_BOTTOM
-    if canvas_height < MIN_CANVAS_HEIGHT:
-        canvas_height = MIN_CANVAS_HEIGHT
-        footer_text_y = canvas_height - MARGIN_BOTTOM - 20
-    footer_divider_y = footer_text_y - 22
-
-    # Warm paper gradient background.
-    gradient = Image.new("RGB", (1, canvas_height))
-    gradient_pixels = gradient.load()
-    for row in range(canvas_height):
-        ratio = row / max(1, canvas_height - 1)
-        gradient_pixels[0, row] = _mix(PAPER_TOP, PAPER_BOTTOM, ratio)
-    image = gradient.resize((CANVAS_WIDTH, canvas_height))
+    image = _paper_canvas(plan.canvas_height)
     draw = ImageDraw.Draw(image)
+    _draw_header(draw, plan.header, plan.fonts)
 
-    # Decorative header bar: deep green with a gold accent segment.
-    draw.rectangle((0, 0, CANVAS_WIDTH, 8), fill=GREEN)
-    draw.rectangle((0, 0, int(CANVAS_WIDTH * 0.32), 8), fill=ACCENT)
-
-    header_bottom = _draw_header(
-        draw,
-        class_name=class_name,
-        scope=scope,
-        display_now=display_now,
-        items=ordered,
-        fonts=fonts,
-    )
-    content_top = header_bottom
-
-    if ordered:
-        for column_index, entries in enumerate(columns):
-            x = MARGIN_X + column_index * (CARD_WIDTH + COLUMN_GAP)
-            for offset, layout in entries:
-                _draw_card(draw, x, content_top + offset, layout, fonts)
+    if plan.ordered:
+        if plan.scope == "history":
+            _draw_timeline(draw, plan.content_top, plan.timeline, plan.fonts)
+        else:
+            for column_index, entries in enumerate(plan.columns):
+                x = MARGIN_X + column_index * (CARD_WIDTH + COLUMN_GAP)
+                for offset, layout in entries:
+                    _draw_card(draw, x, plan.content_top + offset, layout, plan.fonts)
     else:
         _draw_empty_state(
             draw,
             MARGIN_X,
-            content_top,
+            plan.content_top,
             CANVAS_WIDTH - 2 * MARGIN_X,
-            scope=scope,
-            fonts=fonts,
+            scope=plan.scope,
+            fonts=plan.fonts,
         )
 
     _draw_footer(
         draw,
-        footer_divider_y=footer_divider_y,
-        footer_text_y=footer_text_y,
-        display_now=display_now,
-        item_count=len(ordered),
-        fonts=fonts,
+        footer_divider_y=plan.footer_divider_y,
+        footer_text_y=plan.footer_text_y,
+        footer_left=plan.footer_left,
+        footer_right=plan.footer_right,
+        fonts=plan.fonts,
     )
 
     buffer = io.BytesIO()

@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 #: in 00:00-23:59 is accepted; values such as 24:00, 07:60 or 7:50 are rejected.
 DUE_TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
 
-#: Allowed desktop note height tiers (see also ``settings_payload``).
+#: Deprecated: allowed desktop note height tiers.  v1.5 sizes every homework
+#: card automatically and the new frontend no longer reads this setting; it is
+#: kept in the schema/API so old settings files and API clients keep working.
 NOTE_HEIGHT_TIERS = ("small", "medium", "large", "xlarge")
 DEFAULT_NOTE_HEIGHT_TIER = "xlarge"
 #: Maximum stored length of the optional export folder override.
@@ -41,6 +43,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "on_top": False,
     "autostart": False,
     "window_mode": "desktop",
+    #: Large-screen ("classic") mode: whether the left sidebar starts hidden.
+    "classic_sidebar_hidden": False,
     "lan_ip": "",
     "port": 5080,
     "class_name": "",
@@ -53,6 +57,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "parent_sync_last": {},
     "parent_sync_hourly_full": True,
     "export_dir": "",
+    # Deprecated: kept for backward compatibility; v1.5 ignores this value and
+    # sizes homework cards from their content.
     "note_height_tier": DEFAULT_NOTE_HEIGHT_TIER,
     "window": {"width": 1440, "height": 900},
     "note_window": {"width": 620, "height": 740},
@@ -176,18 +182,41 @@ def validate_export_dir(value: Any) -> str:
 
 
 def sanitize_note_height_tier(value: Any) -> str:
-    """Best-effort note height tier for hand-edited settings files."""
+    """Best-effort note height tier for hand-edited settings files.
+
+    Deprecated in v1.5: retained only for backward compatibility with old
+    settings files; the new frontend sizes cards from their content.
+    """
     if isinstance(value, str) and value.strip() in NOTE_HEIGHT_TIERS:
         return value.strip()
     return DEFAULT_NOTE_HEIGHT_TIER
 
 
 def validate_note_height_tier(value: Any) -> str:
-    """Validate a PUT ``note_height_tier`` value or raise ``ValueError``."""
+    """Validate a PUT ``note_height_tier`` value or raise ``ValueError``.
+
+    Deprecated in v1.5: kept so existing API clients/tests keep working.
+    """
     if isinstance(value, str) and value.strip() in NOTE_HEIGHT_TIERS:
         return value.strip()
     allowed = "、".join(NOTE_HEIGHT_TIERS)
     raise ValueError(f"便签高度档位不正确，只能是 {allowed}。")
+
+
+def sanitize_classic_sidebar_hidden(value: Any) -> bool:
+    """Best-effort large-screen sidebar state for hand-edited settings files.
+
+    Only real JSON booleans are accepted; anything else falls back to ``False``
+    (the sidebar is visible, matching the default UI).
+    """
+    return value if isinstance(value, bool) else False
+
+
+def validate_classic_sidebar_hidden(value: Any) -> bool:
+    """Validate a PUT ``classic_sidebar_hidden`` value (strict boolean)."""
+    if not isinstance(value, bool):
+        raise ValueError("大屏侧边栏设置格式不正确。")
+    return value
 
 
 def _deep_merge(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
@@ -260,6 +289,9 @@ class SettingsStore:
             data["window_mode"] = "desktop"
         if not isinstance(data.get("onboarding_seen"), bool):
             data["onboarding_seen"] = False
+        data["classic_sidebar_hidden"] = sanitize_classic_sidebar_hidden(
+            data.get("classic_sidebar_hidden")
+        )
         data["default_due_time"] = sanitize_due_time(
             data.get("default_due_time"), DEFAULT_DUE_TIME
         )

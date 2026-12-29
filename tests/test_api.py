@@ -6,9 +6,16 @@ import io
 import json
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
-from homework_board.config import SettingsStore
+from homework_board.config import (
+    DEFAULT_SETTINGS,
+    SettingsStore,
+    sanitize_classic_sidebar_hidden,
+    validate_classic_sidebar_hidden,
+)
+from homework_board.paths import resolve_data_dir
 from homework_board.server import create_app
 
 from conftest import FAKE_IPS, HEADERS
@@ -689,3 +696,147 @@ def test_due_time_migration_and_legacy_uploader_setting_cleanup(tmp_path):
     store = SettingsStore(paths.settings)
     assert "uploader_name" not in store.snapshot()
     assert store.snapshot()["class_name"] == "高二（3）班"
+
+
+# ---------------------------------------------------------------------------
+# v1.5: large-screen sidebar visibility (classic_sidebar_hidden)
+# ---------------------------------------------------------------------------
+def test_classic_sidebar_hidden_default_persists_and_roundtrips(app, client):
+    assert DEFAULT_SETTINGS["classic_sidebar_hidden"] is False
+    settings = client.get("/api/settings").get_json()
+    assert settings["classic_sidebar_hidden"] is False
+    board = client.get("/api/board").get_json()
+    assert board["settings"]["classic_sidebar_hidden"] is False
+    # Deprecated note_height_tier is still exposed for old clients/configs.
+    assert settings["note_height_tier"] == "xlarge"
+    assert board["settings"]["note_height_tier"] == "xlarge"
+
+    response = client.put(
+        "/api/settings", json={"classic_sidebar_hidden": True}, headers=HEADERS
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["classic_sidebar_hidden"] is True
+    assert payload["note_height_tier"] == "xlarge"
+    assert client.get("/api/settings").get_json()["classic_sidebar_hidden"] is True
+    assert client.get("/api/board").get_json()["settings"]["classic_sidebar_hidden"] is True
+
+    root = app.extensions["homework_board"]["paths"].root
+    assert SettingsStore(root / "settings.json").snapshot()["classic_sidebar_hidden"] is True
+
+    restarted = create_app(root, port=5080, ips_provider=lambda: list(FAKE_IPS))
+    with restarted.test_client() as other:
+        assert other.get("/api/settings").get_json()["classic_sidebar_hidden"] is True
+        reset = other.put(
+            "/api/settings", json={"classic_sidebar_hidden": False}, headers=HEADERS
+        )
+        assert reset.status_code == 200
+        assert reset.get_json()["classic_sidebar_hidden"] is False
+        # Old clients can still write the deprecated note_height_tier without
+        # disturbing the new sidebar setting.
+        compat = other.put(
+            "/api/settings", json={"note_height_tier": "medium"}, headers=HEADERS
+        )
+        assert compat.status_code == 200
+        assert compat.get_json()["note_height_tier"] == "medium"
+        assert compat.get_json()["classic_sidebar_hidden"] is False
+
+    third = create_app(root, port=5080, ips_provider=lambda: list(FAKE_IPS))
+    final = third.test_client().get("/api/settings").get_json()
+    assert final["classic_sidebar_hidden"] is False
+    assert final["note_height_tier"] == "medium"
+
+
+def test_classic_sidebar_hidden_rejects_non_booleans(client):
+    invalid_values = [None, "yes", "true", "false", "1", 1, 0, 1.0, [], {}, ["yes"]]
+    for value in invalid_values:
+        response = client.put(
+            "/api/settings",
+            json={"classic_sidebar_hidden": value},
+            headers=HEADERS,
+        )
+        assert response.status_code == 400, value
+        error = response.get_json()["error"]
+        assert "格式不正确" in error
+        assert "侧边栏" in error
+
+    # A rejected update must not persist anything or partially apply other keys.
+    partial = client.put(
+        "/api/settings",
+        json={"font_scale": 1.2, "classic_sidebar_hidden": "yes"},
+        headers=HEADERS,
+    )
+    assert partial.status_code == 400
+    current = client.get("/api/settings").get_json()
+    assert current["font_scale"] == 1.0
+    assert current["classic_sidebar_hidden"] is False
+
+    invalid_body = client.put(
+        "/api/settings", json=["classic_sidebar_hidden"], headers=HEADERS
+    )
+    assert invalid_body.status_code == 400
+
+    ok = client.put(
+        "/api/settings", json={"classic_sidebar_hidden": True}, headers=HEADERS
+    )
+    assert ok.status_code == 200
+    assert ok.get_json()["classic_sidebar_hidden"] is True
+
+    remote = client.put(
+        "/api/settings",
+        json={"classic_sidebar_hidden": False},
+        headers=HEADERS,
+        environ_base=REMOTE,
+    )
+    assert remote.status_code == 403
+    assert remote.get_json()["code"] == "local_only"
+    assert client.get("/api/settings").get_json()["classic_sidebar_hidden"] is True
+    remote_get = client.get("/api/settings", environ_base=REMOTE)
+    assert remote_get.status_code == 403
+
+
+def test_classic_sidebar_hidden_sanitizes_old_and_hand_edited_settings(tmp_path):
+    # Strict boolean helpers used by load/sanitise and PUT validation.
+    assert sanitize_classic_sidebar_hidden(True) is True
+    assert sanitize_classic_sidebar_hidden(False) is False
+    for bad in (None, "true", "yes", "1", 1, 0, 1.0, [], {}, ["yes"]):
+        assert sanitize_classic_sidebar_hidden(bad) is False, bad
+    assert validate_classic_sidebar_hidden(True) is True
+    assert validate_classic_sidebar_hidden(False) is False
+    for bad in (None, "true", "yes", 1, 0, 1.0, [], {}):
+        with pytest.raises(ValueError):
+            validate_classic_sidebar_hidden(bad)
+
+    # Hand-edited invalid value sanitises to False instead of crashing.
+    legacy_root = tmp_path / "legacy-sidebar"
+    paths = resolve_data_dir(legacy_root)
+    paths.settings.write_text(
+        json.dumps(
+            {"class_name": "高二（3）班", "classic_sidebar_hidden": "yes"},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    store = SettingsStore(paths.settings)
+    snapshot = store.snapshot()
+    assert snapshot["classic_sidebar_hidden"] is False
+    assert snapshot["class_name"] == "高二（3）班"
+    assert snapshot["note_height_tier"] == "xlarge"  # legacy default intact
+    app = create_app(legacy_root, port=5080, ips_provider=lambda: list(FAKE_IPS))
+    body = app.test_client().get("/api/settings").get_json()
+    assert body["classic_sidebar_hidden"] is False
+    assert body["note_height_tier"] == "xlarge"
+
+    # Explicit true survives reload; a missing field defaults to false.
+    paths.settings.write_text(
+        json.dumps({"classic_sidebar_hidden": True}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    assert SettingsStore(paths.settings).snapshot()["classic_sidebar_hidden"] is True
+    paths.settings.write_text(
+        json.dumps({"class_name": "高二（4）班"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    reloaded = SettingsStore(paths.settings).snapshot()
+    assert reloaded["classic_sidebar_hidden"] is False
+    assert reloaded["class_name"] == "高二（4）班"

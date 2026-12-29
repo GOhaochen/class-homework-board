@@ -135,13 +135,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--browser",
         action="store_true",
-        help="用默认浏览器打开普通窗口界面，不创建独立窗口",
+        help="用默认浏览器打开大屏模式界面，不创建独立窗口",
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
         "--classic",
         action="store_true",
-        help="强制使用普通窗口模式（不带桌面悬浮便签层）",
+        help="强制使用大屏模式（不带桌面悬浮便签层）",
     )
     mode_group.add_argument(
         "--desktop",
@@ -248,6 +248,19 @@ def _acquire_single_instance() -> bool:
 def _activate_existing_window() -> bool:
     if not IS_WINDOWS:
         return False
+    # Robust path: enumerate top-level windows and rank them by title suffix
+    # (``<班级名> · 班级作业板``), process image and WinForms class.  This also
+    # handles a cleared/changed page title, minimized/hidden/maximized/fullscreen
+    # windows and a launcher process that lacks foreground permission (see
+    # ``winwindow.activate_window``: AllowSetForegroundWindow,
+    # BringWindowToTop, AttachThreadInput and a topmost Z-order fallback).
+    try:
+        if winwindow.activate_app_window(APP_NAME):
+            return True
+    except Exception:
+        LOGGER.debug("枚举顶层窗口唤起失败，尝试 FindWindowW 回退", exc_info=True)
+    # Fallback: exact window title (kept for compatibility and for a window
+    # whose title is still plain APP_NAME before the page changes it).
     try:
         from ctypes import wintypes
 
@@ -262,14 +275,36 @@ def _activate_existing_window() -> bool:
         user32.ShowWindow.restype = wintypes.BOOL
         user32.SetForegroundWindow.argtypes = [wintypes.HWND]
         user32.SetForegroundWindow.restype = wintypes.BOOL
+        allow_foreground = getattr(user32, "AllowSetForegroundWindow", None)
+        if allow_foreground is not None:
+            allow_foreground.argtypes = [wintypes.DWORD]
+            allow_foreground.restype = wintypes.BOOL
+        bring_to_top = getattr(user32, "BringWindowToTop", None)
+        if bring_to_top is not None:
+            bring_to_top.argtypes = [wintypes.HWND]
+            bring_to_top.restype = wintypes.BOOL
         hwnd = user32.FindWindowW(None, APP_NAME)
         if not hwnd:
             return False
+        if allow_foreground is not None:
+            allow_foreground(0xFFFFFFFF)  # ASFW_ANY
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE only when minimized
         else:
             user32.ShowWindow(hwnd, 5)  # SW_SHOW: keep maximized / visible state
+        if bring_to_top is not None:
+            bring_to_top(hwnd)
         foreground = user32.SetForegroundWindow(hwnd)
+        if not foreground:
+            # Same foreground-lock problem as the EnumWindows path: retry with
+            # the full AttachThreadInput/topmost helper.  Returning False here
+            # would let the caller keep polling and eventually show a browser
+            # page instead of failing silently.
+            LOGGER.info(
+                "FindWindowW 回退未取得前台，尝试完整激活流程：hwnd=%s",
+                int(hwnd),
+            )
+            return bool(winwindow.activate_window(int(hwnd)))
         LOGGER.info(
             "唤起已有窗口：hwnd=%s，前台=%s",
             int(hwnd),
@@ -979,7 +1014,7 @@ def _ensure_classic_taskbar_icon(window: Any) -> None:
     try:
         winwindow.set_taskbar_visible(hwnd, True)
     except Exception:
-        LOGGER.debug("确保普通窗口任务栏图标失败", exc_info=True)
+        LOGGER.debug("确保大屏模式任务栏图标失败", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1472,7 +1507,7 @@ def main(argv: list[str] | None = None) -> int:
     if gui_mode:
         LOGGER.info(
             "启动方式：%s",
-            "桌面悬浮便签" if desktop_mode else "普通窗口",
+            "桌面悬浮便签" if desktop_mode else "大屏模式",
         )
 
     if args.no_window:
@@ -1486,8 +1521,8 @@ def main(argv: list[str] | None = None) -> int:
             settings = store.snapshot()
             local_url = f"http://127.0.0.1:{settings.get('port', 5080)}/"
             LOGGER.warning(
-                "检测到已有实例的互斥体，但等待后仍未找到窗口（可能正在启动/退出）；"
-                "已尝试打开现有页面：%s",
+                "检测到已有实例的互斥体，但等待后仍未找到可唤起窗口或未能将其置前"
+                "（可能正在启动/退出，或被 Windows 前台锁拒绝）；已改用浏览器打开现有页面：%s",
                 local_url,
             )
             webbrowser.open(local_url)
@@ -1562,7 +1597,7 @@ def main(argv: list[str] | None = None) -> int:
                 if desktop_mode:
                     message = (
                         "未检测到 Microsoft Edge WebView2 运行库。\n\n"
-                        "桌面悬浮便签需要 WebView2；本次将用默认浏览器打开普通窗口模式。\n"
+                        "桌面悬浮便签需要 WebView2；本次将用默认浏览器打开大屏模式。\n"
                         "作业、手机扫码上传、预设和倒计日都可以正常使用。\n"
                         "安装 WebView2 后再打开本软件，即可显示桌面便签。\n"
                         "下载：https://developer.microsoft.com/microsoft-edge/webview2/"
@@ -1787,7 +1822,7 @@ def _run_desktop_window(
             restart_plan["target"] = normalized
             close_started.set()
         if normalized in {"desktop", "classic"}:
-            label = "桌面便签" if normalized == "desktop" else "普通窗口"
+            label = "桌面便签" if normalized == "desktop" else "大屏模式"
             LOGGER.info("显示方式将切换为%s，正在关闭窗口并自动重启……", label)
         else:
             LOGGER.info("便签宽度已保存，正在关闭窗口并自动重启……")
@@ -1928,7 +1963,7 @@ def _run_native_window(
             restart_plan["target"] = normalized
             close_started.set()
         if normalized in {"desktop", "classic"}:
-            label = "桌面便签" if normalized == "desktop" else "普通窗口"
+            label = "桌面便签" if normalized == "desktop" else "大屏模式"
             LOGGER.info("显示方式将切换为%s，正在关闭窗口并自动重启……", label)
         else:
             LOGGER.info("正在关闭窗口并自动重启……")
@@ -1988,13 +2023,43 @@ def _run_native_window(
         except Exception:
             LOGGER.debug("保存窗口尺寸失败", exc_info=True)
 
+    centered = {"done": False}
+
+    def center_once() -> None:
+        """Center the classic/large-screen window once, as soon as it exists.
+
+        Called from both ``shown`` and ``loaded``: the first event may fire
+        before the window handle/geometry is usable, while the second is a
+        safety net.  Once centered (or once the user has maximized/fullscreen),
+        later activations/focus changes must never pull the window back, so the
+        flag is sticky.  Maximized and fullscreen windows are left untouched.
+        """
+        if centered["done"]:
+            return
+        if getattr(bridge, "_is_fullscreen_now", False):
+            return
+        hwnd = _window_hwnd(window)
+        if not hwnd:
+            return
+        try:
+            if winwindow.is_window_zoomed(hwnd):
+                return
+        except Exception:
+            LOGGER.debug("读取窗口最大化状态失败，仍尝试居中", exc_info=True)
+        if winwindow.center_window(hwnd):
+            centered["done"] = True
+
+    def on_shown() -> None:
+        center_once()
+
     def before_show() -> None:
         _ensure_classic_taskbar_icon(window)
 
     def after_loaded() -> None:
         _apply_window_icon(window)
+        center_once()
         _schedule_dpi_validation(
-            window, width, height, frameless=False, label="普通窗口"
+            window, width, height, frameless=False, label="大屏模式"
         )
 
     if not restart_available:
@@ -2002,6 +2067,7 @@ def _run_native_window(
             "无法构建自动重启命令，切换显示方式将提示手动退出后重新打开"
         )
     window.events.before_show += before_show
+    window.events.shown += on_shown
     window.events.closing += on_closing
     window.events.loaded += after_loaded
     LOGGER.info("打开桌面窗口：%s×%s", width, height)
