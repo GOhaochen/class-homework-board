@@ -266,7 +266,7 @@ def main() -> int:
             wait_for_health(port)
             base = f"http://127.0.0.1:{port}"
             board_meta = fetch_json(base + "/api/board")
-            assert board_meta["app"]["version"] == "1.5.0"
+            assert board_meta["app"]["version"] == "1.5.1"
             assert board_meta["default_due_time"] == "07:50"
             assert board_meta["settings"]["default_due_time"] == "07:50"
             # Give the board a class name so the classic topbar swap can be
@@ -345,7 +345,24 @@ def main() -> int:
                 assert page.locator("#brandSub").inner_text() == "班级作业板"
                 assert page.locator("#clockAlmanacBtn").count() == 0
                 assert page.locator("#clockBox").get_attribute("role") == "button"
-                assert "点击卡片查看今日天时" in page.locator(".clock-hint").inner_text()
+                # v1.5.1: no visible “点击卡片查看今日天时” hint anywhere; the
+                # clock time is enlarged and centred in the classic topbar.
+                assert page.locator(".clock-hint").count() == 0
+                assert "点击卡片查看今日天时" not in page.locator("body").inner_text()
+                classic_clock = page.evaluate(
+                    """() => {
+                        const box = document.querySelector("#clockBox").getBoundingClientRect();
+                        const time = document.querySelector("#timeText");
+                        const rect = time.getBoundingClientRect();
+                        return {
+                            fontSize: parseFloat(getComputedStyle(time).fontSize),
+                            dx: Math.abs((rect.left + rect.right) / 2 - (box.left + box.right) / 2),
+                            dateVisible: Boolean(document.querySelector("#dateText")?.offsetParent),
+                        };
+                    }"""
+                )
+                assert classic_clock["fontSize"] >= 34, classic_clock
+                assert classic_clock["dx"] <= 2.5, classic_clock
                 assert page.locator(".nav-item").count() == 10
                 assert page.locator(".empty-state").is_visible()
                 assert page.locator("#emptyGuideBtn").is_visible()
@@ -512,7 +529,7 @@ def main() -> int:
                     "document.querySelector('#defaultDueTimeHint').textContent.includes('07:50')"
                 )
                 page.locator('[data-settings-tab="about"]').click()
-                assert page.locator("#aboutVersionInline").inner_text() == "1.5.0"
+                assert page.locator("#aboutVersionInline").inner_text() == "1.5.1"
                 # v1.5.0: 关于 → 更新日志 reads the bundled CHANGELOG.md.
                 page.locator("#aboutChangelogBtn").click()
                 page.wait_for_function("document.querySelector('#changelogDialog')?.open === true")
@@ -966,11 +983,11 @@ def main() -> int:
                         };
                     }"""
                 )
-                # The window height is auto-fitted and capped by the work area;
-                # the taller cards require scrolling and at least one card is
-                # fully visible without scrolling.
-                assert note_fit["noteH"] <= 632.5, note_fit
-                assert note_fit["noteB"] <= 656, note_fit
+                # v1.5.1: the note window fills the work area (fixed bottom at
+                # 656 - 8 = 648), the dock/QR are pinned to that bottom edge and
+                # overflowing cards scroll inside the content area.
+                assert abs(note_fit["noteH"] - 632) <= 1.5, note_fit
+                assert abs(note_fit["noteB"] - 648) <= 1.5, note_fit
                 assert note_fit["fullCards"] >= 1, note_fit
                 assert note_fit["gridScroll"] > note_fit["gridClient"] + 20, note_fit
                 # Titles and bodies are shown in full (no ellipsis/clamp).
@@ -1140,18 +1157,29 @@ def main() -> int:
                 note_page.wait_for_timeout(500)
                 assert note_page.locator("#desktopAlmanacBtn").count() == 0
                 assert note_page.locator(".desktop-clock").get_attribute("role") == "button"
-                hint_text = note_page.locator(".desktop-clock-hint").inner_text()
-                assert "点击卡片查看今日天时" in hint_text
-                # The hint is plain text, not a pill/button.
-                hint_style = note_page.evaluate(
+                # v1.5.1 removed the visible “点击卡片查看今日天时” hint; the
+                # whole clock card remains clickable.  Its time is enlarged and
+                # horizontally centred in the note's date/time bar.
+                assert note_page.locator(".desktop-clock-hint").count() == 0
+                assert "点击卡片查看今日天时" not in note_page.locator("body").inner_text()
+                note_clock = note_page.evaluate(
                     """() => {
-                        const el = document.querySelector(".desktop-clock-hint");
-                        const s = getComputedStyle(el);
-                        return {bg: s.backgroundColor, border: s.borderTopWidth, radius: s.borderRadius};
+                        const box = document.querySelector("#desktopClock").getBoundingClientRect();
+                        const time = document.querySelector("#desktopTimeText");
+                        const rect = time.getBoundingClientRect();
+                        const cls = document.querySelector("#desktopClassName").getBoundingClientRect();
+                        return {
+                            fontSize: parseFloat(getComputedStyle(time).fontSize),
+                            dx: Math.abs((rect.left + rect.right) / 2 - (box.left + box.right) / 2),
+                            overlap: Math.min(rect.left, cls.right) > Math.max(rect.right, cls.left),
+                            clockH: box.height,
+                        };
                     }"""
                 )
-                assert hint_style["bg"] in ("rgba(0, 0, 0, 0)", "transparent"), hint_style
-                assert hint_style["border"] in ("0px", "0"), hint_style
+                assert note_clock["fontSize"] >= 30, note_clock
+                assert note_clock["dx"] <= 2.5, note_clock
+                assert not note_clock["overlap"], note_clock
+                assert abs(note_clock["clockH"] - 59.2) <= 2, note_clock
 
                 # 8c) Clicking the date/time card opens the offline almanac
                 # (lunar date, solar term, sun position, geography fact) and
@@ -1195,9 +1223,10 @@ def main() -> int:
                 assert abs(settled["clock"]["top"] - 16) <= 1, "便签顶部应固定"
                 assert abs(settled["countdown"]["w"] - settled["clock"]["w"]) <= 1
                 assert abs(settled["grid"]["w"] - settled["clock"]["w"]) <= 1
-                assert settled["dock"]["b"] <= 656 and settled["qr"]["b"] <= 656
-                assert abs(settled["dock"]["b"] - settled["noteB"]) <= 2, "工具条应跟随便签底边"
-                assert abs(settled["qr"]["b"] - settled["noteB"]) <= 2, "二维码应跟随便签底边"
+                assert abs(settled["dock"]["b"] - 648) <= 2, "工具条应固定在便签/窗口底部"
+                assert abs(settled["qr"]["b"] - 648) <= 2, "二维码应固定在便签/窗口底部"
+                assert abs(settled["dock"]["b"] - settled["qr"]["b"]) <= 2, "工具条与二维码底边应对齐"
+                assert abs(settled["noteB"] - 648) <= 1.5, settled
 
                 # Dock and QR are attached to the note's bottom edge, which is
                 # above the window bottom after auto-fit.
@@ -1275,6 +1304,35 @@ def main() -> int:
                 note_page.locator("#assignmentContent").fill("桌面便签测试")
                 note_page.locator("#assignmentSaveBtn").click()
                 note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.wait_for()
+                # v1.5.1: after adding homework the note must settle instantly —
+                # no flicker/opacity fade, no note-height oscillation, no card
+                # layout dance.  Sample the live layout for ~2.6s across the
+                # 2.5s board poll boundary.
+                flicker = note_page.evaluate(
+                    """async () => {
+                        const frames = [];
+                        const t0 = performance.now();
+                        while (performance.now() - t0 < 2600) {
+                            const page = document.querySelector(".desktop-page");
+                            const style = getComputedStyle(page);
+                            const cards = [...document.querySelectorAll(".assignment-card")];
+                            frames.push({
+                                noteH: parseFloat(style.getPropertyValue("--note-height")),
+                                noteB: parseFloat(style.getPropertyValue("--note-bottom")),
+                                count: cards.length,
+                                opacities: cards.map((card) => getComputedStyle(card).opacity),
+                                heights: cards.map((card) => Math.round(card.getBoundingClientRect().height * 10) / 10),
+                            });
+                            await new Promise((resolve) => setTimeout(resolve, 80));
+                        }
+                        return frames;
+                    }"""
+                )
+                assert len(flicker) >= 20, len(flicker)
+                assert {round(frame["noteH"], 1) for frame in flicker} == {632.0}, sorted({f["noteH"] for f in flicker})
+                assert {round(frame["noteB"], 1) for frame in flicker} == {648.0}, sorted({f["noteB"] for f in flicker})
+                assert all(op == "1" for frame in flicker for op in frame["opacities"]), "卡片不应反复淡入淡出"
+                assert len({tuple(frame["heights"]) for frame in flicker}) == 1, "添加后卡片高度不应持续抖动"
                 # Delete is available inside the edit dialog (no trash button on the note).
                 note_page.locator(".assignment-card").filter(has_text="桌面便签测试").first.locator(".card-content").click()
                 note_page.locator("#assignmentDeleteBtn").click()
@@ -1411,11 +1469,14 @@ def main() -> int:
                             };
                         }"""
                     )
-                    assert empty_layout["noteH"] < 600, f"空状态便签应收短：{empty_layout}"
-                    assert empty_layout["noteB"] < 640, f"空状态便签底边不应贴屏幕底部：{empty_layout}"
+                    # v1.5.1: even with no homework, the window fills the work
+                    # area and the dock + QR stay pinned to its bottom edge.
+                    assert abs(empty_layout["noteH"] - 632) <= 1.5, empty_layout
+                    assert abs(empty_layout["noteB"] - 648) <= 1.5, empty_layout
                     assert empty_layout["empty"]["b"] < empty_layout["dock"]["top"] + 20, empty_layout
-                    assert abs(empty_layout["dock"]["b"] - empty_layout["noteB"]) <= 2, empty_layout
-                    assert abs(empty_layout["qr"]["b"] - empty_layout["noteB"]) <= 2, empty_layout
+                    assert abs(empty_layout["dock"]["b"] - 648) <= 2, empty_layout
+                    assert abs(empty_layout["qr"]["b"] - 648) <= 2, empty_layout
+                    assert "点击卡片查看今日天时" not in empty_page.locator("body").inner_text()
                     empty_ctx.close()
                 finally:
                     empty_proc.terminate()

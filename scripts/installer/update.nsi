@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "班级作业板"
-!define APP_VERSION "1.5.0"
+!define APP_VERSION "1.5.1"
 !define APP_PUBLISHER "BD1BWG"
 !define APP_ID "ClassHomeworkBoard"
 
@@ -41,7 +41,7 @@
   RMDir /r "$INSTDIR\tests"
   RMDir /r "$INSTDIR\__pycache__"
   ; A legacy app.py (for example copied from a source checkout or left by an
-  ; older package) must never shadow app.pyc; v1.5.0's launcher prefers
+  ; older package) must never shadow app.pyc; the launcher prefers
   ; app.pyc, and updates remove app.py as well.
   SetFileAttributes "$INSTDIR\app.py" NORMAL
   Delete "$INSTDIR\app.py"
@@ -65,7 +65,7 @@
 
 !macro EnsureNoLegacyAppSource
   ; Post-copy sweep: even if an older file was read-only or a payload ever
-  ; ships one, app.py must not remain next to app.pyc (v1.5.0).
+  ; ships one, app.py must not remain next to app.pyc (as of v1.5.0).
   SetFileAttributes "$INSTDIR\app.py" NORMAL
   Delete "$INSTDIR\app.py"
 !macroend
@@ -88,8 +88,10 @@
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\班级作业板.exe" "" "$INSTDIR\assets\app.ico" 0 SW_SHOWNORMAL "" "教室白板作业看板"
   ; v1.5.0 renamed the old “普通窗口” to 大屏模式; drop the stale shortcut.
+  ; v1.5.1: 大屏模式.lnk points directly at the launcher exe with --classic
+  ; (the Go launcher switches mode/raises the existing window; 大屏模式.bat stays as a compat entry).
   Delete "$SMPROGRAMS\${APP_NAME}\普通窗口模式.lnk"
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\大屏模式.lnk" "$INSTDIR\大屏模式.bat" "" "$INSTDIR\assets\app.ico" 0 SW_SHOWNORMAL "" "以大屏模式启动（完整管理界面）"
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\大屏模式.lnk" "$INSTDIR\班级作业板.exe" "--classic" "$INSTDIR\assets\app.ico" 0 SW_SHOWNORMAL "" "以大屏模式启动（完整管理界面）"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\教师快速上手.lnk" "$INSTDIR\docs\班级作业板-教师快速上手.pdf"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
 !macroend
@@ -144,7 +146,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 ManifestSupportedOS Win10
 
-VIProductVersion "1.5.0.0"
+VIProductVersion "1.5.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
@@ -156,7 +158,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "欢迎更新 ${APP_NAME} 到 ${APP_VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "本更新包只替换程序文件，不会修改、覆盖或删除 data 数据文件夹。$\r$\n$\r$\n安装前请退出正在运行的班级作业板；更新程序会尝试自动关闭它。$\r$\n$\r$\n已有作业、附件、设置、倒计日与天气缓存都会保留；v1.3.0 的“家长页”配置与推送令牌原样保留，升级后在“设置 → 三方共阅”继续使用。若旧目录有独立同步脚本的 parent-sync.json，仍只在启动时导入地址与令牌（不会自动启用）。$\r$\n$\r$\n本次更新会清理旧版遗留的 app.py，并让启动器优先运行 app.pyc；若曾把源码文件复制到安装目录，升级后无需手动删除。$\r$\n$\r$\n1.5.0 新增：单张便签自动档与内容完整显示、窗口按内容自适应；日期输入统一 YYYY/MM/DD；原“普通窗口”更名“大屏模式”（启动居中、可隐藏侧边栏、点击便签编辑）；关于页更新日志；今日天时未来天气；导出仅未截止、无锁定、历史时间轴。"
+!define MUI_WELCOMEPAGE_TEXT "本更新包只替换程序文件，不会修改、覆盖或删除 data 数据文件夹。$\r$\n$\r$\n安装前请退出正在运行的班级作业板；更新程序会尝试自动关闭它。$\r$\n$\r$\n已有作业、附件、设置、倒计日与天气缓存都会保留；v1.3.0 的“家长页”配置与推送令牌原样保留，升级后在“设置 → 三方共阅”继续使用。若旧目录有独立同步脚本的 parent-sync.json，仍只在启动时导入地址与令牌（不会自动启用）。$\r$\n$\r$\n本次更新会清理旧版遗留的 app.py，并让启动器优先运行 app.pyc；若曾把源码文件复制到安装目录，升级后无需手动删除。$\r$\n$\r$\n1.5.1 修复：便签窗口固定占满工作区高度，底部工具条与二维码始终贴窗口底部（空状态/作业少时也一样），内容超出在便签内滚动；添加、编辑或删除作业后不再闪烁；移除“点击卡片查看今日天时”提示，时间放大并居中；大屏模式/窗口模式快捷方式优先唤起已有窗口并写入启动诊断日志（%LOCALAPPDATA%\ClassHomeworkBoard\launcher.log）；点大屏模式快捷方式时若当前是便签模式会自动切换到大屏（同模式/无参数只唤起）；旧版“普通窗口”快捷方式会被“大屏模式”替换。$\r$\n$\r$\n从 v1.5.0 或更早版本升级：作业、附件、设置、三方共阅配置、令牌与导出路径全部保留，数据库结构不变。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\班级作业板.exe"

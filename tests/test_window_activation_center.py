@@ -11,6 +11,7 @@ machine are driven through monkeypatched ``_user32``/``_kernel32`` objects.
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import sys
 import threading
@@ -77,6 +78,9 @@ def _cand(
         "高一(3)班·班级作业板",
         "高一 3 班 ·  班级作业板 ",
         "高一 · 2 班 · 班级作业板",
+        "高一（3）班 · 班级作业板",
+        "高一（3）班· 班级作业板",
+        "  高一（3）班 · 班级作业板  ",
         "· 班级作业板",
         "班级作业板 · 班级作业板",
     ],
@@ -1290,3 +1294,203 @@ def test_classic_small_window_resize_from_fullscreen_centers(monkeypatch, tmp_pa
     assert window.fullscreen_toggles == 1
     assert calls == [("resize", 0x1234, 1200, 760), ("center", 0x1234)]
     assert store.snapshot()["window"] == {"width": 1200, "height": 760}
+
+
+# ---------------------------------------------------------------------------
+# v1.5.1: stricter activation success + shared launcher diagnostic log
+# ---------------------------------------------------------------------------
+def _install_full_activate_env(monkeypatch, *, iconic, visible):
+    """Install a complete fake user32 for visible-state tracking tests."""
+    calls = []
+    state = {"iconic": iconic, "visible": visible}
+
+    def is_window(hwnd):
+        return True
+
+    def is_iconic(hwnd):
+        return state["iconic"]
+
+    def is_window_visible(hwnd):
+        return state["visible"]
+
+    def show_window(hwnd, command):
+        calls.append(("show", _h(hwnd), command))
+        previous = state["visible"]
+        if command == winwindow.SW_RESTORE:
+            state["iconic"] = False
+        elif command == winwindow.SW_SHOW:
+            state["visible"] = True
+        return 1 if previous else 0
+
+    def set_foreground(hwnd):
+        calls.append(("set_foreground", _h(hwnd)))
+        return False  # Windows refuses the foreground lock
+
+    def get_foreground():
+        return 0x999
+
+    def attach(current, target, attach):
+        calls.append(("attach", current, target, bool(attach)))
+        return False  # AttachThreadInput also refused
+
+    def set_window_pos(hwnd, insert_after, x, y, width, height, flags):
+        calls.append(("set_window_pos", _h(hwnd), flags))
+        return False  # topmost round-trip fails
+
+    user32 = SimpleNamespace(
+        IsWindow=FakeFn(is_window),
+        IsIconic=FakeFn(is_iconic),
+        IsWindowVisible=FakeFn(is_window_visible),
+        ShowWindow=FakeFn(show_window),
+        SetForegroundWindow=FakeFn(set_foreground),
+        BringWindowToTop=FakeFn(lambda hwnd: True),
+        AllowSetForegroundWindow=FakeFn(lambda pid: True),
+        GetForegroundWindow=FakeFn(get_foreground),
+        GetWindowThreadProcessId=FakeFn(
+            lambda hwnd, pid_ref: {0x999: 200, 0x4444: 300}.get(_h(hwnd), 0)
+        ),
+        AttachThreadInput=FakeFn(attach),
+        SetFocus=FakeFn(lambda hwnd: True),
+        GetWindowLongPtrW=FakeFn(lambda hwnd, index: 0),
+        GetWindowLongW=FakeFn(lambda hwnd, index: 0),
+        SetWindowPos=FakeFn(set_window_pos),
+    )
+    kernel32 = SimpleNamespace(GetCurrentThreadId=FakeFn(lambda: 100))
+    monkeypatch.setattr(winwindow, "IS_WINDOWS", True)
+    monkeypatch.setattr(winwindow, "_user32", lambda: user32)
+    monkeypatch.setattr(winwindow, "_kernel32", lambda: kernel32)
+    return calls, state
+
+
+def test_activate_window_bare_minimized_restore_is_not_success(monkeypatch):
+    # The window is minimized and gets restored, but Windows refuses both
+    # SetForegroundWindow and the topmost raise.  Returning True here would
+    # make _wait_for_single_instance stop polling and never open the browser
+    # fallback, i.e. "nothing happened" for the user.
+    calls, state = _install_full_activate_env(
+        monkeypatch, iconic=True, visible=True
+    )
+    assert winwindow.activate_window(0x4444) is False
+    assert ("show", 0x4444, winwindow.SW_RESTORE) in calls
+    assert state["iconic"] is False  # restored, but still covered/not foreground
+    assert any(call[0] == "set_window_pos" for call in calls)
+
+
+def test_activate_window_hidden_to_visible_counts_as_revealed(monkeypatch):
+    # A fully hidden window that becomes visible is a real success even when
+    # foreground/raise are refused: the user could not see it before.
+    calls, state = _install_full_activate_env(
+        monkeypatch, iconic=False, visible=False
+    )
+    assert winwindow.activate_window(0x4444) is True
+    assert ("show", 0x4444, winwindow.SW_SHOW) in calls
+    assert state["visible"] is True
+
+
+def test_activate_window_visible_covered_without_raise_is_failure(monkeypatch):
+    calls, _state = _install_full_activate_env(
+        monkeypatch, iconic=False, visible=True
+    )
+    assert winwindow.activate_window(0x4444) is False
+    assert ("show", 0x4444, winwindow.SW_SHOW) in calls
+
+
+def test_activate_window_logs_formatted_activation_result(monkeypatch, caplog):
+    # v1.5.0's log call had more placeholders than arguments, so logging raised
+    # TypeError inside emit and the activation diagnostic never reached
+    # app.log.  Keep the format string and arguments in sync.
+    caplog.set_level(logging.INFO, logger="homework_board.winwindow")
+    _install_activate_env(monkeypatch, iconic=True)
+    assert winwindow.activate_window(0x7777) is True
+    messages = []
+    for record in caplog.records:
+        if "激活已有窗口" in record.getMessage():
+            messages.append(record.getMessage())
+    assert messages, "激活已有窗口 log record missing"
+    assert any("成功=True" in message for message in messages)
+    assert any("仍最小化=False" in message for message in messages)
+    assert any("hwnd=30583" in message for message in messages)  # 0x7777
+
+
+def test_launcher_diagnostic_log_writes_and_rotates(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "IS_WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    log_path = tmp_path / "ClassHomeworkBoard" / "launcher.log"
+
+    launcher._log_launcher_diagnostic("second-instance: hello\ncontinued")
+    text = log_path.read_text(encoding="utf-8")
+    assert f"app[{os.getpid()}]:" in text
+    assert "second-instance: hello continued" in text
+
+    # >512 KiB rotates to launcher.log.1 and starts a fresh file.
+    log_path.write_text("OLD\n" + "x" * (600 * 1024), encoding="utf-8")
+    launcher._log_launcher_diagnostic("after rotation")
+    backup = tmp_path / "ClassHomeworkBoard" / "launcher.log.1"
+    assert backup.exists()
+    assert backup.read_text(encoding="utf-8").startswith("OLD\n")
+    assert backup.stat().st_size > 512 * 1024
+    assert log_path.stat().st_size < 512 * 1024
+    assert "after rotation" in log_path.read_text(encoding="utf-8")
+
+
+def test_launcher_diagnostic_log_skips_when_localappdata_missing(monkeypatch):
+    monkeypatch.setattr(launcher, "IS_WINDOWS", True)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.delenv("LocalAppData", raising=False)
+    assert launcher._launcher_log_path() is None
+    launcher._log_launcher_diagnostic("must not raise")  # silently ignored
+
+
+def test_wait_for_single_instance_logs_activation_diagnostics(monkeypatch):
+    messages = []
+    monkeypatch.setattr(launcher, "IS_WINDOWS", True)
+    monkeypatch.setattr(launcher, "_acquire_single_instance", lambda: False)
+    monkeypatch.setattr(launcher, "_activate_existing_window", lambda: True)
+    monkeypatch.setattr(launcher, "_log_launcher_diagnostic", messages.append)
+
+    assert launcher._wait_for_single_instance(timeout=0.1, interval=0.01) == (False, True)
+    assert any("mutex already held" in item for item in messages)
+    assert any("activated on first attempt" in item for item in messages)
+
+
+def test_wait_for_single_instance_logs_failure_for_browser_fallback(monkeypatch):
+    messages = []
+    monkeypatch.setattr(launcher, "IS_WINDOWS", True)
+    monkeypatch.setattr(launcher, "_acquire_single_instance", lambda: False)
+    monkeypatch.setattr(launcher, "_activate_existing_window", lambda: False)
+    monkeypatch.setattr(launcher, "_log_launcher_diagnostic", messages.append)
+
+    assert launcher._wait_for_single_instance(timeout=0.05, interval=0.01) == (False, False)
+    assert any("first activation attempt failed" in item for item in messages)
+    assert any("not activated within" in item for item in messages)
+
+
+def test_app_activate_existing_window_logs_enumwindows_fallback(monkeypatch):
+    messages = []
+    large_hwnd = 0x1_0000_4444
+    called = []
+
+    def fake_activate(app_name):
+        return False
+
+    def find_window(cls, title):
+        called.append(("find", title))
+        return large_hwnd
+
+    user32 = SimpleNamespace(
+        FindWindowW=FakeFn(find_window),
+        IsIconic=FakeFn(lambda hwnd: False),
+        ShowWindow=FakeFn(lambda hwnd, cmd: 1),
+        SetForegroundWindow=FakeFn(lambda hwnd: True),
+    )
+    fake_ctypes = SimpleNamespace(
+        windll=SimpleNamespace(user32=user32), c_int=ctypes.c_int
+    )
+    monkeypatch.setattr(launcher, "IS_WINDOWS", True)
+    monkeypatch.setattr(launcher, "ctypes", fake_ctypes)
+    monkeypatch.setattr(winwindow, "activate_app_window", fake_activate)
+    monkeypatch.setattr(launcher, "_log_launcher_diagnostic", messages.append)
+
+    assert launcher._activate_existing_window() is True
+    assert any("EnumWindows path" in item for item in messages)
+    assert any("FindWindowW fallback raised" in item for item in messages)

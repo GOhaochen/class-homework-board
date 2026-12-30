@@ -39,16 +39,11 @@
 
     <div class="clock" id="clockBox" role="button" tabindex="0" aria-label="当前日期、时间与天气；点击查看今日天时" title="点击查看今日天时：农历、节气、太阳位置与未来天气">
       <span class="clock-main-row">
-        <span class="clock-class-name" id="clockClassName">班级作业板</span>
         <span class="clock-time" id="timeText">--:--:--</span>
       </span>
       <span class="clock-sub-row">
         <span class="clock-date" id="dateText">正在读取日期</span>
         <span class="clock-weather" id="clockWeather" hidden></span>
-      </span>
-      <span class="clock-hint" aria-hidden="true">
-        <span class="clock-hint-text">点击卡片查看今日天时</span>
-        <span class="clock-chevron">›</span>
       </span>
     </div>
 
@@ -183,10 +178,6 @@
         <span class="desktop-weather" id="desktopWeather" hidden></span>
       </div>
     </div>
-    <span class="desktop-clock-hint" aria-hidden="true">
-      <span class="desktop-clock-hint-text">点击卡片查看今日天时</span>
-      <span class="desktop-clock-chevron">›</span>
-    </span>
   </div>
 
   <button class="desktop-qr-card" id="desktopQrCard" type="button" data-desktop-keep aria-haspopup="dialog" title="放大手机上传二维码">
@@ -511,8 +502,8 @@
           <h3>工具条、历史与个性化</h3>
           <ul>
             <li>按住顶部日期栏或工具条左侧的六点拖动柄，可移动便签窗口。</li>
-            <li>点击顶部整张日期时间卡，可查看农历、节气、太阳位置与未来天气（今日天时）。</li>
-            <li>底部工具条从左到右：记作业、二维码、历史、倒计日、设置、退出；便签窗口与工具条都会随内容自动收放。</li>
+            <li>点击顶部整张日期时间卡，可查看农历、节气、太阳位置与未来天气。</li>
+            <li>底部工具条从左到右：记作业、二维码、历史、倒计日、设置、退出；便签窗口固定占满工作区高度，内容超出时在便签内滚动；工具条与二维码固定在底部。</li>
             <li>“历史”按截止日期展示已截止作业的时间轴，并可导出历史时间轴（仅已截止）；设置 → 网络与数据可导出当前未截止作业（不含已截止）。</li>
             <li>设置中可调整显示方式（桌面便签 / 大屏模式）、字号、窗口、导出目录、默认截止时间、天气城市、预设、倒计日、三方共阅与更新日志等；反馈入口在设置左侧最下方。</li>
           </ul>
@@ -607,7 +598,7 @@
         <!-- 显示与窗口 -->
         <section class="settings-panel" data-settings-panel="display">
           <h3 class="section-title">显示方式</h3>
-          <p class="section-desc">桌面便签：紧凑透明便签，按内容自动收放；大屏模式：完整管理界面，适合教室大屏，可隐藏侧边栏。切换后自动重启。</p>
+          <p class="section-desc">桌面便签：紧凑透明便签，窗口固定占满工作区高度，内容超出时在便签内滚动；大屏模式：完整管理界面，适合教室大屏，可隐藏侧边栏。切换后自动重启。</p>
           <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
             <button type="button" data-window-mode="desktop">桌面便签</button>
             <button type="button" data-window-mode="classic">大屏模式</button>
@@ -639,7 +630,7 @@
             <div class="settings-divider"></div>
             <h3 class="section-title">窗口大小</h3>
             <p class="section-desc">
-              {% if boot.desktop %}便签顶部固定，底边随内容自动收放；两列按实际高度均衡排列。窗口高度不再手动选择：日期栏 + 倒计日栏 + 两列最高列 + 底部工具条与二维码预留，超出屏幕时在便签内滚动。宽度保持 620 / 800，关闭后记住宽度。{% else %}大屏模式提供小窗口、最大化与全屏；默认约 1440×900，关闭后记住大小。{% endif %}
+              {% if boot.desktop %}窗口固定占满工作区高度，内容超出在便签内滚动；两列按实际高度均衡排列，工具条与二维码固定在底部。宽度保持 620 / 800，关闭后记住宽度。{% else %}大屏模式提供小窗口、最大化与全屏；默认约 1440×900，关闭后记住大小。{% endif %}
             </p>
             <div class="chip-actions">
               {% if boot.desktop %}
@@ -655,7 +646,7 @@
               浏览器模式无法调节独立窗口，请直接调整浏览器窗口或按 F11。
             </p>
             <p class="field-hint" id="noteHeightHint">
-              小/中/大/超大是<strong>单张作业卡</strong>的高度，不是窗口总高度：小档 = 日期时间卡 / 倒计日栏高度（1 格）；作业卡按内容自动取中（2 格）/ 大（3 格）/ 超大（4 格），内容更多时继续增高以完整显示标题与正文。窗口与底部工具条会随内容自动收放。
+              小/中/大/超大是<strong>单张作业卡</strong>的高度，不是窗口总高度：小档 = 日期时间卡 / 倒计日栏高度（1 格）；作业卡按内容自动取中（2 格）/ 大（3 格）/ 超大（4 格），内容更多时继续增高以完整显示标题与正文。窗口固定占满工作区高度，内容超出在便签内滚动；工具条与二维码固定在底部。
             </p>
           </div>
 

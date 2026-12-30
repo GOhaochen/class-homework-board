@@ -1110,6 +1110,13 @@ def activate_window(hwnd: int) -> bool:
     windows.  Returns False only when the window could not be made visible or
     foreground (so the caller can fall back to opening a visible browser page
     instead of failing silently).
+
+    A bare ``SW_RESTORE`` is not enough: if the window was minimized and is
+    restored but stays covered behind another window (no foreground, no
+    topmost raise), this returns False so ``_wait_for_single_instance`` keeps
+    polling and finally opens the browser page instead of appearing to do
+    nothing.  Hidden -> visible still counts as success because the user could
+    not see the window before at all.
     """
     if not IS_WINDOWS or not hwnd:
         return False
@@ -1130,19 +1137,37 @@ def activate_window(hwnd: int) -> bool:
             # than the foreground process) started this instance.  Raising the
             # Z-order still reveals a covered/maximized window.
             raised = _raise_window_zorder(hwnd)
-        revealed = False
-        if not was_visible:
-            try:
-                revealed = bool(_is_window_visible(hwnd))
-            except Exception:
-                revealed = False
-        success = bool(minimized or foreground or already_foreground or raised or revealed)
+            # The topmost round trip may change focus on some Windows builds;
+            # prefer the observable foreground state over the API return value.
+            if not foreground and _get_foreground_window() == hwnd:
+                foreground = True
+        # Verify the restore actually unminimized the window instead of
+        # trusting ShowWindow's return value / the previous IsIconic state.
+        try:
+            still_minimized = bool(_is_iconic(hwnd))
+        except Exception:
+            still_minimized = minimized
+        restored = bool(minimized and not still_minimized)
+        try:
+            now_visible = bool(_is_window_visible(hwnd))
+        except Exception:
+            # Minimal fakes/older Windows builds may lack IsWindowVisible; fall
+            # back to what ShowWindow/IsIconic can tell us.
+            now_visible = bool(was_visible or restored)
+        revealed = bool((not was_visible) and now_visible)
+        # Only observable foreground, a Z-order raise or hidden -> visible are
+        # success.  A restored-but-covered minimized window must not stop the
+        # caller's polling/fallback.
+        success = bool(foreground or already_foreground or raised or revealed)
         logger.info(
-            "激活已有窗口：hwnd=%s，最小化=%s，原可见=%s，恢复/显示=%s，置顶=%s，前台=%s，"
-            "允许前台=%s，提层=%s，成功=%s",
+            "激活已有窗口：hwnd=%s，最小化=%s，恢复=%s，仍最小化=%s，原可见=%s，现可见=%s，"
+            "置顶=%s，前台=%s，允许前台=%s，提层=%s，成功=%s",
             hwnd,
             minimized,
+            restored,
+            still_minimized,
             was_visible,
+            now_visible,
             brought_to_top,
             foreground,
             allow,

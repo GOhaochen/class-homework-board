@@ -317,6 +317,9 @@
     desktopLayoutTimer: null,
     desktopLayoutBusy: false,
     desktopLayoutPending: false,
+    desktopLayoutChain: 0,
+    desktopObservedKey: "",
+    desktopScrollbarGutter: 0,
     desktopLayoutInfo: null,
     desktopCardLayout: null,
     desktopBalanceKey: "",
@@ -1712,6 +1715,7 @@
     el.assignmentGrid.setAttribute("aria-busy", "false");
     state.dueSignature = dueStatusSignature();
     if (IS_DESKTOP) {
+      syncDesktopScrollbarGutter();
       const contentHeight = renderDesktopColumns(filtered);
       syncDesktopQrFit();
       applyDesktopNoteLayout(measureNoteMetrics(), contentHeight);
@@ -1903,14 +1907,52 @@
     setDesktopStyleVar("--note-dock-shift", Math.max(0, shift || 0) + "px");
   }
 
-  function desktopBalanceKey() {
+  // The scrollbar gutter is measured instead of hard-coded: the note runs in
+  // WebView2 on Windows and in headless Chromium during tests, whose scrollbar
+  // widths differ.  The measured value feeds `--note-scrollbar-gutter`, which
+  // keeps the card grid aligned with the full-width date/countdown bars.
+  function syncDesktopScrollbarGutter() {
+    if (!IS_DESKTOP || !el.contentMain) return 0;
+    const raw = el.contentMain.offsetWidth - el.contentMain.clientWidth;
+    const gutter = Number.isFinite(raw) && raw > 0.5 ? Math.round(raw * 100) / 100 : 0;
+    if (gutter !== state.desktopScrollbarGutter) {
+      state.desktopScrollbarGutter = gutter;
+      setDesktopStyleVar("--note-scrollbar-gutter", gutter.toFixed(2) + "px");
+    }
+    return gutter;
+  }
+
+  function desktopCardIdSignature() {
     if (!el.assignmentGrid) return "";
-    const ids = $$(".assignment-card", el.assignmentGrid)
+    return $$(".assignment-card", el.assignmentGrid)
       .map((node) => node.dataset.assignmentId || "")
       .join(",");
-    const width = el.contentMain ? Math.round(el.contentMain.clientWidth) : window.innerWidth;
+  }
+
+  // Inputs that genuinely require re-measuring cards: note width, font scale,
+  // countdown visibility and the set/order of cards.  `contentMain.clientWidth`
+  // is deliberately NOT part of this key: with `scrollbar-gutter: stable` the
+  // content width is constant, and including it previously let a scrollbar
+  // toggle trigger repeated re-measures (and the v1.5.0 note flicker) on real
+  // Windows WebViews with classic, layout-consuming scrollbars.
+  function desktopBalanceKey() {
+    if (!IS_DESKTOP || !el.assignmentGrid) return "";
     const countdown = Boolean(el.countdownStrip && !el.countdownStrip.hidden);
-    return [window.innerWidth, width, Math.round(state.fontScale * 100), countdown, ids].join("|");
+    return [
+      Math.round(window.innerWidth),
+      Math.round(state.fontScale * 100),
+      Math.round(state.desktopScrollbarGutter * 100) / 100,
+      countdown ? 1 : 0,
+      desktopCardIdSignature(),
+    ].join("|");
+  }
+
+  // ResizeObserver guard: the note height is fixed, so content-height changes
+  // (new cards, tiered heights, internal scrolling) must not schedule another
+  // layout pass.  Only real viewport/font/countdown/card changes do.
+  function desktopObserveKey() {
+    if (!IS_DESKTOP) return "";
+    return [desktopBalanceKey(), Math.round(window.innerHeight)].join("|");
   }
 
   // Measure every card at its real half-column width, give it an explicit
@@ -1975,7 +2017,7 @@
   }
 
   // Height of already-laid-out columns, read from the explicit card heights so
-  // the sticky-drop entry animation cannot skew the measurement.
+  // hover transforms or transitions can never skew the measurement.
   function desktopColumnsMeasuredHeight(columns) {
     if (!columns || !columns.length) return 0;
     const gap = desktopColumnGap();
@@ -1997,6 +2039,9 @@
 
   function renderDesktopColumns(filtered) {
     if (!el.assignmentGrid) return 0;
+    // Make sure the card grid is measured at the final (gutter-compensated)
+    // content width; otherwise a stale gutter would choose wrong 2U/3U/4U tiers.
+    syncDesktopScrollbarGutter();
     el.assignmentGrid.innerHTML =
       '<div class="desktop-columns">' +
       '<div class="desktop-column" data-desktop-column="0"></div>' +
@@ -2031,14 +2076,15 @@
 
   function applyDesktopNoteLayout(metrics, contentHeight) {
     if (!IS_DESKTOP || !metrics) return;
-    // The window height is no longer a user-selected tier: it always fits the
-    // date bar (+ optional countdown bar), the tallest card column, and the
-    // dock/QR reserve, capped at the workspace height (content then scrolls).
-    const workMaxHeight = Math.max(metrics.unit, window.innerHeight - metrics.noteTop - NOTE_BOTTOM_MARGIN);
+    // v1.5.1: the note window always fills the work area.  Its top is the fixed
+    // --note-top and its bottom is 8px above the window bottom, so the dock and
+    // QR card stay pinned to the bottom edge whether there are 0, 1 or 30
+    // homework cards.  Card content never changes the window height: anything
+    // taller than the fixed content slot scrolls inside #contentMain.
+    const workHeight = Math.max(0, window.innerHeight - metrics.noteTop - NOTE_BOTTOM_MARGIN);
     const headHeight = metrics.unit + metrics.gapY + (metrics.countdownVisible ? metrics.unit + metrics.gapY : 0);
     const dockReserve = Math.max(metrics.dockHeight, metrics.qrHeight) + metrics.gapY;
-    const required = headHeight + Math.max(0, contentHeight) + dockReserve + 2;
-    const height = Math.min(workMaxHeight, Math.max(headHeight + dockReserve + 2, Math.ceil(required)));
+    const height = workHeight;
     const noteBottom = metrics.noteTop + height;
     const cardsTop = metrics.noteTop + headHeight;
     setDesktopStyleVar("--note-height", height.toFixed(2) + "px");
@@ -2055,11 +2101,11 @@
     document.body.dataset.noteCardsTop = String(Math.round(cardsTop * 100) / 100);
     document.body.dataset.noteDockReserve = String(Math.round(dockReserve * 100) / 100);
     document.body.dataset.noteContentHeight = String(Math.round(contentHeight * 100) / 100);
-    document.body.dataset.noteMaxHeight = String(Math.round(workMaxHeight * 100) / 100);
-    document.body.dataset.noteWorkMaxHeight = String(Math.round(workMaxHeight * 100) / 100);
+    document.body.dataset.noteMaxHeight = String(Math.round(workHeight * 100) / 100);
+    document.body.dataset.noteWorkMaxHeight = String(Math.round(workHeight * 100) / 100);
     const availableContent = Math.max(0, noteBottom - dockReserve - cardsTop);
     state.desktopLayoutInfo = {
-      workMaxHeight,
+      workMaxHeight: workHeight,
       units: effectiveUnits,
       unit: metrics.unit,
       noteTop: metrics.noteTop,
@@ -2073,6 +2119,7 @@
       countdownVisible: metrics.countdownVisible,
       cards: state.desktopCardLayout ? state.desktopCardLayout.cards : [],
     };
+    state.desktopObservedKey = desktopObserveKey();
   }
 
   function runDesktopNoteLayout(options) {
@@ -2084,6 +2131,7 @@
     }
     state.desktopLayoutBusy = true;
     try {
+      syncDesktopScrollbarGutter();
       let contentHeight = 0;
       const columns = el.assignmentGrid ? $$(".desktop-column", el.assignmentGrid) : [];
       const hasColumns = columns.length === 2 && el.assignmentGrid && !el.assignmentGrid.hidden;
@@ -2104,9 +2152,15 @@
       state.desktopLayoutBusy = false;
     }
     scheduleDesktopRegion();
-    if (state.desktopLayoutPending) {
+    if (state.desktopLayoutPending && state.desktopLayoutChain < 2) {
+      // Coalesce at most two follow-up passes triggered while a layout was
+      // running; this guarantees a noisy ResizeObserver can never spin the
+      // note into an endless re-measure loop.
       state.desktopLayoutPending = false;
-      scheduleDesktopLayout(false);
+      state.desktopLayoutChain += 1;
+      scheduleDesktopLayout({ followUp: true });
+    } else {
+      state.desktopLayoutPending = false;
     }
   }
 
@@ -2114,6 +2168,7 @@
     if (!IS_DESKTOP) return;
     const opts = typeof options === "boolean" ? { immediate: options } : (options || {});
     if (opts.force) state.desktopForceBalance = true;
+    if (!opts.followUp) state.desktopLayoutChain = 0;
     if (state.desktopLayoutTimer) window.clearTimeout(state.desktopLayoutTimer);
     state.desktopLayoutTimer = window.setTimeout(() => {
       state.desktopLayoutTimer = null;
@@ -5970,12 +6025,17 @@
       }).catch(() => {});
     }
     if (IS_DESKTOP && el.contentMain) {
+      syncDesktopScrollbarGutter();
       if (typeof ResizeObserver === "function") {
         state.desktopResizeObserver = new ResizeObserver(() => {
           if (state.desktopLayoutBusy) {
             state.desktopLayoutPending = true;
             return;
           }
+          // The note height is fixed, so only genuine viewport/font/countdown/
+          // card changes need another pass; content-height changes (and the
+          // note's own fixed height) must not feed back into a layout loop.
+          if (desktopObserveKey() === state.desktopObservedKey) return;
           scheduleDesktopLayout(false);
         });
         state.desktopResizeObserver.observe(el.contentMain);

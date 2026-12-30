@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -85,6 +86,60 @@ def _message_box(message: str, *, error: bool = False) -> None:
         except Exception:
             pass
     print(message, file=sys.stderr if error else sys.stdout)
+
+
+_LAUNCHER_LOG_NAME = "launcher.log"
+_LAUNCHER_LOG_MAX_BYTES = 512 * 1024
+
+
+def _launcher_log_path() -> Path | None:
+    """Shared launcher diagnostic log path (``%LOCALAPPDATA%\\ClassHomeworkBoard``).
+
+    Returns None when the environment variable is unavailable (e.g. tests on
+    Linux with ``IS_WINDOWS`` faked); on real Windows ``LOCALAPPDATA`` is
+    always set.  Deliberately no home-directory fallback so tests never write
+    into the developer's profile.
+    """
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("LocalAppData")
+    if not base:
+        return None
+    return Path(base) / "ClassHomeworkBoard" / _LAUNCHER_LOG_NAME
+
+
+def _log_launcher_diagnostic(message: str) -> None:
+    """Append one best-effort diagnostic line to ``launcher.log``.
+
+    ``班级作业板.exe`` writes its start / window-enumeration / activation /
+    spawn events to the same file.  Recording the app-side second-instance
+    activation result there means a user reporting "shortcut still does
+    nothing" only needs to send one file.  Logging failures (read-only profile,
+    missing env, lock race with the launcher's own rotation) are ignored and
+    must never block startup.  Rotates to ``launcher.log.1`` above 512 KiB,
+    matching the Go launcher.
+    """
+    if not IS_WINDOWS:
+        return
+    try:
+        path = _launcher_log_path()
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if path.exists() and path.stat().st_size > _LAUNCHER_LOG_MAX_BYTES:
+                backup = path.with_name(path.name + ".1")
+                try:
+                    backup.unlink()
+                except FileNotFoundError:
+                    pass
+                path.replace(backup)
+        except OSError:
+            pass
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        clean = " ".join(str(message).splitlines())
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{timestamp} app[{os.getpid()}]: {clean}\n")
+    except Exception:
+        pass
 
 
 def _setup_logging(paths: DataPaths, verbose: bool) -> None:
@@ -256,8 +311,19 @@ def _activate_existing_window() -> bool:
     # BringWindowToTop, AttachThreadInput and a topmost Z-order fallback).
     try:
         if winwindow.activate_app_window(APP_NAME):
+            _log_launcher_diagnostic(
+                "activate: EnumWindows path activated an existing window"
+            )
             return True
-    except Exception:
+        _log_launcher_diagnostic(
+            "activate: EnumWindows path found no window or could not raise it; "
+            "trying FindWindowW fallback (details in data/logs/app.log)"
+        )
+    except Exception as exc:
+        _log_launcher_diagnostic(
+            f"activate: EnumWindows path raised {type(exc).__name__}; "
+            "trying FindWindowW fallback"
+        )
         LOGGER.debug("枚举顶层窗口唤起失败，尝试 FindWindowW 回退", exc_info=True)
     # Fallback: exact window title (kept for compatibility and for a window
     # whose title is still plain APP_NAME before the page changes it).
@@ -310,10 +376,15 @@ def _activate_existing_window() -> bool:
             int(hwnd),
             bool(foreground),
         )
+        _log_launcher_diagnostic(
+            f"activate: FindWindowW fallback raised hwnd=0x{int(hwnd):X} foreground={bool(foreground)}"
+        )
         return True
     except Exception:
         LOGGER.debug("唤起已有窗口失败", exc_info=True)
-        return False
+    LOGGER.info("未能唤起已有窗口：EnumWindows 与 FindWindowW 回退均失败")
+    _log_launcher_diagnostic("activate: all activation paths failed (EnumWindows + FindWindowW)")
+    return False
 
 
 def _release_single_instance() -> None:
@@ -346,15 +417,31 @@ def _wait_for_single_instance(
     """
     if _acquire_single_instance():
         return True, False
+    _log_launcher_diagnostic(
+        "second-instance: mutex already held; attempting to raise the existing window"
+    )
     if _activate_existing_window():
+        _log_launcher_diagnostic("second-instance: existing window activated on first attempt")
         return False, True
+    _log_launcher_diagnostic(
+        f"second-instance: first activation attempt failed; polling up to {float(timeout):.1f}s"
+    )
     deadline = time.monotonic() + max(0.0, float(timeout))
     while time.monotonic() < deadline:
         time.sleep(max(0.02, float(interval)))
         if _acquire_single_instance():
+            _log_launcher_diagnostic(
+                "second-instance: previous instance exited during poll; acquired mutex"
+            )
             return True, False
         if _activate_existing_window():
+            _log_launcher_diagnostic(
+                "second-instance: existing window activated during poll"
+            )
             return False, True
+    _log_launcher_diagnostic(
+        f"second-instance: existing window not activated within {float(timeout):.1f}s"
+    )
     return False, False
 
 
@@ -1516,6 +1603,9 @@ def main(argv: list[str] | None = None) -> int:
         acquired, activated = _wait_for_single_instance()
         if activated:
             LOGGER.info("检测到已运行的实例，已切换到已有窗口。")
+            _log_launcher_diagnostic(
+                "second-instance: exiting 0 after activating existing window"
+            )
             return 0
         if not acquired:
             settings = store.snapshot()
@@ -1525,9 +1615,15 @@ def main(argv: list[str] | None = None) -> int:
                 "（可能正在启动/退出，或被 Windows 前台锁拒绝）；已改用浏览器打开现有页面：%s",
                 local_url,
             )
+            _log_launcher_diagnostic(
+                f"second-instance: activation failed; opening browser fallback {local_url}"
+            )
             webbrowser.open(local_url)
             return 0
         LOGGER.info("已获得单实例互斥体，继续启动。")
+        _log_launcher_diagnostic(
+            f"first-instance: acquired mutex; version={VERSION} argv={raw_argv} cwd={startup_cwd}"
+        )
 
     if gui_mode and not args.no_window:
         try:
