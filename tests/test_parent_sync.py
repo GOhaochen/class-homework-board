@@ -549,7 +549,7 @@ def test_build_snapshot_shape_privacy_compression_and_no_mutation(tmp_path):
     assert physics["scope"] == "subject"
     assert physics["subject_key"] == "physics"
     assert physics["subject_name"] == "物理"
-    assert physics["subject_color"] == "#257782"
+    assert physics["subject_color"] == "#24747f"
     assert physics["subject_soft"] == "#dff0f2"
     assert physics["level_name"] == ""
     assert physics["due_date"] == "2026-12-28"
@@ -581,7 +581,7 @@ def test_build_snapshot_shape_privacy_compression_and_no_mutation(tmp_path):
     assert reading["scope"] == "all"
     assert reading["subject_key"] == ""
     assert reading["subject_name"] == "全科"
-    assert reading["subject_color"] == "#9b7a36"
+    assert reading["subject_color"] == "#84602f"
     assert reading["subject_soft"] == "#f3e6ce"
     assert reading["level_name"] == ""
     assert reading["locked"] is True

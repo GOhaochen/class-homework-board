@@ -106,7 +106,7 @@ ALL_SUBJECT = {
     "key": "",
     "name": "全科",
     "short": "全",
-    "color": "#9b7a36",
+    "color": "#84602f",
     "soft": "#f3e6ce",
 }
 FALLBACK_SUBJECT = {

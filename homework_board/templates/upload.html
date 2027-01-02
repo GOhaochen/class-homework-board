@@ -5,8 +5,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/upload.css') }}?v={{ boot.version }}">
 {% endblock %}
 {% block content %}
-<div class="upload-shell">
-  <header class="upload-top">
+<header class="upload-top">
+  <div class="upload-top-inner">
     <div class="upload-brand">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 48 48">
@@ -18,34 +18,27 @@
         </svg>
       </div>
       <div class="upload-brand-text">
+        <h1>上传作业</h1>
         <span class="upload-class" id="uploadClassName">班级作业板</span>
-        <strong>上传作业</strong>
       </div>
     </div>
     <div class="upload-date" id="uploadDate">—</div>
-  </header>
+  </div>
+</header>
 
+<div class="upload-shell">
   <main class="upload-main">
-    <section class="upload-intro">
-      <p class="eyebrow">手机上传</p>
-      <h1>把作业发到白板上</h1>
-      <p>填写下面的内容，点击“发布到白板”。保存后会立刻出现在教室里，同学们就能看到了。</p>
-    </section>
-
     <form class="upload-form" id="uploadForm" novalidate>
       <section class="upload-card">
         <div class="upload-step-head">
-          <span class="step-badge">1</span>
-          <div>
-            <h2>选择发布范围</h2>
-            <p>只发一个科目，还是一次发到所有科目？</p>
-          </div>
+          <span class="step-badge" aria-hidden="true">1</span>
+          <h2>选择发布范围</h2>
         </div>
         <div class="segmented segmented-wide" id="uploadScope" role="group" aria-label="发布范围">
           <button type="button" data-scope="subject">单科</button>
           <button type="button" data-scope="all">全科</button>
         </div>
-        <p class="field-hint" id="uploadScopeHelp">全科作业会显示在每一个科目里，不用逐个添加。</p>
+        <p class="field-hint upload-scope-help" id="uploadScopeHelp" hidden></p>
 
         <div class="upload-subject-wrap" id="uploadSubjectField">
           <span class="field-label">选择科目 <span class="req">*</span></span>
@@ -64,15 +57,15 @@
 
       <section class="upload-card">
         <div class="upload-step-head">
-          <span class="step-badge">2</span>
-          <div>
-            <h2>填写作业内容</h2>
-            <p>有预设就直接点一下，标题会自动填好。</p>
-          </div>
+          <span class="step-badge" aria-hidden="true">2</span>
+          <h2>填写作业内容</h2>
         </div>
 
         <div class="upload-presets-wrap">
-          <span class="field-label">快捷预设</span>
+          <div class="upload-presets-head">
+            <span class="field-label">快捷预设</span>
+            <span class="field-hint">点一下自动填入标题</span>
+          </div>
           <div class="preset-chips" id="uploadPresets"></div>
         </div>
 
@@ -86,42 +79,33 @@
           <textarea class="text-input" id="uploadContent" rows="4" maxlength="4000" placeholder="例如：P12 第 1—5 题，明天早读前交"></textarea>
         </div>
 
-        <div class="form-grid form-grid-2">
+        <div class="form-grid form-grid-2 upload-due-grid">
           <div class="field">
-            <label class="field-label" for="uploadDue" title="请按 YYYY/MM/DD 填写；默认下一个工作日；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。">截止日期 <span class="optional">默认下一工作日</span></label>
-            <input class="text-input upload-due-input" id="uploadDue" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY/MM/DD" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="uploadDueHint" title="请按 YYYY/MM/DD 填写；默认下一个工作日；周末与法定节假日自动顺延">
+            <label class="field-label" for="uploadDue" title="按 YYYY/MM/DD 填写；默认下一工作日；周末与法定节假日自动顺延">截止日期 <span class="req">*</span></label>
+            <input class="text-input upload-due-input" id="uploadDue" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY/MM/DD" autocomplete="off" spellcheck="false" enterkeyhint="next" aria-describedby="uploadDueHint" title="按 YYYY/MM/DD 填写；默认下一工作日；周末与法定节假日自动顺延">
           </div>
           <div class="field">
-            <label class="field-label" for="uploadDueTime">截止时间 <span class="optional" id="uploadDueTimeLabel">默认 07:50</span></label>
-            <input class="text-input" id="uploadDueTime" type="time" min="00:00" max="23:59" step="60">
+            <label class="field-label" for="uploadDueTime">截止时间 <span class="field-note" id="uploadDueTimeLabel">默认 07:50</span></label>
+            <input class="text-input upload-time-input" id="uploadDueTime" type="time" min="00:00" max="23:59" step="60">
           </div>
         </div>
-        <p class="field-hint" id="uploadDueHint">截止日期按 YYYY/MM/DD 填写（默认下一工作日），并按设置中的默认时间截止；周末和法定节假日自动顺延。</p>
+        <p class="field-hint" id="uploadDueHint">按 YYYY/MM/DD 填写，默认下一工作日；周末和法定节假日自动顺延。</p>
       </section>
 
       <section class="upload-card">
         <div class="upload-step-head">
-          <span class="step-badge">3</span>
-          <div>
-            <h2>添加图片或文件 <span class="optional">可不传</span></h2>
-            <p>可以拍作业照片，也可以选择手机里的文件。</p>
-          </div>
+          <span class="step-badge" aria-hidden="true">3</span>
+          <h2>添加图片或文件 <span class="optional">可不传</span></h2>
         </div>
 
         <div class="upload-file-buttons">
           <button class="photo-btn" id="photoPickBtn" type="button">
             <svg class="icon" aria-hidden="true"><use href="#icon-camera"></use></svg>
-            <span>
-              <strong>拍照</strong>
-              <small>拍下纸质作业</small>
-            </span>
+            <strong>拍照</strong>
           </button>
           <button class="photo-btn" id="filePickBtn" type="button">
             <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
-            <span>
-              <strong>选择图片或文件</strong>
-              <small>可一次选择多个</small>
-            </span>
+            <strong>选择图片或文件</strong>
           </button>
         </div>
         <input type="file" id="photoInput" accept="image/*" capture="environment" multiple hidden>
@@ -148,10 +132,9 @@
       <div class="success-mark" aria-hidden="true">
         <svg class="icon"><use href="#icon-check"></use></svg>
       </div>
-      <p class="eyebrow">上传成功</p>
       <h2>作业已经发布到白板</h2>
       <p class="success-summary" id="uploadSuccessSummary"></p>
-      <p class="success-note">现在可以关闭这个页面，或者再传一项作业。</p>
+      <p class="success-note">现在可以关闭这个页面。</p>
       <button class="btn btn-primary btn-lg" id="uploadAgainBtn" type="button">
         <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
         <span>再传一项</span>

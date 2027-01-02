@@ -28,6 +28,45 @@
     return '<svg class="icon" aria-hidden="true"><use href="#icon-' + esc(name) + '"></use></svg>';
   }
 
+  // Subject tiles keep the real category soft/accent pair; the accent text is
+  // darkened just enough to clear WCAG AA on its own soft background (same
+  // rule as the H5 subject tags).
+  function safeHexColor(value, fallback) {
+    return /^#[0-9a-fA-F]{6}$/.test(String(value || "")) ? value : fallback;
+  }
+
+  function hexToRgb(value) {
+    const hex = String(value || "").replace("#", "");
+    return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+  }
+
+  function channelLuminance(channel) {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function colorLuminance(rgb) {
+    return 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
+  }
+
+  function contrastRatio(a, b) {
+    const high = Math.max(colorLuminance(a), colorLuminance(b));
+    const low = Math.min(colorLuminance(a), colorLuminance(b));
+    return (high + 0.05) / (low + 0.05);
+  }
+
+  function readableSubjectInk(color, soft) {
+    const base = hexToRgb(safeHexColor(color, "#1B4D3F"));
+    const bg = hexToRgb(safeHexColor(soft, "#E4EFEA"));
+    let ink = base;
+    for (let step = 0; step <= 12; step += 1) {
+      const factor = 1 - step * 0.025;
+      ink = base.map((channel) => channel * factor);
+      if (contrastRatio(ink, bg) >= 4.5) break;
+    }
+    return "#" + ink.map((part) => Math.max(0, Math.min(255, Math.round(part))).toString(16).padStart(2, "0")).join("");
+  }
+
   function pad2(value) {
     return String(value).padStart(2, "0");
   }
@@ -143,7 +182,6 @@
       form: $("#uploadForm"),
       className: $("#uploadClassName"),
       date: $("#uploadDate"),
-      intro: $(".upload-intro"),
       scope: $("#uploadScope"),
       scopeHelp: $("#uploadScopeHelp"),
       subjectField: $("#uploadSubjectField"),
@@ -176,8 +214,17 @@
     if (!el.error) return;
     el.error.textContent = message;
     el.error.hidden = false;
-    if (typeof el.error.scrollIntoView === "function") {
-      el.error.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // Scroll after focus/validation handlers settle so the fixed submit bar
+    // never covers the error message (scroll-margin-bottom keeps clearance).
+    const scrollToError = () => {
+      if (typeof el.error.scrollIntoView === "function") {
+        el.error.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(scrollToError));
+    } else {
+      scrollToError();
     }
   }
 
@@ -193,13 +240,17 @@
     el.due.setAttribute("aria-invalid", invalid ? "true" : "false");
   }
 
-  function focusDueWithoutScroll() {
-    if (!el.due || typeof el.due.focus !== "function") return;
+  function focusWithoutScroll(node) {
+    if (!node || typeof node.focus !== "function") return;
     try {
-      el.due.focus({ preventScroll: true });
+      node.focus({ preventScroll: true });
     } catch (error) {
-      el.due.focus();
+      node.focus();
     }
+  }
+
+  function focusDueWithoutScroll() {
+    focusWithoutScroll(el.due);
   }
 
   function updateClock() {
@@ -230,7 +281,7 @@
     const subject = currentSubject();
     if (!subject) return "";
     let label = subject.name;
-    if (subject.has_levels) label += " · " + levelLabel(state.level);
+    if (subject.has_levels) label += " " + levelLabel(state.level);
     return label;
   }
 
@@ -303,9 +354,9 @@
     });
     el.subjectField.hidden = state.scope === "all";
     el.levelField.hidden = state.scope === "all" || !hasLevels(state.subject);
-    el.scopeHelp.textContent = state.scope === "all"
-      ? "全科作业会显示在每一个科目里，不用逐个添加。"
-      : "只发布到所选的一个科目。";
+    const scopeHelp = state.scope === "all" ? "全科作业会显示在每一个科目里。" : "";
+    el.scopeHelp.textContent = scopeHelp;
+    el.scopeHelp.hidden = !scopeHelp;
   }
 
   function renderSubjectPicker() {
@@ -314,7 +365,8 @@
       return (
         '<button class="subject-option' + (active ? " is-active" : "") + '" type="button"' +
         ' data-subject="' + esc(subject.key) + '" aria-pressed="' + (active ? "true" : "false") + '"' +
-        ' style="--subject-color:' + esc(subject.color) + ';--subject-soft:' + esc(subject.soft) + '">' +
+        ' style="--subject-color:' + esc(subject.color) + ';--subject-soft:' + esc(subject.soft) +
+        ';--subject-ink:' + esc(readableSubjectInk(subject.color, subject.soft)) + '">' +
         '<span class="mini-tile">' + esc(subject.short) + '</span><span>' + esc(subject.name) + "</span>" +
         "</button>"
       );
@@ -331,7 +383,7 @@
 
   function renderPresetChips() {
     if (!state.presets.length) {
-      el.presets.innerHTML = '<span class="field-hint">还没有快捷预设，直接填写下面的内容就好。</span>';
+      el.presets.innerHTML = '<span class="field-hint">还没有快捷预设，直接填写即可。</span>';
       return;
     }
     el.presets.innerHTML = state.presets.map((preset) => {
@@ -339,7 +391,7 @@
       let scopeLabel = "全科";
       if (preset.scope === "subject") {
         scopeLabel = preset.subject_name || "单科";
-        if (preset.level_name) scopeLabel += " · " + preset.level_name;
+        if (preset.level_name) scopeLabel += " " + preset.level_name;
       }
       return (
         '<button class="preset-chip' + (active ? " is-active" : "") + '" type="button"' +
@@ -382,7 +434,7 @@
     if (!el.fileHint) return;
     const count = state.files.length;
     const base = "单个文件不超过 " + Math.round(state.maxFileSize / 1024 / 1024) + " MB，每次最多 " + state.maxFiles + " 个文件。";
-    el.fileHint.textContent = count ? "已选择 " + count + " 个文件 · " + base : base;
+    el.fileHint.textContent = count ? "已选择 " + count + " 个文件，" + base : base;
   }
 
   function resetFiles() {
@@ -505,9 +557,9 @@
     if (el.dueHint) {
       const defaultDisplay = isoToDueDisplay(state.defaultDueDate);
       el.dueHint.textContent =
-        "截止日期按 YYYY/MM/DD 填写" +
-        (defaultDisplay ? "（默认 " + defaultDisplay + "，下一工作日）" : "（默认下一工作日）") +
-        "，并按设置中的默认时间（" + time + "）截止；周末和法定节假日自动顺延。";
+        "按 YYYY/MM/DD 填写" +
+        (defaultDisplay ? "，默认 " + defaultDisplay + "（下一工作日）" : "，默认下一工作日") +
+        "；周末和法定节假日自动顺延。";
     }
   }
 
@@ -526,7 +578,7 @@
     }
     if (!el.title.value.trim()) {
       showError("请填写作业标题。");
-      el.title.focus();
+      focusWithoutScroll(el.title);
       return false;
     }
     if (el.due) {
@@ -546,7 +598,7 @@
     }
     if (el.dueTime && el.dueTime.value && !isValidTimeValue(el.dueTime.value)) {
       showError("截止时间无效：请输入 24 小时制 HH:MM（00:00–23:59）。");
-      el.dueTime.focus();
+      focusWithoutScroll(el.dueTime);
       return false;
     }
     return true;
@@ -580,7 +632,7 @@
     const originalLabel = el.submit.innerHTML;
     el.submit.disabled = true;
     el.submit.classList.add("is-busy");
-    el.submit.innerHTML = icon("upload") + "<span>上传中…</span>";
+    el.submit.innerHTML = icon("upload") + "<span>发布中…</span>";
     if (el.photoPickBtn) el.photoPickBtn.disabled = true;
     if (el.filePickBtn) el.filePickBtn.disabled = true;
     try {
@@ -611,7 +663,6 @@
       state.success = true;
       resetAfterSuccess();
       if (el.form) el.form.hidden = true;
-      if (el.intro) el.intro.hidden = true;
       if (el.success) el.success.hidden = false;
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
@@ -647,7 +698,6 @@
     renderAll();
     if (el.success) el.success.hidden = true;
     if (el.form) el.form.hidden = false;
-    if (el.intro) el.intro.hidden = false;
     window.scrollTo({ top: 0, behavior: "smooth" });
     if (el.title) el.title.focus();
   }

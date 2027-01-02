@@ -29,6 +29,7 @@
 
   const SVG_PATHS = {
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/>',
   };
 
@@ -171,7 +172,7 @@
     if (!date) return null;
     if (isOverdue(assignment, nowMs)) {
       const clock = isValidTime(assignment.due_time) ? " " + assignment.due_time : "";
-      return { text: "已截止 · " + formatMonthDay(assignment.due_date) + clock, cls: "is-overdue", overdue: true };
+      return { text: "已截止 " + formatMonthDay(assignment.due_date) + clock, cls: "is-overdue", overdue: true };
     }
     const now = new Date(nowMs || Date.now());
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -179,7 +180,7 @@
     const clock = isValidTime(assignment.due_time) ? " " + assignment.due_time : "";
     if (diff === 0) return { text: "今天" + clock + " 截止", cls: "is-today", overdue: false };
     if (diff === 1) return { text: "明天" + clock + " 截止", cls: "is-soon", overdue: false };
-    return { text: formatMonthDay(assignment.due_date) + clock + " 截止", cls: diff <= 3 ? "is-soon" : "", overdue: false };
+    return { text: formatMonthDay(assignment.due_date) + clock + " 截止", cls: "", overdue: false };
   }
 
   // ------------------------------------------------------------------
@@ -217,20 +218,61 @@
     return /^#[0-9a-fA-F]{6}$/.test(String(value || "")) ? value : fallback;
   }
 
+  // Subject tags keep the real category soft/accent colours, but the accent
+  // text is darkened just enough to clear WCAG AA on its own soft background
+  // (chemistry/biology/geography/history/politics accents are otherwise 3.3–4.4:1).
+  function hexToRgb(value) {
+    const hex = String(value || "").replace("#", "");
+    return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+  }
+
+  function channelLuminance(channel) {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function colorLuminance(rgb) {
+    return 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
+  }
+
+  function contrastRatio(a, b) {
+    const high = Math.max(colorLuminance(a), colorLuminance(b));
+    const low = Math.min(colorLuminance(a), colorLuminance(b));
+    return (high + 0.05) / (low + 0.05);
+  }
+
+  function rgbHex(rgb) {
+    return "#" + rgb.map((part) => Math.max(0, Math.min(255, Math.round(part))).toString(16).padStart(2, "0")).join("");
+  }
+
+  function readableSubjectInk(color, soft) {
+    const base = hexToRgb(safeColor(color, "#1B4D3F"));
+    const bg = hexToRgb(safeColor(soft, "#E4EFEA"));
+    let ink = base;
+    for (let step = 0; step <= 12; step += 1) {
+      const factor = 1 - step * 0.025;
+      ink = base.map((channel) => channel * factor);
+      if (contrastRatio(ink, bg) >= 4.5) break;
+    }
+    return rgbHex(ink);
+  }
+
   function cardHtml(item, index) {
     const due = dueInfo(item);
-    const subjectColor = safeColor(item.subject_color, "#1d4e42");
-    const subjectSoft = safeColor(item.subject_soft, "#e8f1ec");
+    const subjectColor = safeColor(item.subject_color, "#1B4D3F");
+    const subjectSoft = safeColor(item.subject_soft, "#E4EFEA");
+    const subjectInk = readableSubjectInk(subjectColor, subjectSoft);
     const tags = [];
     tags.push('<span class="tag tag-subject">' + esc(item.scope === "all" ? "全科" : (item.subject_name || "作业")) + "</span>");
     if (item.level_name) tags.push('<span class="tag tag-level">' + esc(item.level_name) + "</span>");
-    if (item.locked) tags.push('<span class="tag tag-locked">已锁定</span>');
+    if (item.locked) tags.push('<span class="tag tag-locked">' + icon("lock") + "已锁定</span>");
     const images = attachmentImages(item);
     const files = attachmentFiles(item);
-    const shownImages = images.slice(0, 4);
+    const shownImages = images.slice(0, 3);
     const more = images.length - shownImages.length;
+    const imagesClass = images.length === 1 ? " single" : (images.length === 2 ? " double" : "");
     const imageHtml = shownImages.length
-      ? '<div class="card-images' + (images.length === 1 ? " single" : "") + '">' + shownImages.map((att, imageIndex) => (
+      ? '<div class="card-images' + imagesClass + '">' + shownImages.map((att, imageIndex) => (
           '<button class="card-image-btn" type="button" data-image-open="' + esc(item.id) + '" data-image-index="' + imageIndex + '"' +
           ' aria-label="查看图片 ' + esc(att.name || "作业图片") + '">' +
           '<img loading="lazy" decoding="async" src="' + esc(att.image_url) + '" alt="' + esc(att.name || "作业图片") + '">' +
@@ -246,9 +288,9 @@
       : "";
     return (
       '<article class="card" style="--subject-color:' + esc(subjectColor) +
-      ";--subject-soft:" + esc(subjectSoft) + ";--card-index:" + index + '">' +
+      ";--subject-soft:" + esc(subjectSoft) + ";--subject-ink:" + esc(subjectInk) + '">' +
       '<div class="card-head"><div class="tags">' + tags.join("") + "</div>" +
-      (due ? '<span class="due-badge ' + esc(due.cls) + '">' + esc(due.text) + "</span>" : "") +
+      (due ? '<span class="due-time ' + esc(due.cls) + '">' + esc(due.text) + "</span>" : "") +
       "</div>" +
       '<h3 class="card-title">' + esc(item.title || "作业") + "</h3>" +
       contentHtml +
@@ -261,18 +303,16 @@
   function updateSyncText(snapshot, cached) {
     const syncChip = $("#syncChip");
     const syncText = $("#syncText");
-    const footerSync = $("#footerSync");
     if (!snapshot) return;
     const stamp = snapshot.synced_at || snapshot.generated_at;
     const label = stamp ? formatSyncTime(stamp) : "";
+    const shortLabel = label.replace(/^今天\s+/, "");
     if (cached) {
       if (syncChip) syncChip.classList.add("is-stale");
       if (syncText) syncText.textContent = label ? "上次缓存 " + label : "显示上次缓存";
-      if (footerSync) footerSync.textContent = label ? "缓存同步时间：" + label : "";
     } else {
       if (syncChip) syncChip.classList.remove("is-stale");
-      if (syncText) syncText.textContent = label ? "同步于 " + label : "已同步";
-      if (footerSync) footerSync.textContent = label ? "最后同步：" + label : "";
+      if (syncText) syncText.textContent = label ? "同步于 " + shortLabel : "已同步";
     }
   }
 
@@ -287,25 +327,27 @@
     const snapshot = state.snapshot;
     if (!snapshot) return;
     hideStateSections();
-    const className = snapshot.class_name || "班级作业板";
+    const className = snapshot.class_name || "作业查看";
     const title = $("#className");
     if (title) title.textContent = className;
     document.title = className + " · 作业";
     const active = sortedAssignments(snapshot.assignments || []);
     const activeCount = $("#activeCount");
+    const activeStat = $("#activeStat");
     if (activeCount) activeCount.textContent = String(active.length);
+    if (activeStat) activeStat.hidden = false;
     const activeSection = $("#activeSection");
     const activeList = $("#activeList");
-    const activeBadge = $("#activeBadge");
     if (activeList) activeList.innerHTML = active.map((item, index) => cardHtml(item, index)).join("");
     if (activeSection) activeSection.hidden = active.length === 0;
-    if (activeBadge) activeBadge.textContent = String(active.length);
     if (active.length === 0) {
       const emptySection = $("#emptySection");
       const emptyTitle = $("#emptyTitle");
       const emptyMessage = $("#emptyMessage");
-      if (emptyTitle) emptyTitle.textContent = "目前没有待完成作业";
-      if (emptyMessage) emptyMessage.textContent = "已截止的作业不会显示；有新作业时会自动更新，页面也会定时刷新。";
+      const emptyRetry = $("#emptyRetryBtn");
+      if (emptyTitle) emptyTitle.textContent = "暂无待完成作业";
+      if (emptyMessage) emptyMessage.textContent = "已截止的作业不会显示；有新作业时会自动更新。";
+      if (emptyRetry) emptyRetry.hidden = true;
       if (emptySection) emptySection.hidden = false;
     }
     updateSyncText(snapshot, false);
@@ -327,6 +369,9 @@
     const errorSection = $("#errorSection");
     const errorTitle = $("#errorTitle");
     const errorMessage = $("#errorMessage");
+    // The count is unknown when the first load fails; don't show a fake 0.
+    const activeStat = $("#activeStat");
+    if (activeStat) activeStat.hidden = true;
     if (errorTitle) errorTitle.textContent = opts.title || "暂时无法读取作业";
     if (errorMessage) errorMessage.textContent = message || "请检查网络后重试。";
     if (errorSection) errorSection.hidden = false;
@@ -345,19 +390,21 @@
     const emptySection = $("#emptySection");
     const emptyTitle = $("#emptyTitle");
     const emptyMessage = $("#emptyMessage");
+    const emptyRetry = $("#emptyRetryBtn");
     if (emptyTitle) emptyTitle.textContent = "老师还没有同步作业";
     if (emptyMessage) emptyMessage.textContent = "同步后这里会自动显示；页面会定时刷新，也可以点右上角“刷新”。";
+    if (emptyRetry) emptyRetry.hidden = false;
     if (emptySection) emptySection.hidden = false;
     const activeCount = $("#activeCount");
+    const activeStat = $("#activeStat");
     if (activeCount) activeCount.textContent = "0";
+    if (activeStat) activeStat.hidden = false;
     const notice = $("#notice");
     if (notice) notice.hidden = true;
     const syncText = $("#syncText");
     if (syncText) syncText.textContent = "尚未同步";
-    const footerSync = $("#footerSync");
-    if (footerSync) footerSync.textContent = "";
     const className = $("#className");
-    if (className) className.textContent = "班级作业板";
+    if (className) className.textContent = "作业查看";
     scheduleAutoRefresh();
   }
 
@@ -538,7 +585,7 @@
       img.alt = image.name || "作业图片";
     }
     const caption = $("#lightboxCaption");
-    if (caption) caption.textContent = (assignmentTitle ? assignmentTitle + " · " : "") + (image.name || "图片") + "（" + (index + 1) + "/" + images.length + "）";
+    if (caption) caption.textContent = (assignmentTitle ? assignmentTitle + "：" : "") + (image.name || "图片") + "（" + (index + 1) + "/" + images.length + "）";
     const prev = $("#lightboxPrev");
     const next = $("#lightboxNext");
     if (prev) prev.hidden = images.length <= 1;

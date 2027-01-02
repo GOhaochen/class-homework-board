@@ -3,10 +3,7 @@
 
 .license-page {
   min-height: 100vh;
-  background-color: var(--paper);
-  background-image:
-    radial-gradient(circle at 8% -6%, rgba(29, 78, 66, .12), transparent 30%),
-    linear-gradient(180deg, #f7f2e8 0%, #f0e9dc 100%);
+  background: var(--paper);
 }
 
 .license-shell {
@@ -30,18 +27,20 @@
   align-items: center;
   gap: .4rem;
   padding: .35rem .65rem;
+  min-height: 2.5rem;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 253, 248, .65);
+  background: var(--surface);
   color: var(--ink-soft);
-  font-size: .84rem;
+  font-size: .875rem;
   font-weight: 650;
   text-decoration: none;
+  transition: border-color .15s ease, background-color .15s ease;
 }
 
 .license-back:hover {
   border-color: var(--line-strong);
-  background: #fffdf8;
+  background: var(--surface-soft);
 }
 
 .license-brand {
@@ -51,22 +50,15 @@
   gap: .12rem;
 }
 
-.license-kicker {
-  color: var(--ink);
-  font-size: .9rem;
-  font-weight: 750;
-}
-
 .license-logo-link {
   display: inline-block;
   padding: .18rem .1rem;
-  border-radius: .45rem;
-  transition: transform .15s ease, opacity .15s ease;
+  border-radius: var(--radius-sm);
+  transition: opacity .15s ease;
 }
 
 .license-logo-link:hover {
   opacity: .82;
-  transform: translateY(-1px);
 }
 
 .license-logo {
@@ -77,23 +69,29 @@
 
 .license-byline {
   color: var(--muted);
-  font-size: .74rem;
+  font-size: .75rem;
 }
 
 .license-document {
   padding: 1.6rem 1.7rem;
-  border: 1px solid rgba(109, 93, 67, .14);
-  border-radius: 1.2rem;
-  background: rgba(255, 253, 248, .94);
-  box-shadow: 0 .75rem 1.8rem rgba(44, 53, 47, .06);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.license-meta {
+  margin: 0 0 .2rem;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 600;
 }
 
 .license-document h1 {
-  margin-top: .18rem;
   color: var(--ink);
-  font-size: 1.65rem;
-  font-weight: 760;
-  letter-spacing: -.02em;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -.01em;
   line-height: 1.35;
 }
 
@@ -101,11 +99,11 @@
   margin-top: .65rem;
   padding: .8rem .9rem;
   border: 1px solid var(--line);
-  border-radius: .8rem;
-  background: #fffaf1;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
   color: var(--muted);
-  font-size: .86rem;
-  line-height: 1.75;
+  font-size: .875rem;
+  line-height: 1.7;
 }
 
 .license-text {
@@ -114,7 +112,7 @@
   overflow-x: auto;
   color: var(--ink-soft);
   font-family: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  font-size: .78rem;
+  font-size: .75rem;
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -133,11 +131,11 @@
 
   .license-document {
     padding: 1.2rem 1rem;
-    border-radius: 1rem;
+    border-radius: var(--radius-lg);
   }
 
   .license-document h1 {
-    font-size: 1.35rem;
+    font-size: 1.25rem;
   }
 
   .license-brand {

@@ -266,7 +266,7 @@ def main() -> int:
             wait_for_health(port)
             base = f"http://127.0.0.1:{port}"
             board_meta = fetch_json(base + "/api/board")
-            assert board_meta["app"]["version"] == "1.5.1"
+            assert board_meta["app"]["version"] == "1.6.0"
             assert board_meta["default_due_time"] == "07:50"
             assert board_meta["settings"]["default_due_time"] == "07:50"
             # Give the board a class name so the classic topbar swap can be
@@ -363,6 +363,49 @@ def main() -> int:
                 )
                 assert classic_clock["fontSize"] >= 34, classic_clock
                 assert classic_clock["dx"] <= 2.5, classic_clock
+                # v1.6.0 unslop-ui gates: no cream/gradient/grid/tape/spark/
+                # decorative eyebrow/entry animations; deep-green topbar anchor;
+                # readable type scale; no horizontal overflow.
+                ui_gate = page.evaluate(
+                    """() => {
+                        const visible = (el) => {
+                            const r = el.getBoundingClientRect();
+                            const s = getComputedStyle(el);
+                            return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+                        };
+                        const els = [...document.querySelectorAll('body *')].filter(visible);
+                        const grads = els.filter((el) => getComputedStyle(el).backgroundImage.includes('gradient')).length;
+                        const fonts = [...new Set(els.filter((el) => el.childElementCount === 0 && el.textContent.trim())
+                            .map((el) => Math.round(parseFloat(getComputedStyle(el).fontSize) * 10) / 10))].sort((a, b) => a - b);
+                        const top = getComputedStyle(document.querySelector('.topbar'));
+                        const grid = getComputedStyle(document.querySelector('.assignment-grid')).gridTemplateColumns.split(' ').length;
+                        return {
+                            grads,
+                            fonts,
+                            topBg: top.backgroundColor,
+                            topImg: top.backgroundImage,
+                            eyebrow: document.querySelectorAll('.eyebrow, .empty-kicker').length,
+                            spark: document.querySelectorAll('use[href="#icon-spark"]').length,
+                            grid,
+                            overflow: document.documentElement.scrollWidth > innerWidth,
+                        };
+                    }"""
+                )
+                assert ui_gate["grads"] == 0, ui_gate
+                assert ui_gate["topBg"] == "rgb(22, 63, 53)" and ui_gate["topImg"] == "none", ui_gate
+                assert ui_gate["eyebrow"] == 0 and ui_gate["spark"] == 0, ui_gate
+                assert min(ui_gate["fonts"]) >= 12, ui_gate
+                assert len(ui_gate["fonts"]) <= 7, ui_gate
+                assert not ui_gate["overflow"], ui_gate
+                # 1920×1080 big screen must use at most 4 columns (not 5).
+                page.set_viewport_size({"width": 1920, "height": 1080})
+                page.wait_for_timeout(350)
+                assert page.evaluate(
+                    "getComputedStyle(document.querySelector('#assignmentGrid')).gridTemplateColumns.split(' ').length"
+                ) <= 4
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.wait_for_timeout(350)
                 assert page.locator(".nav-item").count() == 10
                 assert page.locator(".empty-state").is_visible()
                 assert page.locator("#emptyGuideBtn").is_visible()
@@ -434,6 +477,42 @@ def main() -> int:
                 page.locator(".layer-chip[data-layer='A']").click()
                 assert page.locator(".assignment-card").filter(has_text="函数专题").count() == 1
                 page.locator(".nav-item[data-subject='all']").click()
+                # v1.6.0: cards are fully keyboard accessible: tabIndex=0, no
+                # entry animation (so hover/focus is not swallowed), focus ring
+                # visible, Enter opens the editor; only one dialog is open.
+                # Reach the first card with real keyboard Tab so :focus-visible
+                # is applied (a JS .focus() after pointer clicks would not).
+                page.evaluate("document.activeElement?.blur()")
+                reached_card = False
+                for _ in range(90):
+                    page.keyboard.press("Tab")
+                    if page.evaluate("document.activeElement?.matches('.assignment-card') === true"):
+                        reached_card = True
+                        break
+                assert reached_card, "键盘 Tab 应能到达作业卡"
+                card_gate = page.evaluate(
+                    """() => {
+                        const card = document.activeElement;
+                        const s = getComputedStyle(card);
+                        return {
+                            tabIndex: card.tabIndex,
+                            animation: s.animationName,
+                            outlineWidth: s.outlineWidth,
+                            outlineStyle: s.outlineStyle,
+                            label: card.getAttribute('aria-label') || '',
+                        };
+                    }"""
+                )
+                assert card_gate["tabIndex"] == 0, card_gate
+                assert card_gate["animation"] == "none", card_gate
+                assert card_gate["outlineStyle"] == "solid" and card_gate["outlineWidth"] != "0px", card_gate
+                assert card_gate["label"], card_gate
+                page.keyboard.press("Enter")
+                page.wait_for_function("document.querySelector('#assignmentDialog')?.open === true")
+                assert page.evaluate("document.querySelectorAll('dialog[open]').length") == 1
+                page.keyboard.press("Escape")
+                page.wait_for_function("!document.querySelector('#assignmentDialog')?.open")
+                page.wait_for_timeout(150)
 
                 # 3) Add a countdown: the date field is a text YYYY/MM/DD input
                 # (the old native date input showed YYYY/MM/日 in Chinese Windows).
@@ -529,20 +608,39 @@ def main() -> int:
                     "document.querySelector('#defaultDueTimeHint').textContent.includes('07:50')"
                 )
                 page.locator('[data-settings-tab="about"]').click()
-                assert page.locator("#aboutVersionInline").inner_text() == "1.5.1"
-                # v1.5.0: 关于 → 更新日志 reads the bundled CHANGELOG.md.
+                assert page.locator("#aboutVersionInline").inner_text() == "1.6.0"
+                # v1.6.0: 关于 → 更新日志 is inline (no modal-on-modal), shows
+                # only the latest two versions by default, folds technical
+                # details, and can expand older versions.
+                assert page.locator("#changelogDialog").count() == 0
                 page.locator("#aboutChangelogBtn").click()
-                page.wait_for_function("document.querySelector('#changelogDialog')?.open === true")
-                page.wait_for_function(
-                    "document.querySelector('#changelogBody')?.textContent.includes('1.5.0')",
-                    timeout=15000,
-                )
-                changelog_text = page.locator("#changelogBody").inner_text()
-                assert "1.5.0" in changelog_text and "1.4.0" in changelog_text
-                assert "更新日志" in page.locator("#changelogDialog").inner_text()
-                page.locator("#changelogDialog [data-close-dialog]").first.click()
-                page.wait_for_function("!document.querySelector('#changelogDialog')?.open")
-                page.locator("#settingsDialog [data-close-dialog]").first.click()
+                page.wait_for_function("document.querySelector('#changelogBody')?.textContent.includes('1.5.1')")
+                assert page.locator("#changelogInline").is_visible()
+                assert page.locator("#aboutChangelogBtn").get_attribute("aria-expanded") == "true"
+                assert page.evaluate("document.querySelectorAll('dialog[open]').length") == 1
+                assert page.locator("#changelogBody .changelog-version").count() == 2
+                default_changelog = page.locator("#changelogBody").inner_text()
+                assert "1.6.0" in default_changelog and "1.5.1" in default_changelog
+                for dev_term in ("pytest", "passed", "%LOCALAPPDATA%", "Wine", "4K 300%", "desktopBalanceKey", "verify-release"):
+                    assert dev_term not in default_changelog, (dev_term, default_changelog[:400])
+                assert page.locator("#changelogOlderBtn").get_attribute("aria-expanded") == "false"
+                page.locator("#changelogOlderBtn").click()
+                page.wait_for_function("document.querySelector('#changelogBody')?.innerText.includes('1.4.0')")
+                older_changelog = page.locator("#changelogBody").inner_text()
+                assert "1.5.0" in older_changelog and "1.4.0" in older_changelog
+                page.locator("#aboutChangelogBtn").click()
+                assert not page.locator("#changelogInline").is_visible()
+                # Settings → network → QR must close settings first so only one
+                # modal is open at a time.
+                page.locator('[data-settings-tab="network"]').click()
+                page.locator("#settingsQrBtn").click()
+                page.wait_for_function("document.querySelector('#qrDialog')?.open === true")
+                assert page.evaluate(
+                    "[...document.querySelectorAll('dialog[open]')].map((d) => d.id)"
+                ) == ["qrDialog"]
+                page.locator("#qrDialog [data-close-dialog]").first.click()
+                page.wait_for_function("!document.querySelector('#qrDialog')?.open")
+                page.wait_for_timeout(150)
                 assert page.locator(".brand-version").count() == 0
                 assert page.locator("#historyBtn").is_visible()
 
@@ -1234,11 +1332,11 @@ def main() -> int:
                 note_bottom = settled["noteB"]
                 assert dock_box and abs((dock_box["y"] + dock_box["height"]) - note_bottom) <= 2
                 assert note_bottom <= 656
-                # The modal mask is a gradient, not a black overlay.
+                # v1.6.0: the modal mask is a solid tint, not a gradient.
                 mask = note_page.evaluate(
                     "getComputedStyle(document.documentElement).getPropertyValue('--mask-gradient')"
                 )
-                assert "linear-gradient" in mask
+                assert "gradient" not in mask and "rgba" in mask
                 assert note_page.locator("#desktopDock").is_visible()
 
                 note_page.locator("#desktopAddBtn").click()

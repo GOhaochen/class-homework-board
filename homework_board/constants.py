@@ -6,7 +6,7 @@ from __future__ import annotations
 
 APP_NAME = "班级作业板"
 APP_ID = "ClassHomeworkBoard"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 AUTHOR = "BD1BWG"
 LICENSE_NAME = "GPL-3.0-or-later"
 DESCRIPTION = "面向教室电子白板的作业发布、查看与留存工具"
@@ -24,7 +24,7 @@ SUBJECTS = [
         "key": "chinese",
         "name": "语文",
         "short": "语",
-        "color": "#a94e41",
+        "color": "#a44c3f",
         "soft": "#f6e3de",
     },
     {
@@ -47,42 +47,42 @@ SUBJECTS = [
         "key": "physics",
         "name": "物理",
         "short": "物",
-        "color": "#257782",
+        "color": "#24747f",
         "soft": "#dff0f2",
     },
     {
         "key": "chemistry",
         "name": "化学",
         "short": "化",
-        "color": "#b0722b",
+        "color": "#905e23",
         "soft": "#f6e9d8",
     },
     {
         "key": "biology",
         "name": "生物",
         "short": "生",
-        "color": "#4c8245",
+        "color": "#45753e",
         "soft": "#e5f0e1",
     },
     {
         "key": "history",
         "name": "历史",
         "short": "史",
-        "color": "#8b6238",
+        "color": "#865f36",
         "soft": "#f2e6d7",
     },
     {
         "key": "geography",
         "name": "地理",
         "short": "地",
-        "color": "#3d7897",
+        "color": "#396f8c",
         "soft": "#e1edf4",
     },
     {
         "key": "politics",
         "name": "政治",
         "short": "政",
-        "color": "#a14f67",
+        "color": "#9d4d65",
         "soft": "#f6e2e9",
     },
 ]

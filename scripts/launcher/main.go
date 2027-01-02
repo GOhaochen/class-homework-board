@@ -38,7 +38,7 @@ import (
 )
 
 const (
-	launcherVersion     = "1.5.1"
+	launcherVersion     = "1.6.0"
 	appTitle            = "班级作业板"
 	launcherLogFileName = "launcher.log"
 	launcherLogMaxBytes = 512 * 1024

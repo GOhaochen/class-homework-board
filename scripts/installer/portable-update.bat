@@ -2,15 +2,15 @@
 set "PATH=%SystemRoot%\system32;%SystemRoot%;%PATH%"
 chcp 65001 >nul
 setlocal EnableExtensions
-title 班级作业板 便携升级到 1.5.1
+title 班级作业板 便携升级到 1.6.0
 set "SRC=%~dp0payload"
 set "DST=%~1"
 if "%DST%"=="" (
   echo.
-  echo 本程序用于把旧版“便携版”班级作业板升级到 1.5.1。
+  echo 本程序用于把旧版“便携版”班级作业板升级到 1.6.0。
   echo 不会修改、覆盖或删除旧目录里的 data 文件夹。
   echo 已保存的设置都在 data 中，升级后会保留；三方共阅配置请在升级后到“设置 → 三方共阅”确认或填写。
-  echo 升级会清理旧版遗留的 app.py，并让启动器优先运行 app.pyc；1.5.1 还会更新快捷方式启动器（唤起已有窗口并写诊断日志）。
+  echo 升级会清理旧版遗留的 app.py，并让启动器优先运行 app.pyc；1.6.0 还会更新界面与启动器（唤起已有窗口并写诊断日志）。
   echo.
   set /p "DST=请输入旧版班级作业板文件夹路径（可把文件夹拖到本窗口后按回车）: "
 )
@@ -31,7 +31,7 @@ for %%D in (homework_board runtime assets licenses scripts docs tests __pycache_
 for %%F in (app.py app.pyc 班级作业板.exe 启动班级作业板.bat 大屏模式.bat 普通窗口模式.bat 创建桌面快捷方式.bat 允许手机访问.bat README.md CHANGELOG.md LICENSE THIRD_PARTY_NOTICES.md requirements.txt requirements-dev.txt pytest.ini .gitignore) do (
   if exist "%DST%\%%F" del /f /q "%DST%\%%F"
 )
-echo 正在复制 1.5.1 程序文件（不会复制 data）...
+echo 正在复制 1.6.0 程序文件（不会复制 data）...
 xcopy "%SRC%\*" "%DST%\" /E /I /Y /Q >nul
 if errorlevel 1 goto :copy_failed
 if not exist "%DST%\app.pyc" goto :copy_failed
@@ -41,7 +41,7 @@ if exist "%DST%\app.py" (
 )
 if exist "%DST%\app.py" goto :legacy_app_failed
 echo.
-echo [完成] 已升级到 1.5.1，data 数据文件夹未做任何修改。
+echo [完成] 已升级到 1.6.0，data 数据文件夹未做任何修改。
 echo 旧版遗留的 app.py 已清理，启动器会优先运行 app.pyc。
 echo 现在可以从原快捷方式启动，或双击目标目录里的“启动班级作业板.bat”（大屏模式用“大屏模式.bat”）。
 echo 升级后可在 设置 → 三方共阅 填写/确认推送令牌，并点“保存并同步”。

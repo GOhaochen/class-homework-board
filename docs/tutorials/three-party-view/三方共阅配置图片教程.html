@@ -1,29 +1,29 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>三方共阅配置图片教程 · 班级作业板 v1.4.0</title><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>三方共阅配置图片教程 · 班级作业板 v1.6.0</title><style>
 @page { size: A4; margin: 14mm 12mm 15mm; }
 * { box-sizing: border-box; }
-body { font-family: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; color:#24322d; background:#fbf7ef; margin:0; padding:32px 36px; font-size:14px; line-height:1.7; }
-h1 { font-size:30px; color:#173f36; margin:0 0 8px; letter-spacing:.02em; }
-h2 { font-size:20px; color:#173f36; margin:30px 0 10px; padding-bottom:6px; border-bottom:2px solid #e7dcc8; break-after: avoid; }
-h3 { font-size:16px; color:#2c5148; margin:20px 0 8px; }
+body { font-family: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; color:#14231F; background:#F1F4F1; margin:0; padding:32px 36px; font-size:14px; line-height:1.7; }
+h1 { font-size:30px; color:#123A31; margin:0 0 8px; letter-spacing:.01em; }
+h2 { font-size:20px; color:#123A31; margin:30px 0 10px; padding-bottom:6px; border-bottom:1px solid #DCE4DF; break-after: avoid; }
+h3 { font-size:16px; color:#33443F; margin:20px 0 8px; }
 p { margin:9px 0; }
-a { color:#1d6b5a; text-decoration:none; border-bottom:1px solid #bcd8cf; }
-code { font-family:"DejaVu Sans Mono","Consolas",monospace; background:#eef5f1; color:#175142; padding:2px 6px; border-radius:5px; font-size:.9em; }
-pre { background:#173f36; color:#f9f5eb; padding:12px 14px; border-radius:10px; overflow:hidden; white-space:pre-wrap; word-break:break-all; }
-blockquote { margin:12px 0; padding:10px 14px; background:#f3f8f5; border-left:4px solid #4c8a79; border-radius:0 10px 10px 0; color:#334842; font-size:13.5px; }
+a { color:#1B4D3F; text-decoration:none; border-bottom:1px solid #C4D1CB; }
+code { font-family:"DejaVu Sans Mono","Consolas",monospace; background:#E4EFEA; color:#123A31; padding:2px 6px; border-radius:5px; font-size:.9em; }
+pre { background:#163F35; color:#F6F8F6; padding:12px 14px; border-radius:10px; overflow:hidden; white-space:pre-wrap; word-break:break-all; }
+blockquote { margin:12px 0; padding:10px 14px; background:#FFFFFF; border:1px solid #DCE4DF; border-left:3px solid #C4D1CB; border-radius:8px; color:#33443F; font-size:13.5px; }
 blockquote p { margin:0; }
-table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13px; background:#fffdf8; break-inside:avoid; }
-th,td { border:1px solid #e3d8c4; padding:7px 9px; vertical-align:top; text-align:left; }
+table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13px; background:#FFFFFF; break-inside:avoid; }
+th,td { border:1px solid #DCE4DF; padding:7px 9px; vertical-align:top; text-align:left; }
 th:first-child, td:first-child { width:20%; }
 th:nth-child(2), td:nth-child(2) { width:15%; }
-th { background:#eef5f1; color:#173f36; font-weight:700; }
+th { background:#F6F8F6; color:#123A31; font-weight:700; }
 figure { margin:16px auto 10px; text-align:center; break-inside:avoid; }
-figure img { max-width:100%; height:auto; border-radius:12px; border:1px solid #e3d8c4; box-shadow:0 6px 22px rgba(50,60,50,.10); }
-figcaption { margin-top:6px; color:#7b877f; font-size:12px; }
+figure img { max-width:100%; height:auto; border-radius:10px; border:1px solid #DCE4DF; box-shadow:0 2px 8px rgba(16,32,27,.07); }
+figcaption { margin-top:6px; color:#5E6F69; font-size:12px; }
 ul { margin:8px 0; padding-left:22px; }
 li { margin:4px 0; }
-hr { border:0; border-top:1px solid #e3d8c4; margin:26px 0 14px; }
-strong { color:#173f36; }
-.tutorial-meta { color:#7b877f; font-size:12px; margin:0 0 14px; }
+hr { border:0; border-top:1px solid #DCE4DF; margin:26px 0 14px; }
+strong { color:#123A31; }
+.tutorial-meta { color:#5E6F69; font-size:12px; margin:0 0 14px; }
 @media print {
   body { background:#fff; padding:0; font-size:12.5px; }
   h1 { font-size:24px; } h2 { font-size:17px; margin-top:20px; }
@@ -33,36 +33,37 @@ strong { color:#173f36; }
   table { font-size:11.5px; } blockquote { font-size:12px; }
 }
 </style></head><body>
-<h1>三方共阅配置图片教程（v1.5.1）</h1>
-<blockquote><p>3 分钟完成：升级到 v1.5.1 → 设置 → 三方共阅 → 粘贴推送令牌 → 保存并同步 → 把链接发家长群。<br>本教程使用示例班级“高二（3）班”和示例作业；不包含任何真实推送令牌。</p></blockquote>
+<h1>三方共阅配置图片教程（v1.6.0）</h1>
+<blockquote><p>3 分钟完成：升级到 v1.6.0 → 设置 → 三方共阅 → 粘贴推送令牌 → 保存并同步 → 把链接发家长群。<br>本教程使用示例班级“高二（3）班”和示例作业；不包含任何真实推送令牌。</p></blockquote>
 <h2>先看重点：你需要输入什么？</h2>
 <table><thead><tr><th>项目</th><th>是否需要填写</th><th>填什么 / 说明</th></tr></thead><tbody><tr><td><strong>三方共阅地址</strong></td><td>默认已填好</td><td><code>https://homework.fire-tnt.cn</code>（不用改；留空保存会恢复默认）</td></tr><tr><td><strong>推送令牌 <code>PUSH_TOKEN</code></strong></td><td><strong>需要粘贴一次</strong></td><td>由管理员单独提供（见私密令牌卡）；输入时显示为圆点；保存后输入框会自动清空，只显示“已配置”</td></tr><tr><td>启用三方共阅同步开关</td><td>可不手动开</td><td>点“保存并同步”会自动开启；也可在已配置令牌后手动打开</td></tr><tr><td>每小时全量同步开关</td><td>建议保持开启（默认开）</td><td>作业变更走增量；每小时补一次完整快照校准。可关闭，关闭后仅增量（启动/手动仍全量）</td></tr><tr><td><code>CLASS_TOKEN</code> 班级令牌</td><td><strong>不需要输入</strong></td><td>已包含在作业查看页链接里；点“复制链接”复制根链接即可</td></tr><tr><td>账号密码 / Cloudflare API Token / KV ID</td><td><strong>不需要输入</strong></td><td>这些只属于部署者；不要填进软件</td></tr></tbody></table>
 <blockquote><p>如果“推送令牌”下方已经显示 <strong>“已配置推送令牌（不会回显）”</strong>：说明之前保存过，或从旧版 <code>parent-sync.json</code> 自动导入；此时可以留空，直接打开开关或点“保存并同步”。v1.3.0 的“家长页”配置会自动沿用到“三方共阅”。</p></blockquote>
-<h2>名词与品牌说明（v1.5.1）</h2>
+<h2>名词与品牌说明（v1.6.0）</h2>
 <ul>
 <li>软件设置中的入口叫 <strong>三方共阅</strong>（家长 · 学生 · 老师共用；v1.3.0 名为“家长页”）。</li>
-<li>家长/学生/老师打开的 H5 页面只显示品牌 <strong>班级作业板</strong>：不出现“三方共阅 / 家长查看 / 家长端 / 家长页”；页脚有 <strong>Made by BD1BWG</strong> + wordmark logo（链接 <a href="https://fire-tnt.cn">https://fire-tnt.cn</a>）。</li>
+<li>家长/学生/老师打开的 H5 页面只显示品牌 <strong>班级作业板</strong>：不出现“三方共阅 / 家长查看 / 家长端 / 家长页”（禁词=0）；页脚有 <strong>Made by BD1BWG</strong> + wordmark logo（链接 <a href="https://fire-tnt.cn">https://fire-tnt.cn</a>）。</li>
+<li><strong>v1.6.0 H5 视觉</strong>：深绿纯色 hero + 中性浅灰绿画布 + 白卡；无彩色左边框、整卡学科底色、渐变 hero、假状态圆点与“·”堆叠；<code>N 项待完成</code> + <code>同步于 HH:MM</code> 均来自真实快照；页面只读、无输入/表单。</li>
 <li>旧版独立同步脚本/计划任务中的“家长页”文案已改为中性的“作业查看页”；旧计划任务建议卸载（见“开始前”）。</li>
 </ul>
 <h2>开始前</h2>
 <ol>
-<li>1. 确认软件已升级到 <strong>v1.5.1</strong>（安装版运行 <code>班级作业板-更新包-v1.5.1-win64.exe</code>；便携版用 <code>班级作业板-便携升级包-v1.5.1-win64.zip</code> 或新版便携包并保留 <code>data</code>）。v1.5.1 未改动云函数/H5，<strong>不需要重新部署 Cloudflare</strong>；v1.4.0 已部署的增量服务端继续兼容。</li>
+<li>1. 确认软件已升级到 <strong>v1.6.0</strong>（安装版运行 <code>班级作业板-更新包-v1.6.0-win64.exe</code>；便携版用 <code>班级作业板-便携升级包-v1.6.0-win64.zip</code> 或新版便携包并保留 <code>data</code>）。<strong>v1.6.0 随本版本发布更新并部署 H5 新视觉与 landing 展示页</strong>（仅静态资源与展示层，不写生产 KV、不清空快照；实际部署 ID 与只读验证见 <code>dist/交付说明.md</code>）；<code>push.js</code> 增量协议与 v1.4.0 服务端继续兼容。</li>
 <li>2. 学校电脑能正常上网；Cloudflare 端沿用 v1.4.0 的增量部署（如仍是旧服务端，客户端会自动回退全量，但不会启用增量）。</li>
 <li>3. 如果之前装过旧版“每 2 分钟同步任务”，建议在旧程序目录运行 <code>卸载同步任务.bat</code>（会清理“班级作业板-作业查看页同步”与历史“班级作业板-家长页同步”），确认设置已保存令牌后删除旧的 <code>parent-sync.json</code>，避免重复推送。</li>
 <li>4. 当前作业查看页是空的（显示“老师还没有同步作业”）是正常的：完成下面首次同步后会显示真实作业。</li>
 </ol>
 <h2>第 1 步：打开“设置”</h2>
 <p>在班级作业板<strong>底部工具条</strong>点击 <strong>设置</strong>（滑杆图标；大屏模式在右上角）。</p>
-<figure><img src="images/step1-open-settings.png" alt="第 1 步：打开设置"><figcaption>图中 ① 是便签底部工具条里的设置入口（工具条始终贴窗口底部）；大屏模式在右上角。设置页自 1.4.0 起描述已缩句；v1.5.0 起“大屏模式”替代旧称“普通窗口”；v1.5.1 起便签窗口固定占满工作区高度、无“点击卡片查看今日天时”提示。</figcaption></figure>
+<figure><img src="images/step1-open-settings.png" alt="第 1 步：打开设置"><figcaption>图中 ① 是便签底部工具条里的设置入口（工具条始终贴窗口底部）；大屏模式在右上角。<strong>v1.6.0</strong>：设置无 eyebrow、tab 栏中性（active 品牌绿/浅底），每个面板说明 ≤1 句；便签日期时间条为深绿黑板条、卡片为白卡；v1.5.1 起窗口固定占满工作区高度、无“点击卡片查看今日天时”提示。</figcaption></figure>
 <h2>第 2 步：进入“三方共阅”，确认地址</h2>
 <p>在设置窗口的标签栏点击 <strong>三方共阅</strong>（v1.3.0 叫“家长页”；宽窗口在左侧，620/800 窄便签在顶部横向标签栏）；确认“三方共阅地址”为默认的 <code>https://homework.fire-tnt.cn</code>。<br>启用开关先不用管：下一步点“保存并同步”会自动打开。</p>
-<figure><img src="images/step2-choose-three-party.png" alt="第 2 步：选择三方共阅"><figcaption>① 点“三方共阅”标签（图中为窄窗口顶部标签栏）；② 确认地址默认；③ 开关可先不动；④ 每小时全量同步默认开启（推荐保持）。</figcaption></figure>
+<figure><img src="images/step2-choose-three-party.png" alt="第 2 步：选择三方共阅"><figcaption>① 点“三方共阅”标签（图中为窄窗口顶部标签栏）；② 确认地址默认；③ 开关可先不动；④ 每小时全量同步默认开启（建议保持）。v1.6.0 起该面板为紧凑分组（不再多个边框小卡），隐私与限制说明保留。</figcaption></figure>
 <h2>第 3 步：粘贴推送令牌</h2>
 <p>把管理员给你的 <strong><code>PUSH_TOKEN</code></strong> 粘贴到“推送令牌”输入框（输入后显示为圆点，属正常）。<br>不要发到家长群、不要截图外传；如需核对，可点右侧“显示”，核对完再点“隐藏”。“每小时全量同步”默认开启，可保持。</p>
 <figure><img src="images/step3-paste-token.png" alt="第 3 步：粘贴推送令牌"><figcaption>① 在“推送令牌”框粘贴 <code>PUSH_TOKEN</code>；② 按需确认“每小时全量同步”开启；③ 点“保存并同步”。</figcaption></figure>
 <h2>第 4 步：保存并同步，等待成功</h2>
 <p>点击 <strong>保存并同步</strong>。按钮会短暂显示“正在保存/正在同步”；随后状态区出现 <strong>同步成功</strong>，并显示“最后同步”<strong>相对时间</strong>（刚刚 / X 秒前 / X 分钟前 / X 小时前 / X 天前 / 日期时间，悬停看精确时间）、本次为 <strong>全量</strong> 还是 <strong>增量</strong>、作业与图片数量、本次请求字节（约 X KB）。首次推送/保存并同步为全量。<br>保存成功后令牌输入框会自动清空，改为“已配置，留空表示不修改”，这是正常的。</p>
-<figure><img src="images/step4-save-sync.png" alt="第 4 步：保存并同步"><figcaption>① 状态区显示同步成功、时间、全量/增量、作业与图片数、约 X KB；② 复制链接；③ 打开三方共阅预览。</figcaption></figure>
+<figure><img src="images/step4-save-sync.png" alt="第 4 步：保存并同步"><figcaption>① 状态区显示同步成功、时间、全量/增量、作业与图片数、约 X KB；② 复制链接；③ 打开三方共阅预览。主按钮为“保存并同步”，其余为次按钮/ghost。</figcaption></figure>
 <ul>
 <li>如果显示 <strong>“内容未变化，已跳过同步”</strong>：表示云端已经是最新，不是失败。</li>
 <li>如果显示 <strong>失败</strong>：看状态区的错误信息，常见原因是令牌复制不完整、网络不通或地址写错；重新粘贴令牌再点“保存并同步”。</li>
@@ -72,12 +73,13 @@ strong { color:#173f36; }
 <p>点 <strong>复制链接</strong>（或在浏览器打开）复制：</p>
 <p><strong>https://homework.fire-tnt.cn/</strong></p>
 <p>把根链接发到家长微信群并置顶即可；根路径会自动跳转到本班链接。家长/学生/老师不需要安装 App。</p>
-<figure><img src="images/step5-parent-view.png" alt="第 5 步：作业查看页看到的效果"><figcaption>① 品牌/标题只显示“班级作业板”；② 待完成作业；③ 只显示未截止作业；④ 页脚 Made by BD1BWG + wordmark logo（链接 fire-tnt.cn）；⑤ 页脚仅查看、不展示学生个人信息。</figcaption></figure>
+<figure><img src="images/step5-parent-view.png" alt="第 5 步：作业查看页看到的效果"><figcaption>① 深绿 hero 品牌行只显示“班级作业板”；② 班名 + 日期 + <code>N 项待完成</code> + <code>同步于 HH:MM</code>（真实数据，无假绿点/胶囊）；③ 白卡作业：学科/层级标签、标题、正文、到期普通文字（今天/明天强调）、图片缩略图；④ 只显示未截止作业；⑤ 页脚：只读 / 仅显示未截止作业 / 不展示学生个人信息 + Made by BD1BWG + wordmark logo（链接 fire-tnt.cn）；页面无禁用词。</figcaption></figure>
 <p>家长端说明：</p>
 <ul>
 <li><strong>只显示未截止作业</strong>；已截止作业留在老师本地与“历史”时间轴，不上传、不显示；到截止时刻会自动从 H5 隐藏。</li>
 <li>无截止日期的作业保留；只有日期没有具体时间的作业保留到当天结束。</li>
-<li>每 60 秒自动刷新；断网时可显示上次缓存；家长不会收到微信自动消息，请用置顶链接。</li>
+<li>每 60 秒自动刷新；断网时可显示上次缓存（hero 显示“上次缓存 今天 HH:MM”）；连接失败显示“连接失败”；家长不会收到微信自动消息，请用置顶链接。</li>
+<li><strong>H5 新视觉（v1.6.0）</strong>：深绿纯色 hero、中性画布、白卡；去掉彩色左边框、整卡学科底色、渐变 hero、假状态圆点与“·”堆叠；桌面 2 列、手机 1 列；空态“暂无待完成作业 / 已截止的作业不会显示；有新作业时会自动更新。”；错误态“重新加载”。</li>
 <li>学校电脑 20:30 关机后，家长仍可查看最后一次成功同步的快照；次日开机自动继续（启动时全量）。</li>
 <li>一个班一条共享只读链接；不要公开转发。</li>
 </ul>
@@ -99,10 +101,10 @@ strong { color:#173f36; }
 <ul>
 <li><strong><code>PUSH_TOKEN</code> 只保存在学校电脑</strong>（<code>data/settings.json</code>），不会上传到作业查看页；界面只写不回显、不写入日志；不要发到家长群、不要提交 Git、不要截图公开。</li>
 <li>三方共阅只上传<strong>未截止作业</strong>的标题/正文/科目/截止时间与压缩图片；不上传学生姓名、家长手机号、原始附件、设置与日志；增量只上传变化项与变化作业涉及的图片（未变作业/图片不重发；改带图作业会重发其图片）。</li>
-<li>v1.5.1 未改动 <code>cloudflare-parent/</code> 的 H5、<code>push.js</code> 与服务端，也未重新部署；现有云端快照与令牌继续有效；发布前只读确认生产快照由学校电脑正常同步（未写入、未清空）。</li>
+<li><strong>v1.6.0 随本版本发布更新并部署 <code>cloudflare-parent/</code> 的 H5 静态资源（<code>public/parent.html|css|js</code>）与 <code>functions/index.js</code> landing 展示页</strong>；<code>push.js</code> 同步协议与 KV 结构未改，未写生产数据、未清空快照；现有云端快照与令牌继续有效；部署后用真实生产数据只读验证（H5 200/302、新 CSS/白卡生效、真实未截止作业显示、品牌/字标/只读/隐私、禁词=0、无令牌泄露）；部署/回滚记录见 <code>dist/交付说明.md</code>。</li>
 <li>公开仓库、安装包、源码包、文档与截图不含任何真实令牌、账号或 Cloudflare 凭证。</li>
 <li>服务端、H5 与同步客户端全部开源（<code>cloudflare-parent/</code>，GPL-3.0-or-later）；增量协议、部署与自托管见仓库 <code>cloudflare-parent/README.md</code>。</li>
 </ul>
 <hr>
-<p>班级作业板 v1.5.1 · 三方共阅配置图片教程 · 示例数据仅用于演示</p>
+<p>班级作业板 v1.6.0 · 2027-01-02 · 三方共阅配置图片教程 · 示例数据仅用于演示</p>
 </body></html>

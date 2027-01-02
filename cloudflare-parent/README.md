@@ -3,8 +3,9 @@
 一个班、免备案、零服务器运维的作业查看页：把学校电脑上的**未截止作业**快照，通过 HTTPS 推送到 Cloudflare，家长、学生、老师在微信里打开固定链接随时查看。
 
 - 公网地址：<https://homework.fire-tnt.cn/>（根路径自动跳转到本班令牌链接）
-- **设置入口（v1.4.0 起；当前 v1.5.1）**：班级作业板 → **设置 → 三方共阅**（推荐，无需另装脚本/计划任务；v1.3.0 曾用名“家长页”，配置与令牌自动沿用；v1.5.1 未改动本目录，无需重新部署）
-- **家长看到的 H5 品牌**：只显示 **班级作业板**（`<title>` 与页头品牌），不出现“家长查看 / 家长端 / 家长页 / 三方共阅”字样；页脚有 **Made by BD1BWG** + wordmark logo（链接 <https://fire-tnt.cn>）
+- **设置入口（v1.4.0 起；当前 v1.6.0）**：班级作业板 → **设置 → 三方共阅**（无需另装脚本/计划任务；v1.3.0 曾用名“家长页”，配置与令牌自动沿用；**v1.6.0 随本版本发布更新并部署 H5 新视觉与 landing 展示页，未改同步协议、未写 KV**）
+- **家长看到的 H5 品牌**：只显示 **班级作业板**（`<title>` 与页头品牌），不出现“家长查看 / 家长端 / 家长页 / 三方共阅”字样（禁词=0）；页脚有 **Made by BD1BWG** + wordmark logo（链接 <https://fire-tnt.cn>）与“只读 / 仅显示未截止作业 / 不展示学生个人信息”
+- **v1.6.0 H5 视觉**：深绿纯色 hero（无渐变/光晕/“今日作业”小标）+ 中性浅灰绿画布 `#F1F4F1` + 白卡 `#FFFFFF` + 品牌绿 `#1B4D3F`；卡片无彩色左边框/整卡学科底色/入场动画；`N 项待完成` + `同步于 HH:MM` 来自真实快照（同步时间只在 hero 一处）；空态/错误/缓存态保留；桌面 2 列、手机 1 列；只读、无输入/表单。
 - 旧版/备选同步方式：`scripts/sync_parent.py` + Windows 批处理（`windows/`，仅全量推送；已由内置同步取代，建议卸载旧计划任务）
 - Cloudflare Pages 项目：`class-homework-parent`
 - 存储：Cloudflare KV（`CLASS_HOMEWORK_PARENT_KV`）
@@ -12,9 +13,9 @@
 
 ![手机端预览](docs/parent-preview-mobile.jpg)
 
-> 预览图为本地验收用示例班级；**生产环境由学校电脑真实同步，只显示未截止作业**。v1.4.0 发布验收的 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），**未清空生产快照**。**v1.5.1 未修改、未部署本目录**，仅做只读确认（2026-12-30 19:33 北京时间；仅 GET 与 `wrangler kv key get`，未写入/未部署/未清空）：生产 KV 当前由学校电脑真实客户端正常同步更新至 `revision=72`、1 项真实未截止作业（due `2027-01-04`）、无图片（`image_ids=[]`）、`synced_at=2026-12-30T09:54:43.821Z`（北京时间 17:54:43）、原始字节 sha256 `2ff9058641c1f77ecc850b427adee2f518365ba8aa1151b210bd6f657401a8a5`（505 B）；H5 根路径 302→200、静态页含“班级作业板”、无“家长查看/家长端/家长页/三方共阅”、页脚 Made by BD1BWG + wordmark、`/api/health` 正常、`/api/parent/<token>` 只读返回 1 项 0 图且与 KV 一致（响应不含令牌）。旧快照备份 sha `3429bda8…` 留档；当前 sha 变化系真实客户端正常同步所致。
+> 预览图为本地验收用示例班级（v1.6.0 新视觉）；**生产环境由学校电脑真实同步，只显示未截止作业**。v1.4.0 发布验收的 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），**未清空生产快照**。**v1.5.1 未修改、未部署本目录**；**v1.6.0 随本版本发布仅更新并部署 H5 静态资源（`public/parent.html|css|js`）与 `functions/index.js` landing 展示页**（`push.js` 同步协议、KV 结构未改；不写 KV、不清空快照）。部署前后只读核对（`cf-readonly.py` + `cf-h5-render-verify.py`）与部署/回滚记录见 `dist/交付说明.md` / `dist/发布说明-v1.6.0.md` 及本文件“部署与运维 → v1.6.0 部署与回滚”。
 
-## 命名与品牌口径（v1.4.0 起；v1.5.1 未改动）
+## 命名与品牌口径（v1.4.0 起；v1.6.0 仅更新 H5 展示）
 
 | 位置 | 用词 | 说明 |
 | --- | --- | --- |
@@ -69,23 +70,23 @@ Cloudflare Pages + Pages Functions + KV
 
 ## 页面功能
 
-- 品牌与标题只显示 **班级作业板**；页头含班级名、当天日期、“待完成”数量、最后同步时间；
+- **v1.6.0 视觉**：深绿纯色 hero（品牌行“班级作业板”+ 刷新 ghost、班名、日期、`N 项待完成`、`同步于 HH:MM`；无“今日作业”小标/绿点/胶囊/渐变光晕）；中性 `--paper` 画布、白卡（1px 线 + 轻阴影）、品牌绿；无彩色左边框、整卡学科底色、入场动画；
 - 仅显示未截止作业，按截止时间从近到远；无截止日期作业保留；
-- 截止标签：“今天 21:00 截止”“明天 07:50 截止”“12月30日 07:50 截止”；
+- 到期时间普通文字（“今天 21:00 截止”“明天 07:50 截止”“12月30日 07:50 截止”；今天/明天琥珀、已截止红）；**不再每行重复“已截止”标签**；
 - 截止时刻到达后，页面本地计时器会立即移除该作业（不依赖下一次网络同步）；
-- 标题、正文（保留换行）、科目颜色、A/B 层标签、锁定标签；
-- 内联图片：单图 230px 卡片预览，多图网格；点击打开大图，支持左右切换、键盘 Esc/←/→、手机左右滑动；
+- 标题、正文（保留换行）、9 学科类别色标签（按底色自动压暗到 ≥4.5:1）、A/B 层标签、锁定图标；
+- 内联图片：白卡内缩略图（单图 4:3、双图 2 列、3+ 图 3 列 + “+N”）；点击打开大图，支持左右切换、键盘 Esc/←/→、手机左右滑动；
 - 非图片附件只显示“另有 N 个文件（仅在校内查看）”，不提供下载；
-- 自动刷新（60 秒）、手动刷新、回到前台自动刷新；
-- 断网/服务不可用时显示上次缓存并提示；链接失效显示明确提示；无待完成作业时显示空状态“目前没有待完成作业”/“老师还没有同步作业”；
-- 页脚：仅查看 · 仅显示未截止作业 · 不展示学生个人信息；最后同步时间；**Made by BD1BWG** + wordmark logo（链接 <https://fire-tnt.cn>，`target=_blank rel=noopener`，CSP/本地资源自洽）；
-- 表头 `noindex`、`no-referrer`、CSP、`X-Frame-Options: DENY`；静态资源和 API 均带安全头。
+- 自动刷新（60 秒）、手动刷新、回到前台自动刷新；同步时间只在 hero 一处（`同步于 HH:MM`；缓存“上次缓存 …”；失败“连接失败”；404“尚未同步”；失效“链接已失效”）；
+- 断网/服务不可用时显示上次缓存并提示；链接失效显示明确提示；无待完成作业时显示空状态“暂无待完成作业 / 已截止的作业不会显示；有新作业时会自动更新。”并带“重新加载”；
+- 页脚：`只读`、`仅显示未截止作业`、`不展示学生个人信息`（独立 span + gap，不用 `·`）；**Made by BD1BWG** + wordmark logo（链接 <https://fire-tnt.cn>，`target=_blank rel=noopener`，CSP/本地资源自洽）；
+- 表头 `noindex`、`no-referrer`、CSP、`X-Frame-Options: DENY`；静态资源和 API 均带安全头；`functions/index.js` landing 兜底页（未配置 `CLASS_TOKEN` 或 `ROOT_REDIRECT=0` 时显示）已同步 v1.6.0 配色与只读提示/字标。
 
 ## 使用流程
 
 ### 1. 新版（推荐）：在软件里配置
 
-1. 安装/升级到 **班级作业板 v1.4.0+**（当前 **v1.5.1**；v1.3.0 的“家长页”配置会自动沿用）；
+1. 安装/升级到 **班级作业板 v1.4.0+**（当前 **v1.6.0**；v1.3.0 的“家长页”配置会自动沿用）；
 2. 打开 **设置 → 三方共阅**；
 3. 确认三方共阅地址（默认 `https://homework.fire-tnt.cn`）；
 4. 粘贴管理员提供的 **推送令牌 `PUSH_TOKEN`**（只写不回显；仅保存在本机 `data/settings.json`，不会上传到 H5/日志/仓库）；
@@ -292,7 +293,7 @@ npm run dev                 # http://127.0.0.1:8788
 ```bash
 # 在仓库根目录；假设班级作业板数据在 .tmp-parent-data
 PUSH_TOKEN=...
-.venv/bin/python cloudflare-parent/scripts/sync_parent.py \
+python cloudflare-parent/scripts/sync_parent.py \
   --app-root "$PWD" --data-dir "$PWD/.tmp-parent-data" \
   --url http://127.0.0.1:8788 --token "$PUSH_TOKEN" --force
 ```
@@ -303,12 +304,12 @@ PUSH_TOKEN=...
 # 见 cloudflare-parent/tests/push_incremental.test.mjs（Node ESM，mock KV）
 node cloudflare-parent/tests/push_incremental.test.mjs
 # 或经 pytest 包装
-.venv/bin/python -m pytest cloudflare-parent/tests/ -q
+python -m pytest cloudflare-parent/tests/ -q   # 本机发布环境用 .tmp-build/venv/bin/python
 ```
 
 测试覆盖：全量兼容、全量→增量 upsert/delete/order/class_name/图片、revision 冲突 409、无快照 409、旧快照（无 revision）当作 0、未引用图片清理、超限/非法输入、H5 品牌与页脚、旧 `sync_parent.py` 全量兼容。
 
-当前结果：`pytest cloudflare-parent/tests -q` **13 passed**（其中 `test_push_incremental.py` 1 项为包装，内部运行 Node 增量协议 17 项；其余 12 项为 H5 品牌 5 项 + `test_sync_parent.py` 7 项）；直接运行 `node cloudflare-parent/tests/push_incremental.test.mjs` **17 passed**；两者均通过（包装项与直接运行有重叠，不是 30 项独立用例）。
+当前结果（v1.6.0）：`pytest cloudflare-parent/tests -q` **14 passed**（其中 `test_push_incremental.py` 1 项为包装，内部运行 Node 增量协议 17 项；其余 13 项为 H5/上传/landing 新视觉与品牌测试 6 项 + `test_sync_parent.py` 7 项）；直接运行 `node cloudflare-parent/tests/push_incremental.test.mjs` **17 passed**；两者均通过（包装项与直接运行有重叠，不是 31 项独立用例）。
 
 接口速查：
 
@@ -333,6 +334,7 @@ node cloudflare-parent/tests/push_incremental.test.mjs
 - Secrets：`CLASS_TOKEN`、`PUSH_TOKEN`、`ROOT_REDIRECT`（保存在 Cloudflare Pages；公开仓库/文档不含真实值；部署与验证不打印、不改写密钥）
 - 服务端/客户端源码：本目录全部开源（GPL-3.0-or-later）；发布源码包包含 `cloudflare-parent/` 及其测试，但排除 `.dev.vars`、`.wrangler`、`node_modules`、令牌配置与本地工具
 - 预览图为示例班级；生产环境由学校电脑真实同步（仅显示未截止作业），首次同步后显示真实作业。v1.4.0 发布 E2E 使用合成测试数据并已原样恢复原快照（sha256 校验一致），未清空生产快照；v1.5.1 本轮未改动/未部署，2026-12-30 19:33 北京时间只读确认生产快照已由真实客户端同步更新（生产快照 revision=72、1 项未截止（due 2027-01-04）、无图片、sha256 `2ff90586…`（505 B）；H5/API 正常、无禁用词；本流程未写入；旧备份 sha `3429bda8…` 留档）
+- **v1.6.0 部署**：随本版本发布部署 H5 静态资源（`public/parent.html|css|js`）与 `functions/index.js` landing 展示页；部署前记录生产 deployment `7fcb3174-dcbe-447a-a691-f5dc00656292`（2026-12-28），部署后新 deployment ID、真实只读快照与回滚方式见 `dist/交付说明.md` 与“v1.6.0 部署与回滚”；不写 KV、不清空快照
 
 ### 重新部署
 
@@ -353,6 +355,16 @@ npx wrangler pages deploy --project-name class-homework-parent
 ```
 
 > v1.4.0 部署时只需部署 `public/` 静态文件与 `functions/`（含新 `push.js` 增量协议）；KV 结构与旧快照兼容，无需迁移数据。**v1.5.1 未改动 `public/` 与 `functions/`，无需重新部署**；如需重新部署，沿用上述命令即可。
+
+### v1.6.0 部署与回滚（H5 新视觉）
+
+- **部署内容**：`public/parent.html`、`public/parent.css`、`public/parent.js`（H5 新视觉/文案/状态行）与 `functions/index.js`（landing 兜底页新配色/只读提示/字标）；`functions/p/[token].js`、`functions/api/**`、`_shared.js`、`push.js`、`_headers`、`bd1bwg-wordmark.svg`、`icon.png` 未改，协议不变。`wrangler pages deploy` 会同时上传静态资源与 Functions bundle；**不写 KV、不清空快照**。
+- **部署前**：记录当前生产 deployment（2027-01-02 部署前为 `7fcb3174-dcbe-447a-a691-f5dc00656292`，2026-12-28 创建）与只读快照；本地静态检查（新 token/旧标记/禁词=0/landing）；命令：`.tmp-build/venv/bin/python .tmp-build/tools/cf-deploy-h5.py --dry-run`。
+- **部署**：需负责人明确批准后执行 `.tmp-build/venv/bin/python .tmp-build/tools/cf-deploy-h5.py --confirm "<批准说明>"`；脚本部署并记录新 deployment ID、changed files、wrangler 输出到 `.tmp-build/cf-deployment-v160.json`。
+- **部署后只读验证**：`cf-readonly.py`（只读 KV 快照 + `/` 302 + `/p/<token>` 200 + `/parent.css|parent.js` 新标记/无旧标记 + 禁词=0 + 品牌/字标/健康检查/API 与 KV 一致/无令牌泄露）与 `cf-h5-render-verify.py`（Playwright 真实生产数据 390/1280：新视觉 computed 样式、真实未截止卡数/标题/学科/截止/同步文字、footer facts、只读无表单、无横向溢出、2 列/1 列、无控制台错误、无令牌入 DOM/存储）。部署后任一验证失败，`cf-deploy-h5.py` 会自动调用回滚。
+- **回滚**：`.tmp-build/venv/bin/python .tmp-build/tools/cf-rollback-h5.py --before`（使用 Pages 官方 rollback API 回到部署前记录的 deployment；默认目标即 `7fcb3174-…`）。也可在 Cloudflare Dashboard → Workers & Pages → `class-homework-parent` → Deployments → 选择旧 deployment → “Rollback to this deployment”。回滚后脚本会确认 `/parent.css` 恢复旧标记（`--card: #fffdf8`、`radial-gradient` 等）。
+- **记录**：部署前后只读快照、真实部署 ID、回滚目标与验证结果写入 `dist/交付说明.md` 与 `dist/发布说明-v1.6.0.md`；KV 保持真实客户端同步，不要求旧 sha 不变。
+
 
 ### 自托管（用自己的 Cloudflare 账号 / 域名）
 
@@ -401,7 +413,7 @@ cloudflare-parent/
 │   └── robots.txt
 ├── functions/                 Cloudflare Pages Functions
 │   ├── _shared.js
-│   ├── index.js               GET / 跳转/配置说明
+│   ├── index.js               GET / 跳转/配置说明（v1.6.0 landing 新配色）
 │   ├── p/[token].js           GET /p/<token> 返回页面
 │   └── api/
 │       ├── health.js
@@ -410,7 +422,7 @@ cloudflare-parent/
 │           └── image/[id].js
 ├── scripts/sync_parent.py     独立同步工具（旧版/备选；全量推送）
 ├── windows/*.bat              Windows 手动/后台/计划任务/配置/卸载脚本（文件名兼容旧版）
-├── tests/                     push.js 增量测试、H5 品牌测试、sync_parent 单测
+├── tests/                     push.js 增量测试、H5 品牌/新视觉测试、sync_parent 单测
 ├── docs/                      预览图（parent-preview-mobile/desktop.jpg）
 ├── wrangler.toml
 ├── package.json
@@ -450,7 +462,7 @@ cloudflare-parent/
 | 计划任务没运行（旧版） | 在“任务计划程序”查看“班级作业板-作业查看页同步”（或历史名称“班级作业板-家长页同步”）历史；确认当前用户已登录；手动运行后台 bat；建议改用内置同步并卸载旧任务 |
 | 自定义域名打不开 | 检查 CNAME 是否指向 `class-homework-parent-4fr.pages.dev`（橙云）；等待证书签发；查看 Pages 自定义域名状态 |
 | 已截止作业仍出现 | 确认已部署最新 Cloudflare Pages；页面刷新；旧快照会由 API + 页面双重过滤；检查作业截止时间是否按本地时区已过 |
-| H5 看到旧品牌/旧页脚 | 确认部署的是 v1.4.0+ 的 `public/`（`parent.html` 标题应为“班级作业板”，页脚含 Made by BD1BWG）；v1.5.1 未改动/未部署，应维持 v1.4.0 状态；浏览器强制刷新/清缓存；`_headers` 缓存策略未变 |
+| H5 看到旧品牌/旧页脚/旧米色 | 确认部署的是 v1.6.0 的 `public/`（`parent.css` 应含 `--paper: #F1F4F1`/`--topbar-bg: #163F35`、无 `radial-gradient`/`.card::before`；`parent.html` 含 `footer-facts`、`sync-text`、`Made by` + wordmark）；浏览器强制刷新/清缓存（CSS/JS 带 `?v=` 版本参数且 `_headers` 缓存策略未变）；必要时重新部署或按“v1.6.0 部署与回滚”回滚 |
 
 ## 许可证
 

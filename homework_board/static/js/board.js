@@ -6,8 +6,8 @@
   const boot = window.__BOOT__ || {};
   const APP_NAME = "班级作业板";
   const IS_DESKTOP = Boolean(boot.desktop);
-  const ALL_NAV = { key: "all", name: "全部", short: "全", color: "#1d4e42", soft: "#e3eee8" };
-  const ALL_CARD = { key: "all", name: "全科", short: "全", color: "#8a6a36", soft: "#f3e6ce" };
+  const ALL_NAV = { key: "all", name: "全部", short: "全", color: "#1B4D3F", soft: "#E4EFEA" };
+  const ALL_CARD = { key: "all", name: "全科", short: "全", color: "#33443F", soft: "#E7ECE8" };
   const WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
   const MAX_FONT_SCALE = 1.6;
   const MIN_FONT_SCALE = 0.8;
@@ -336,8 +336,9 @@
     sidebarSaving: false,
     changelog: null,
     changelogLoading: false,
-    changelogReturnFocus: null,
     changelogRequestSeq: 0,
+    changelogExpanded: false,
+    changelogExpandedOlder: false,
   };
 
   // ---------------------------------------------------------------------
@@ -370,13 +371,11 @@
       emptyGuideBtn: $("#emptyGuideBtn"),
       emptyHistoryBtn: $("#emptyHistoryBtn"),
       emptyState: $("#emptyState"),
-      emptyKicker: $("#emptyKicker"),
       emptyTitle: $("#emptyTitle"),
       emptyText: $("#emptyText"),
       assignmentGrid: $("#assignmentGrid"),
       boardTitle: $("#boardTitle"),
       boardSubtitle: $("#boardSubtitle"),
-      boardEyebrow: $("#boardEyebrow"),
       layerFilter: $("#layerFilter"),
       countdownStrip: $("#countdownStrip"),
       offlineBanner: $("#offlineBanner"),
@@ -414,7 +413,6 @@
       assignmentDefaultTimeChip: $("#assignmentDefaultTimeChip"),
       assignmentDuePreview: $("#assignmentDuePreview"),
       assignmentDueNote: $("#assignmentDueNote"),
-      assignmentEyebrow: $("#assignmentEyebrow"),
       assignmentDialogTitle: $("#assignmentDialogTitle"),
       assignmentDialogSub: $("#assignmentDialogSub"),
       assignmentPresetPanel: $("#assignmentPresetPanel"),
@@ -542,9 +540,9 @@
       aboutVersion: $("#aboutVersion"),
       aboutVersionInline: $("#aboutVersionInline"),
       aboutChangelogBtn: $("#aboutChangelogBtn"),
-      changelogDialog: $("#changelogDialog"),
+      aboutChangelogBtnText: $("#aboutChangelogBtnText"),
+      changelogInline: $("#changelogInline"),
       changelogBody: $("#changelogBody"),
-      changelogSub: $("#changelogSub"),
       changelogFootnote: $("#changelogFootnote"),
       confirmDialog: $("#confirmDialog"),
       confirmTitle: $("#confirmTitle"),
@@ -618,12 +616,12 @@
 
   function cardColors(item) {
     if (item.scope === "all") {
-      return { soft: ALL_CARD.soft, accent: ALL_CARD.color, accentSoft: "#f3e6ce" };
+      return { soft: ALL_CARD.soft, accent: ALL_CARD.color };
     }
     const meta = state.subjectMap[item.subject] || {};
     return {
-      soft: meta.soft || "#f3e6ce",
-      accent: meta.color || item.subject_color || "#7a5a22",
+      soft: meta.soft || "#E7ECE8",
+      accent: meta.color || item.subject_color || "#33443F",
     };
   }
 
@@ -665,10 +663,7 @@
       return { text: "今天" + clock + " 截止", cls: "is-today" };
     }
     if (diff === 1) return { text: "明天" + clock + " 截止", cls: "is-soon" };
-    return {
-      text: formatMonthDay(value) + clock + " 截止",
-      cls: diff <= 3 ? "is-soon" : "",
-    };
+    return { text: formatMonthDay(value) + clock + " 截止", cls: "" };
   }
 
   // ---------------------------------------------------------------------
@@ -757,7 +752,7 @@
   }
 
   function closeOtherDialogs(except) {
-    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog, el.almanacDialog, el.changelogDialog].forEach((dialog) => {
+    [el.assignmentDialog, el.qrDialog, el.countdownDialog, el.settingsDialog, el.almanacDialog].forEach((dialog) => {
       if (dialog && dialog !== except && dialog.open) dialog.close();
     });
   }
@@ -894,7 +889,7 @@
       bits.push("最高 " + (data.high != null ? data.high : "--") + "°C / 最低 " + (data.low != null ? data.low : "--") + "°C");
     }
     if (data.stale) bits.push("缓存数据");
-    return bits.join(" · ");
+    return bits.join("，");
   }
 
   function renderWeather() {
@@ -978,7 +973,7 @@
     if (Number.isFinite(lonNum)) {
       parts.push((lonNum >= 0 ? "东经 " : "西经 ") + Math.abs(lonNum).toFixed(2) + "°");
     }
-    return parts.join(" · ");
+    return parts.join("，");
   }
 
   function compassDirection(deg) {
@@ -1022,9 +1017,18 @@
     return '<div class="almanac-fact-item"><dt>' + esc(label) + "</dt><dd>" + esc(value || "—") + "</dd></div>";
   }
 
+  // Metadata pieces are separate flex items instead of hand-typed “·” separators.
+  function metaRowHtml(parts, className) {
+    const list = (parts || []).map((part) => String(part == null ? "" : part).trim()).filter(Boolean);
+    if (!list.length) return "";
+    return '<span class="meta-row' + (className ? " " + className : "") + '">' +
+      list.map((part) => '<span class="meta-item">' + esc(part) + "</span>").join("") +
+      "</span>";
+  }
+
   function renderAlmanacLoading() {
     if (!el.almanacBody) return;
-    if (el.almanacDateLine) el.almanacDateLine.textContent = "农历、节气、未来天气与太阳位置";
+    if (el.almanacDateLine) el.almanacDateLine.textContent = "正在读取日期…";
     el.almanacBody.innerHTML =
       '<div class="almanac-loading" role="status">' +
       '<span class="almanac-spinner" aria-hidden="true"></span>' +
@@ -1155,29 +1159,29 @@
     const current = term.current || null;
     const next = term.next || null;
     const dateText = formatFullDate(data.date) || String(data.date || "");
-    if (el.almanacDateLine) el.almanacDateLine.textContent = dateText + (data.is_today ? " · 今天" : "");
+    if (el.almanacDateLine) el.almanacDateLine.textContent = dateText;
 
     const lunarMain = [lunar.month_name, lunar.day_name].filter(Boolean).join("") || (lunar.text || "—");
-    const lunarSub = [
+    const lunarSub = metaRowHtml([
       lunar.year_ganzhi ? lunar.year_ganzhi + "年" : "",
       lunar.zodiac ? "生肖" + lunar.zodiac : "",
       lunar.leap ? "闰月" : "",
-    ].filter(Boolean).join(" · ");
+    ]);
     const termCurrent = current ? (current.name || "—") : "—";
     const termCurrentSub = current && current.date
-      ? "当前节气 · " + current.date + (current.time ? " " + current.time : "")
-      : "当前节气";
+      ? metaRowHtml(["当前节气", current.date + (current.time ? " " + current.time : "")])
+      : "";
     let termNextText = "";
     if (next && next.name) {
       const countdown = almanacCountdownLabel(data.date, next.date);
       termNextText = "下一节气：" + next.name +
-        (next.date ? " · " + next.date : "") +
+        (next.date ? " " + next.date : "") +
         (next.time ? " " + next.time : "") +
         (countdown ? "（" + countdown + "）" : "");
     }
     const termToday = term.today || (term.is_term_day && current ? current : null);
     const termTodayHtml = termToday
-      ? '<span class="almanac-badge is-term">今日交节' + (termToday.name ? " · " + esc(termToday.name) : "") + "</span>"
+      ? '<span class="almanac-badge is-term">今日交节' + (termToday.name ? "：" + esc(termToday.name) : "") + "</span>"
       : "";
 
     const placeText = data.location_source || sun.place || "北京（默认）";
@@ -1186,7 +1190,7 @@
     const currentAz = formatAlmanacAzimuth(sun.current_azimuth);
     let dayNote = "";
     if (sun.is_day === false) {
-      dayNote = '<p class="almanac-night-note">' + icon("moon") + "<span>当前太阳在地平线下（夜间）。</span></p>";
+      dayNote = '<p class="almanac-day-note">' + icon("moon") + "<span>当前太阳在地平线下（夜间）。</span></p>";
     } else if (sun.is_day === true) {
       dayNote = '<p class="almanac-day-note">' + icon("sun") + "<span>当前太阳位于地平线上（白天）。</span></p>";
     }
@@ -1194,31 +1198,22 @@
       (Number.isFinite(Number(sun.declination)) ? "（赤纬 " + Number(sun.declination).toFixed(1) + "°）" : "");
     const factHtml = data.fact
       ? '<section class="almanac-block almanac-fact">' +
-        '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("spark") + "<span>地理小知识</span></span></div>" +
+        '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("book") + "<span>地理小知识</span></span></div>" +
         "<p>" + esc(data.fact) + "</p>" +
         "</section>"
       : "";
 
     el.almanacBody.innerHTML =
-      '<div class="almanac-hero">' +
-        '<div class="almanac-hero-main">' +
-          '<strong class="almanac-hero-date">' + esc(dateText) + "</strong>" +
-          (data.is_today ? '<span class="almanac-badge is-today">今天</span>' : "") +
-        "</div>" +
-        '<p class="almanac-hero-lunar">' + esc(lunar.text || ("农历" + lunarMain)) + "</p>" +
-      "</div>" +
       '<div class="almanac-grid">' +
         '<section class="almanac-block">' +
-          '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("calendar") + "<span>农历</span></span>" +
-            (lunar.leap ? '<span class="almanac-badge is-soft">闰月</span>' : "") +
-          "</div>" +
+          '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("calendar") + "<span>农历</span></span></div>" +
           '<strong class="almanac-big">' + esc(lunarMain) + "</strong>" +
-          '<p class="almanac-block-sub">' + esc(lunarSub || "—") + "</p>" +
+          '<p class="almanac-block-sub">' + (lunarSub || "—") + "</p>" +
         "</section>" +
         '<section class="almanac-block">' +
-          '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("spark") + "<span>节气</span></span>" + termTodayHtml + "</div>" +
+          '<div class="almanac-block-head"><span class="almanac-block-label">' + icon("clock") + "<span>节气</span></span>" + termTodayHtml + "</div>" +
           '<strong class="almanac-big">' + esc(termCurrent) + "</strong>" +
-          '<p class="almanac-block-sub">' + esc(termCurrentSub) + "</p>" +
+          (termCurrentSub ? '<p class="almanac-block-sub">' + termCurrentSub + "</p>" : "") +
           (termNextText ? '<p class="almanac-block-sub is-next">' + esc(termNextText) + "</p>" : "") +
         "</section>" +
       "</div>" +
@@ -1226,7 +1221,7 @@
       '<section class="almanac-block almanac-sun">' +
         '<div class="almanac-block-head almanac-sun-head">' +
           '<span class="almanac-block-label">' + icon("sun") + "<span>太阳位置</span></span>" +
-          '<span class="almanac-place">' + icon("location") + "<span>观测点：" + esc(placeText) + (coords ? " · " + esc(coords) : "") + "</span></span>" +
+          '<span class="almanac-place">' + icon("location") + metaRowHtml(["观测点：" + placeText, coords]) + "</span>" +
         "</div>" +
         '<div class="almanac-sun-now">' +
           '<div class="almanac-now"><span>当前高度角</span><strong>' + esc(currentAlt) + "</strong></div>" +
@@ -1332,7 +1327,6 @@
 
   function renderChangelogLoading() {
     if (!el.changelogBody) return;
-    if (el.changelogSub) el.changelogSub.textContent = "正在读取各版本更新内容…";
     el.changelogBody.innerHTML =
       '<div class="changelog-state" role="status">' +
         '<span class="changelog-spinner" aria-hidden="true"></span>' +
@@ -1345,7 +1339,6 @@
     const message = error && error.status === 404
       ? "当前版本暂不支持更新日志，请更新软件后再试。"
       : ((error && error.message) || "无法读取更新日志，请稍后重试。");
-    if (el.changelogSub) el.changelogSub.textContent = "读取更新日志失败";
     el.changelogBody.innerHTML =
       '<div class="changelog-state" role="alert">' +
         '<span class="almanac-error-icon" aria-hidden="true">' + icon("alert") + "</span>" +
@@ -1355,12 +1348,123 @@
       "</div>";
   }
 
+  // Changelog presentation: the panel is for teachers, not maintainers.  By
+  // default only the newest two versions are shown, technical sections
+  // (tests / compatibility / release notes / data estimates) and the
+  // maintainer part of a summary are collapsed into <details>, and older
+  // versions stay behind an explicit “展开更早版本” button.
+  const CHANGELOG_DEFAULT_VERSIONS = 2;
+  const CHANGELOG_TECH_HEADING = /(测试|验证|已知|限制|兼容|升级|发布|打包|术语|品牌口径|数据量|维护者|未验证|构建|文档)/;
+  const CHANGELOG_DEV_TERMS = /(pytest|passed|%LOCALAPPDATA%|Wine|4K 300%|desktopBalanceKey|verify-release|BROWSER_SMOKE_OK|Go 启动器|Go 1\.|windres|NSIS|xvfb)/;
+  const CHANGELOG_SUMMARY_MARKERS = [
+    "\n测试：",
+    "测试：pytest",
+    "pytest",
+    "%LOCALAPPDATA%",
+    "BROWSER_SMOKE_OK",
+    "verify-release",
+    "Wine",
+    "Go 启动器",
+    "desktopBalanceKey",
+    "4K 300%",
+  ];
+
+  function changelogSummaryParts(summary) {
+    const raw = String(summary == null ? "" : summary).trim();
+    if (!raw) return { visible: "", hidden: "" };
+    let cut = raw.length;
+    CHANGELOG_SUMMARY_MARKERS.forEach((marker) => {
+      const index = raw.indexOf(marker);
+      if (index > 0 && index < cut) cut = index;
+    });
+    let visible = raw.slice(0, cut).trim();
+    if (cut < raw.length) {
+      const boundary = Math.max(visible.lastIndexOf("。"), visible.lastIndexOf("；"), visible.lastIndexOf(";"), visible.lastIndexOf("\n"));
+      if (boundary >= 40) visible = visible.slice(0, boundary + 1).trim();
+    }
+    const hidden = raw.slice(visible.length).trim();
+    return { visible, hidden };
+  }
+
+  function renderChangelogSections(sections) {
+    return (sections || []).map((section) => {
+      const heading = section.heading
+        ? '<h4 class="changelog-section-heading">' + esc(section.heading) + "</h4>"
+        : "";
+      const entries = section.items.length
+        ? '<ul class="changelog-items">' + section.items.map((entry) => "<li>" + esc(entry) + "</li>").join("") + "</ul>"
+        : "";
+      return '<section class="changelog-section">' + heading + entries + "</section>";
+    }).join("");
+  }
+
+  function changelogVersionHtml(item, options) {
+    const opts = options || {};
+    const summary = changelogSummaryParts(item.summary);
+    const userSections = [];
+    const techSections = [];
+    item.sections.forEach((section) => {
+      const isTech = CHANGELOG_TECH_HEADING.test(section.heading) ||
+        section.items.some((entry) => CHANGELOG_DEV_TERMS.test(entry)) ||
+        // Older versions were written for maintainers; keep their detailed
+        // sections behind “技术细节” and surface only the summary by default.
+        !opts.isLatest;
+      if (isTech) techSections.push(section);
+      else userSections.push(section);
+    });
+    const head =
+      '<div class="changelog-version-head">' +
+        (item.version ? '<span class="changelog-version-badge">v' + esc(item.version) + "</span>" : "") +
+        (item.date ? '<span class="changelog-version-date">' + esc(item.date) + "</span>" : "") +
+      "</div>";
+    const summaryHtml = summary.visible
+      ? '<p class="changelog-summary">' + esc(summary.visible) + "</p>"
+      : "";
+    const userHtml = renderChangelogSections(userSections);
+    const empty = !summary.visible && !userHtml && !techSections.length
+      ? '<p class="changelog-summary">这个版本暂无详细条目。</p>'
+      : "";
+    const hiddenParts = techSections.length + (summary.hidden ? 1 : 0);
+    let detailsHtml = "";
+    if (hiddenParts) {
+      detailsHtml =
+        '<details class="changelog-tech">' +
+          "<summary>技术细节与完整记录" + (hiddenParts > 1 ? "（" + hiddenParts + " 项）" : "") + "</summary>" +
+          '<div class="changelog-tech-body">' +
+            (summary.hidden ? '<p class="changelog-summary is-full">' + esc(summary.hidden) + "</p>" : "") +
+            renderChangelogSections(techSections) +
+          "</div>" +
+        "</details>";
+    }
+    return '<article class="changelog-version">' + head + summaryHtml + userHtml + empty + detailsHtml + "</article>";
+  }
+
+  function renderChangelogList() {
+    if (!el.changelogBody) return;
+    const versions = Array.isArray(state.changelog) ? state.changelog : [];
+    if (!versions.length) return;
+    const olderCount = Math.max(0, versions.length - CHANGELOG_DEFAULT_VERSIONS);
+    const expanded = Boolean(state.changelogExpandedOlder);
+    const keepScroll = el.changelogBody.scrollTop;
+    const shown = expanded || !olderCount ? versions : versions.slice(0, CHANGELOG_DEFAULT_VERSIONS);
+    const items = shown.map((item, index) => changelogVersionHtml(item, { isLatest: index === 0 })).join("");
+    const moreHtml = olderCount
+      ? '<div class="changelog-more">' +
+        '<button class="btn btn-soft" id="changelogOlderBtn" type="button" aria-expanded="' + (expanded ? "true" : "false") + '" aria-controls="changelogList">' +
+          (expanded ? "收起更早版本" : "展开更早版本（" + olderCount + " 个）") +
+        "</button>" +
+        "</div>"
+      : "";
+    el.changelogBody.innerHTML = '<div class="changelog-list" id="changelogList">' + items + "</div>" + moreHtml;
+    el.changelogBody.scrollTop = keepScroll;
+  }
+
   function renderChangelogContent(versions) {
     if (!el.changelogBody) return;
     const list = Array.isArray(versions) ? versions : [];
+    state.changelog = list;
     if (el.changelogFootnote) el.changelogFootnote.textContent = "更新日志来自本机 CHANGELOG.md";
     if (!list.length) {
-      if (el.changelogSub) el.changelogSub.textContent = "暂无更新日志";
       el.changelogBody.innerHTML =
         '<div class="changelog-state">' +
           '<span class="almanac-error-icon" aria-hidden="true">' + icon("history") + "</span>" +
@@ -1369,34 +1473,7 @@
         "</div>";
       return;
     }
-    if (el.changelogSub) {
-      el.changelogSub.textContent = "共 " + list.length + " 个版本 · 最新在前";
-    }
-    const items = list.map((item) => {
-      const head =
-        '<div class="changelog-version-head">' +
-          (item.version ? '<span class="changelog-version-badge">v' + esc(item.version) + "</span>" : "") +
-          (item.date ? '<span class="changelog-version-date">' + esc(item.date) + "</span>" : "") +
-        "</div>";
-      const summary = item.summary
-        ? '<p class="changelog-summary">' + esc(item.summary) + "</p>"
-        : "";
-      const sections = item.sections.map((section) => {
-        const heading = section.heading
-          ? '<h4 class="changelog-section-heading">' + esc(section.heading) + "</h4>"
-          : "";
-        const entries = section.items.length
-          ? '<ul class="changelog-items">' + section.items.map((entry) => "<li>" + esc(entry) + "</li>").join("") + "</ul>"
-          : "";
-        return '<section class="changelog-section">' + heading + entries + "</section>";
-      }).join("");
-      const empty = !summary && !sections
-        ? '<p class="changelog-summary">这个版本暂无详细条目。</p>'
-        : "";
-      return '<article class="changelog-version">' + head + summary + sections + empty + "</article>";
-    }).join("");
-    el.changelogBody.innerHTML = '<div class="changelog-list">' + items + "</div>";
-    el.changelogBody.scrollTop = 0;
+    renderChangelogList();
   }
 
   async function loadChangelog(force) {
@@ -1425,17 +1502,38 @@
     }
   }
 
-  function openChangelog() {
-    if (!el.changelogDialog) return;
-    if (el.changelogDialog.open) return;
-    const active = document.activeElement;
-    state.changelogReturnFocus = active && typeof active.focus === "function" ? active : null;
-    el.changelogDialog.showModal();
-    loadChangelog(false);
+  // Settings → About → changelog expands inline; no modal on top of a modal.
+  function setChangelogExpanded(expanded, options) {
+    const opts = options || {};
+    state.changelogExpanded = Boolean(expanded);
+    if (el.changelogInline) el.changelogInline.hidden = !state.changelogExpanded;
+    if (el.aboutChangelogBtn) {
+      el.aboutChangelogBtn.setAttribute("aria-expanded", state.changelogExpanded ? "true" : "false");
+    }
+    if (el.aboutChangelogBtnText) {
+      el.aboutChangelogBtnText.textContent = state.changelogExpanded ? "收起更新日志" : "查看更新日志";
+    }
+    if (state.changelogExpanded) {
+      loadChangelog(Boolean(opts.force));
+      if (opts.scroll !== false) {
+        window.requestAnimationFrame(() => {
+          if (!el.changelogBody) return;
+          try {
+            el.changelogBody.scrollIntoView({ block: "nearest", behavior: "auto" });
+          } catch (error) {
+            /* best effort */
+          }
+        });
+      }
+    } else {
+      state.changelogRequestSeq += 1;
+      state.changelogLoading = false;
+      state.changelogExpandedOlder = false;
+    }
   }
 
-  function closeChangelog() {
-    if (el.changelogDialog && el.changelogDialog.open) el.changelogDialog.close();
+  function toggleChangelog() {
+    setChangelogExpanded(!state.changelogExpanded);
   }
 
   // ---------------------------------------------------------------------
@@ -1637,11 +1735,12 @@
     el.countdownStrip.innerHTML = upcoming.map((item) => {
       const days = diffDays(state.dateKey, item.target_date);
       const today = days === 0;
+      const soon = days > 0 && days <= 3;
       const label = today
         ? '今天就是 <strong>' + esc(item.title) + "</strong>"
         : '距离 <strong>' + esc(item.title) + "</strong> 还有";
       return (
-        '<button class="countdown-card' + (today ? " is-today" : "") + '" type="button"' +
+        '<button class="countdown-card' + (today ? " is-today" : soon ? " is-soon" : "") + '" type="button"' +
         ' data-action="open-countdowns" aria-label="' + esc(item.title + "，" + (today ? "就是今天" : "还有 " + days + " 天")) + '">' +
         '<span class="countdown-icon">' + icon("calendar") + '</span>' +
         '<span class="countdown-info">' +
@@ -1665,18 +1764,14 @@
     const meta = isAll ? null : state.subjectMap[subject];
     const hasLevels = !isAll && subjectHasLevels(subject);
 
-    if (el.boardEyebrow) el.boardEyebrow.textContent = isAll ? "作业看板" : "分科作业";
     if (el.boardTitle) {
       el.boardTitle.textContent = isAll ? "全部作业" : meta.name + "作业";
     }
     if (el.boardSubtitle) {
-      if (isAll) {
-        el.boardSubtitle.textContent = "共 " + filtered.length + " 项 · 所有科目";
-      } else {
-        const layerNote = hasLevels && state.filter.layer !== "all" ? " · " + levelName(state.filter.layer) : "";
-        const suffix = filtered.length ? "" : " · 点击右上角添加";
-        el.boardSubtitle.textContent = "共 " + filtered.length + " 项" + layerNote + suffix;
-      }
+      const parts = ["共 " + filtered.length + " 项"];
+      if (isAll) parts.push("所有科目");
+      else if (hasLevels && state.filter.layer !== "all") parts.push(levelName(state.filter.layer));
+      el.boardSubtitle.innerHTML = metaRowHtml(parts);
     }
 
     if (el.layerFilter) {
@@ -1734,54 +1829,51 @@
     const expiredCount = total - activeAssignments().length;
     if (el.emptyHistoryBtn) el.emptyHistoryBtn.hidden = expiredCount <= 0;
     if (!total) {
-      el.emptyKicker.textContent = "开始记录";
       el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有作业" : "还没有作业记录";
       el.emptyText.textContent = IS_DESKTOP
-        ? "点下方工具条的“记作业”，或看一遍“新手引导”；也可以让老师用手机扫码上传。"
-        : "点击“记作业”，或看一遍“新手引导”；也可以让老师在手机上扫码上传。";
+        ? "点下方工具条的“记作业”添加作业，或让老师用手机扫码上传。"
+        : "点“记作业”添加作业，或让老师用手机扫码上传。";
       el.emptyAddBtn.querySelector("span").textContent = "记第一条作业";
       return;
     }
     const meta = subject !== "all" ? state.subjectMap[subject] : null;
     if (meta && hasLevels && state.filter.layer !== "all") {
-      el.emptyKicker.textContent = "换个层级看看";
+      const scopeName = meta.name + " " + levelName(state.filter.layer);
       if (expiredCount > 0) {
-        el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "暂无待完成作业";
-        el.emptyText.textContent = "可以切换到“全部层级”，或到“历史”查看已截止作业。";
+        el.emptyTitle.textContent = scopeName + "暂无待完成作业";
+        el.emptyText.textContent = "可切换到“全部层级”，或到“历史”查看已截止作业。";
       } else {
-        el.emptyTitle.textContent = meta.name + " · " + levelName(state.filter.layer) + "还没有作业";
-        el.emptyText.textContent = "可以切换到“全部层级”查看，或者为这个层级添加一项作业。";
+        el.emptyTitle.textContent = scopeName + "还没有作业";
+        el.emptyText.textContent = "可切换到“全部层级”查看，或为这个层级记一项作业。";
       }
       el.emptyAddBtn.querySelector("span").textContent = "记一项" + meta.name + "作业";
       return;
     }
     if (meta) {
       if (expiredCount > 0) {
-        el.emptyKicker.textContent = "已截止的已收起";
         el.emptyTitle.textContent = meta.name + "暂无待完成作业";
         el.emptyText.textContent = "已截止作业可在“历史”中查看，也可以再记一项" + meta.name + "作业。";
       } else {
-        el.emptyKicker.textContent = "这个科目";
         el.emptyTitle.textContent = meta.name + "还没有作业";
-        el.emptyText.textContent = "点击下方按钮，记一项" + meta.name + "作业。";
+        el.emptyText.textContent = IS_DESKTOP
+          ? "点下方工具条“记作业”，添加一项" + meta.name + "作业。"
+          : "点下方按钮，添加一项" + meta.name + "作业。";
       }
       el.emptyAddBtn.querySelector("span").textContent = "记一项" + meta.name + "作业";
       return;
     }
     if (expiredCount > 0) {
-      el.emptyKicker.textContent = "已截止的已收起";
-      el.emptyTitle.textContent = IS_DESKTOP ? "待完成作业已清空" : "当前没有待完成作业";
+      el.emptyTitle.textContent = IS_DESKTOP ? "已截止的已收起" : "当前没有待完成作业";
       el.emptyText.textContent = IS_DESKTOP
         ? "已截止作业可在“历史”中查看；点下方工具条“记作业”可添加新作业。"
-        : "已截止作业可在“历史”中查看；点击“记作业”可添加新作业。";
+        : "已截止作业可在“历史”中查看；点“记作业”可添加新作业。";
       el.emptyAddBtn.querySelector("span").textContent = "记一条新作业";
       return;
     }
-    el.emptyKicker.textContent = "开始记录";
     el.emptyTitle.textContent = IS_DESKTOP ? "桌面上还没有作业" : "还没有作业记录";
     el.emptyText.textContent = IS_DESKTOP
-      ? "点下方工具条的“记作业”，或看一遍“新手引导”；也可以让老师用手机扫码上传。"
-      : "点击“记作业”，或看一遍“新手引导”；也可以让老师在手机上扫码上传。";
+      ? "点下方工具条的“记作业”添加作业，或让老师用手机扫码上传。"
+      : "点“记作业”添加作业，或让老师用手机扫码上传。";
     el.emptyAddBtn.querySelector("span").textContent = "记第一条作业";
   }
 
@@ -1802,7 +1894,8 @@
     });
     titles.forEach((node) => {
       const base = parseFloat(window.getComputedStyle(node).fontSize) || 16;
-      const minSize = Math.max(9.5, base * 0.62);
+      // Never shrink a title below the 12px caption floor; fall back to wrapping.
+      const minSize = Math.max(12, base * 0.62);
       let size = base;
       let guard = 0;
       while (node.scrollWidth > node.clientWidth + 0.5 && size > minSize && guard < 40) {
@@ -2266,15 +2359,13 @@
           : "";
         const timeLabel = item.due_time ? item.due_time : "当天";
         const title = esc(item.title);
-        const current = index;
-        index += 1;
         return (
           '<button class="history-item" type="button" data-history-id="' + item.id + '"' +
-          ' style="--history-index:' + current + '" aria-label="查看历史作业：' + title + '">' +
+          ' aria-label="查看历史作业：' + title + '">' +
           '<span class="history-time">' + esc(timeLabel) + "</span>" +
           '<span class="history-rail" aria-hidden="true"><span class="history-dot"></span></span>' +
           '<span class="history-entry">' +
-          '<span class="history-card-head">' + tags.join("") + '<span class="history-overdue">已截止</span></span>' +
+          '<span class="history-card-head">' + tags.join("") + "</span>" +
           '<strong class="history-title">' + title + "</strong>" +
           content +
           attachmentHtml +
@@ -2304,6 +2395,7 @@
   function openHistoryDialog() {
     if (!el.historyDialog) return;
     renderHistoryTimeline();
+    closeOtherDialogs(el.historyDialog);
     if (!el.historyDialog.open) el.historyDialog.showModal();
     scheduleDesktopRegion(true);
   }
@@ -2636,7 +2728,7 @@
     const locked = Boolean(current.locked) && isEdit;
     if (el.assignmentLockBtn) {
       el.assignmentLockBtn.hidden = !isEdit;
-      el.assignmentLockBtn.className = "btn assignment-lock-btn " + (locked ? "btn-primary" : "btn-soft");
+      el.assignmentLockBtn.className = "btn assignment-lock-btn btn-soft" + (locked ? " is-locked" : "");
       el.assignmentLockBtn.setAttribute("aria-pressed", locked ? "true" : "false");
       el.assignmentLockBtn.title = locked ? "解锁后才能修改、删除或更换附件" : "锁定后不可修改、删除或更换附件";
       if (el.assignmentLockBtnText) el.assignmentLockBtnText.textContent = locked ? "解锁" : "锁定此作业";
@@ -2657,8 +2749,8 @@
     }
     if (el.assignmentDialogSub) {
       if (locked) el.assignmentDialogSub.textContent = "这张作业已锁定；解锁后才能修改、删除或更换附件。";
-      else if (isEdit) el.assignmentDialogSub.textContent = "修改后会立即更新白板上的内容。";
-      else el.assignmentDialogSub.textContent = "先选预设，或直接填写；保存后会立即显示在白板上。";
+      else if (isEdit) el.assignmentDialogSub.textContent = "修改后立即更新白板。";
+      else el.assignmentDialogSub.textContent = "先选预设或直接填写，保存后立即显示在白板上。";
     }
   }
 
@@ -2729,16 +2821,20 @@
         '<button class="card-action is-danger" type="button" data-action="delete" data-assignment-id="' + assignment.id + '"' +
         (locked ? " disabled" : "") + ' aria-label="删除 ' + title + '">' + icon("trash") + "<span>删除</span></button>" +
         "</div></div>";
-    // The locked state is conveyed by the padlock tag's title/aria-label;
-    // the card tooltip intentionally avoids repeating the visible wording.
-    const cardTitle = locked
-      ? "点击卡片查看并解锁 · 发布于 "
-      : "点击卡片编辑 · 发布于 ";
+    // The locked state is conveyed by the padlock tag's title/aria-label.
+    // Cards are keyboard reachable: Enter/Space opens the editor (desktop
+    // notes have no inner controls; classic cards keep their edit/delete
+    // buttons, which stop propagation via the click/keydown guards).
+    const cardTooltip = locked ? "点击卡片查看并解锁" : "点击卡片编辑";
+    const cardLabel = (locked ? "查看或解锁作业：" : "编辑作业：") + assignment.title;
+    const cardRole = IS_DESKTOP ? ' role="button"' : "";
     const mediaClass = inlineMedia ? (" has-media" + (imageAttachments.length === 1 ? " has-media-1" : "")) : "";
     return (
       '<article class="assignment-card' + (locked ? " is-locked" : "") + mediaClass + '" data-assignment-id="' + assignment.id + '"' +
       ' data-locked="' + (locked ? "1" : "0") + '"' +
-      ' title="' + esc(cardTitle + formatDateTime(assignment.created_at)) + '"' +
+      ' tabindex="0"' + cardRole +
+      ' aria-label="' + esc(cardLabel) + '"' +
+      ' title="' + esc(cardTooltip) + '"' +
       ' style="--card-soft:' + esc(colors.soft) + ";--card-accent:" + esc(colors.accent) + ";--card-index:" + index + '">' +
       '<div class="card-top">' +
       '<div class="card-tags">' + tags.join("") + "</div>" +
@@ -2775,6 +2871,15 @@
   // ---------------------------------------------------------------------
   // Upload QR / upload card
   // ---------------------------------------------------------------------
+  // Let the sidebar URL wrap cleanly between host and path instead of
+  // orphaning a single trailing letter.
+  function uploadUrlHtml(url) {
+    const value = String(url || "");
+    const match = /^(https?:\/\/[^/]+)(\/.*)?$/i.exec(value);
+    if (!match) return esc(value);
+    return esc(match[1]) + "<wbr>" + esc(match[2] || "");
+  }
+
   function updateUploadUi() {
     if (!el.uploadCard) return;
     const net = state.network || {};
@@ -2784,7 +2889,9 @@
     el.uploadQrWrap.hidden = !available;
     el.uploadOffline.hidden = available;
     el.uploadCard.title = available ? "放大手机上传二维码" : "查看手机上传说明";
-    if (el.sidebarUploadUrl) el.sidebarUploadUrl.textContent = available ? url : "未连接局域网";
+    if (el.sidebarUploadUrl) {
+      el.sidebarUploadUrl.innerHTML = available ? uploadUrlHtml(url) : "未连接局域网";
+    }
     if (el.desktopQrCard) {
       el.desktopQrCard.classList.toggle("is-offline", !available);
       el.desktopQrCard.title = available ? "放大手机上传二维码" : "查看手机上传说明";
@@ -2804,7 +2911,7 @@
     if (el.settingsUploadUrl) el.settingsUploadUrl.textContent = available ? url : "未连接局域网";
     if (el.settingsNetworkState) {
       el.settingsNetworkState.textContent = available
-        ? "已连接局域网 · 端口 " + (net.port || "")
+        ? "已连接局域网，端口 " + (net.port || "")
         : "还没有检测到可用的局域网地址";
     }
     if (el.settingsQrBtn) el.settingsQrBtn.disabled = !available;
@@ -2830,6 +2937,7 @@
     updateUploadUi();
     if (!el.qrDialog) return;
     if (el.qrDialog.open) return;
+    closeOtherDialogs(el.qrDialog);
     el.qrDialog.showModal();
   }
 
@@ -2904,8 +3012,8 @@
     }
     if (el.assignmentDueNote) {
       el.assignmentDueNote.textContent =
-        "截止日期按 YYYY/MM/DD 填写，默认取下一个工作日，并按设置中的默认时间（" + time +
-        "）截止；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。";
+        "格式 YYYY/MM/DD；默认下一个工作日、按设置中的默认时间（" + time +
+        "）截止；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。";
     }
   }
 
@@ -2979,7 +3087,7 @@
       const expired = at !== null && Date.now() >= at;
       text = "截止时间：" + formatFullDate(dateIso) + (timeValue ? " " + timeValue : " 当天结束") + (expired ? "（已过期）" : "");
     } else {
-      text = "未设置截止日期时，卡片不会显示截止标签。";
+      text = "未设置截止日期时，卡片不显示截止时间。";
     }
     el.assignmentDuePreview.textContent = text;
     const quickDate = dateIso;
@@ -3173,11 +3281,10 @@
     resetAssignmentFileInput();
     cleanupAssignmentFiles();
     hideError(el.formError);
-    el.assignmentEyebrow.textContent = isEdit ? "修改作业" : "新建";
     el.assignmentDialogTitle.textContent = isEdit ? "编辑作业" : "记作业";
     el.assignmentDialogSub.textContent = isEdit
-      ? "修改后会立即更新白板上的内容。"
-      : "先选预设，或直接填写；保存后会立即显示在白板上。";
+      ? "修改后立即更新白板。"
+      : "先选预设或直接填写，保存后立即显示在白板上。";
     el.assignmentSaveBtn.textContent = isEdit ? "保存修改" : "保存作业";
     el.assignmentPresetPanel.hidden = Boolean(isEdit);
     el.assignmentExistingFiles.hidden = !isEdit;
@@ -3187,6 +3294,7 @@
     renderAssignmentFileLists();
     syncAssignmentLockUi();
     renderDuePreview();
+    closeOtherDialogs(el.assignmentDialog);
     if (!el.assignmentDialog.open) el.assignmentDialog.showModal();
     const modalBody = $(".assignment-body", el.assignmentDialog);
     if (modalBody) modalBody.scrollTop = 0;
@@ -3266,7 +3374,7 @@
       let scope = "全科通用";
       if (preset.scope === "subject") {
         scope = preset.subject_name || "单科";
-        if (preset.level_name) scope += " · " + preset.level_name;
+        if (preset.level_name) scope += " " + preset.level_name;
       }
       return (
         '<button class="preset-chip' + (active ? " is-active" : "") + '" type="button"' +
@@ -3311,8 +3419,8 @@
           '<div class="file-row' + (removed ? " is-marked-removed" : "") + '">' +
           '<span class="file-row-thumb">' + thumb + "</span>" +
           '<span class="file-row-text"><span class="file-row-name">' + esc(attachment.name) + "</span>" +
-          '<span class="file-row-meta">' + formatBytes(attachment.size) +
-          (removed ? ' · <span class="file-row-note">保存后删除</span>' : "") + "</span></span>" +
+          '<span class="file-row-meta">' + formatBytes(attachment.size) + "</span>" +
+          (removed ? '<span class="file-row-note">保存后删除</span>' : "") + "</span>" +
           '<button class="file-remove" type="button" data-existing-file="' + attachment.id + '">' +
           icon(removed ? "rotate" : "trash") + "<span>" + (removed ? "恢复" : "移除") + "</span></button>" +
           "</div>"
@@ -3614,13 +3722,15 @@
     if (!el.countdownList) return;
     const items = sortCountdownsForManager();
     if (!items.length) {
-      el.countdownList.innerHTML = '<div class="countdown-empty">还没有倒计日。填上名称和日期，点“添加倒计日”吧。</div>';
+      el.countdownList.innerHTML = '<div class="countdown-empty">还没有倒计日。填上名称和日期后点“添加倒计日”。</div>';
       return;
     }
     el.countdownList.innerHTML = items.map((item) => {
       const date = parseDateOnly(item.target_date);
       const diff = diffDays(state.dateKey, item.target_date);
       const past = diff < 0;
+      const today = diff === 0;
+      const soon = diff > 0 && diff <= 3;
       const dayText = past ? Math.abs(diff) + " 天前结束" : diff === 0 ? "就是今天" : "还有 " + diff + " 天";
       return (
         '<div class="countdown-row' + (past ? " is-past" : "") + '">' +
@@ -3632,7 +3742,7 @@
         '<span class="countdown-row-title">' + esc(item.title) + "</span>" +
         '<span class="countdown-row-sub">' + esc(formatFullDate(item.target_date)) + "</span>" +
         "</div>" +
-        '<span class="countdown-row-days">' + esc(dayText) + "</span>" +
+        '<span class="countdown-row-days' + (today ? " is-today" : soon ? " is-soon" : "") + '">' + esc(dayText) + "</span>" +
         '<div class="countdown-row-actions">' +
         '<button class="card-action" type="button" data-countdown-edit="' + item.id + '" aria-label="编辑倒计日 ' + esc(item.title) + '">' +
         icon("pencil") + "<span>编辑</span></button>" +
@@ -3677,6 +3787,7 @@
   function openCountdownDialog() {
     resetCountdownForm();
     renderCountdownList();
+    closeOtherDialogs(el.countdownDialog);
     if (!el.countdownDialog.open) el.countdownDialog.showModal();
     const body = $(".modal-body", el.countdownDialog);
     if (body) body.scrollTop = 0;
@@ -3854,7 +3965,7 @@
   function renderPresetList() {
     if (!el.presetList) return;
     if (!state.presets.length) {
-      el.presetList.innerHTML = '<div class="preset-empty">还没有预设。添加一个“练习册”或“伴你学”试试。</div>';
+      el.presetList.innerHTML = '<div class="preset-empty">还没有预设。可以在上方添加常用作业模板。</div>';
       return;
     }
     el.presetList.innerHTML = state.presets.map((preset) => {
@@ -3863,8 +3974,8 @@
         badge = '<span class="tag tag-all">全科通用</span>';
       } else {
         const meta = state.subjectMap[preset.subject] || {};
-        badge = '<span class="tag tag-subject" style="--card-soft:' + esc(meta.soft || "#f3e6ce") +
-          ';--card-accent:' + esc(meta.color || "#7a5a22") + '">' + esc(preset.subject_name) + "</span>";
+        badge = '<span class="tag tag-subject" style="--card-soft:' + esc(meta.soft || "#E7ECE8") +
+          ';--card-accent:' + esc(meta.color || "#33443F") + '">' + esc(preset.subject_name) + "</span>";
         if (preset.level_name) badge += '<span class="tag tag-level">' + esc(preset.level_name) + "</span>";
       }
       return (
@@ -4079,6 +4190,7 @@
     if (!el.guideDialog) return;
     state.guideStep = 0;
     renderGuideStep();
+    closeOtherDialogs(el.guideDialog);
     if (!el.guideDialog.open) el.guideDialog.showModal();
     scheduleDesktopRegion(true);
   }
@@ -4117,6 +4229,7 @@
     state.exportDirDirty = false;
     state.settingsTab = tab || "display";
     syncSettingsForm();
+    closeOtherDialogs(el.settingsDialog);
     el.settingsDialog.showModal();
     const panels = $(".settings-panels", el.settingsDialog);
     if (panels) panels.scrollTop = 0;
@@ -4141,7 +4254,9 @@
     renderPresetList();
     syncNetworkPanel();
     syncParentSyncPanel({ resetUrl: true });
-    el.aboutVersion.textContent = "版本 " + ((state.app && state.app.version) || boot.version || "1.0.0");
+    if (el.aboutVersion) {
+      el.aboutVersion.textContent = "版本 " + ((state.app && state.app.version) || boot.version || "1.0.0");
+    }
     el.aboutVersionInline.textContent = (state.app && state.app.version) || boot.version || "1.0.0";
     setSettingsTab(state.settingsTab);
   }
@@ -4782,7 +4897,7 @@
         if (typeof last.bytes === "number" && Number.isFinite(last.bytes) && last.bytes > 0) {
           chips.push({ text: formatApproxBytes(last.bytes), tone: "" });
         }
-        if (last.skipped === true) chips.push({ text: "未变化，已跳过", tone: "is-gold" });
+        if (last.skipped === true) chips.push({ text: "未变化，已跳过", tone: "is-muted" });
         if (succeeded && last.skipped !== true) chips.push({ text: "已同步", tone: "is-ok" });
         if (failed) chips.push({ text: "未推送成功", tone: "is-error" });
       }
@@ -5452,6 +5567,9 @@
     el.assignmentGrid.addEventListener("click", (event) => {
       const trigger = event.target.closest("[data-action]");
       if (trigger) {
+        // Inner card controls (edit/delete/preview/open) must not also open
+        // the editor through the card's own click handler.
+        event.stopPropagation();
         const action = trigger.dataset.action;
         if (action === "edit") {
           const assignment = findAssignment(Number(trigger.dataset.assignmentId));
@@ -5480,6 +5598,16 @@
       const assignment = findAssignment(Number(card.dataset.assignmentId));
       if (!assignment) return;
       openAssignmentDialog("edit", assignment);
+    });
+
+    el.assignmentGrid.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
+      if (event.target.closest("button, a, input, textarea, select, label")) return;
+      const card = event.target.closest(".assignment-card");
+      if (!card || event.target !== card) return;
+      event.preventDefault();
+      const assignment = findAssignment(Number(card.dataset.assignmentId));
+      if (assignment) openAssignmentDialog("edit", assignment);
     });
 
     // Assignment dialog controls
@@ -5907,38 +6035,29 @@
       flushFontSave();
       stopParentSyncPolling();
       clearParentSyncTokenInput();
-      if (el.changelogDialog && el.changelogDialog.open) closeChangelog();
+      if (state.changelogExpanded) setChangelogExpanded(false, { scroll: false });
     });
 
-    // 关于 → 更新日志
+    // 关于 → 更新日志（内联展开/收起，不再弹窗套弹窗）
     if (el.aboutChangelogBtn) {
-      el.aboutChangelogBtn.addEventListener("click", openChangelog);
+      el.aboutChangelogBtn.addEventListener("click", toggleChangelog);
     }
     if (el.changelogBody) {
       el.changelogBody.addEventListener("click", (event) => {
-        if (event.target.closest("[data-changelog-retry]")) loadChangelog(true);
-      });
-    }
-    if (el.changelogDialog) {
-      el.changelogDialog.addEventListener("click", (event) => {
-        if (event.target === el.changelogDialog) closeChangelog();
-      });
-      el.changelogDialog.addEventListener("cancel", (event) => {
-        // Esc closes only the changelog overlay; the settings dialog behind it
-        // stays open at the About tab.
-        event.preventDefault();
-        closeChangelog();
-      });
-      el.changelogDialog.addEventListener("close", () => {
-        state.changelogRequestSeq += 1;
-        state.changelogLoading = false;
-        const target = state.changelogReturnFocus;
-        state.changelogReturnFocus = null;
-        if (target && document.contains(target) && typeof target.focus === "function") {
-          try {
-            target.focus({ preventScroll: true });
-          } catch (error) {
-            /* best effort */
+        if (event.target.closest("[data-changelog-retry]")) {
+          loadChangelog(true);
+          return;
+        }
+        if (event.target.closest("#changelogOlderBtn")) {
+          state.changelogExpandedOlder = !state.changelogExpandedOlder;
+          renderChangelogList();
+          const button = $("#changelogOlderBtn");
+          if (button && typeof button.focus === "function") {
+            try {
+              button.focus({ preventScroll: true });
+            } catch (error) {
+              /* best effort */
+            }
           }
         }
       });

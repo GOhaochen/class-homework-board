@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "班级作业板"
-!define APP_VERSION "1.5.1"
+!define APP_VERSION "1.6.0"
 !define APP_PUBLISHER "BD1BWG"
 !define APP_ID "ClassHomeworkBoard"
 
@@ -146,7 +146,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 ManifestSupportedOS Win10
 
-VIProductVersion "1.5.1.0"
+VIProductVersion "1.6.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 更新包"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
@@ -158,7 +158,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "欢迎更新 ${APP_NAME} 到 ${APP_VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "本更新包只替换程序文件，不会修改、覆盖或删除 data 数据文件夹。$\r$\n$\r$\n安装前请退出正在运行的班级作业板；更新程序会尝试自动关闭它。$\r$\n$\r$\n已有作业、附件、设置、倒计日与天气缓存都会保留；v1.3.0 的“家长页”配置与推送令牌原样保留，升级后在“设置 → 三方共阅”继续使用。若旧目录有独立同步脚本的 parent-sync.json，仍只在启动时导入地址与令牌（不会自动启用）。$\r$\n$\r$\n本次更新会清理旧版遗留的 app.py，并让启动器优先运行 app.pyc；若曾把源码文件复制到安装目录，升级后无需手动删除。$\r$\n$\r$\n1.5.1 修复：便签窗口固定占满工作区高度，底部工具条与二维码始终贴窗口底部（空状态/作业少时也一样），内容超出在便签内滚动；添加、编辑或删除作业后不再闪烁；移除“点击卡片查看今日天时”提示，时间放大并居中；大屏模式/窗口模式快捷方式优先唤起已有窗口并写入启动诊断日志（%LOCALAPPDATA%\ClassHomeworkBoard\launcher.log）；点大屏模式快捷方式时若当前是便签模式会自动切换到大屏（同模式/无参数只唤起）；旧版“普通窗口”快捷方式会被“大屏模式”替换。$\r$\n$\r$\n从 v1.5.0 或更早版本升级：作业、附件、设置、三方共阅配置、令牌与导出路径全部保留，数据库结构不变。"
+!define MUI_WELCOMEPAGE_TEXT "本更新包只替换程序文件，不会修改、覆盖或删除 data 数据文件夹。$\r$\n$\r$\n安装前请退出正在运行的班级作业板；更新程序会尝试自动关闭它。$\r$\n$\r$\n已有作业、附件、设置、倒计日与天气缓存都会保留；v1.3.0 的“家长页”配置与推送令牌原样保留，升级后在“设置 → 三方共阅”继续使用。若旧目录有独立同步脚本的 parent-sync.json，仍只在启动时导入地址与令牌（不会自动启用）。$\r$\n$\r$\n本次更新会清理旧版遗留的 app.py，并让启动器优先运行 app.pyc；若曾把源码文件复制到安装目录，升级后无需手动删除。$\r$\n$\r$\n1.6.0 界面改版：主界面、弹窗、上传页与导出图统一为“深绿黑板 + 浅灰绿画布 + 白卡”，移除米色模板、渐变网格、纸胶带、闪星小标与装饰性小标签；按钮主次更清晰；设置→关于的更新日志改为面板内展开（不再弹窗套弹窗）；历史弹窗可直接导出；便签/大屏原有布局与功能不变（单卡自动高度、底部工具条与二维码贴底、时间居中、隐藏侧栏、锁定图标）。$\r$\n$\r$\n从 v1.5.0 / v1.5.1 或更早版本升级：作业、附件、设置、三方共阅配置、令牌与导出路径全部保留，数据库结构不变。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\班级作业板.exe"

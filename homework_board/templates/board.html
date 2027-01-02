@@ -107,9 +107,8 @@
 
         <section class="content-head">
           <div class="content-heading">
-            <p class="eyebrow" id="boardEyebrow">作业看板</p>
             <h2 id="boardTitle">全部作业</h2>
-            <p class="board-sub" id="boardSubtitle">正在读取作业记录…</p>
+            <p class="board-sub" id="boardSubtitle"><span class="meta-item">正在读取作业记录…</span></p>
           </div>
           <div class="content-tools">
             <div class="layer-filter" id="layerFilter" role="group" aria-label="层级筛选" hidden></div>
@@ -124,33 +123,15 @@
         <section class="assignment-grid" id="assignmentGrid" aria-live="polite" aria-busy="true"></section>
 
         <section class="empty-state" id="emptyState" hidden>
-          <div class="empty-art" aria-hidden="true">
-            <svg viewBox="0 0 360 220" role="presentation">
-              <ellipse cx="180" cy="201" rx="116" ry="10" fill="#1d4e42" opacity=".07"/>
-              <rect x="95" y="27" width="170" height="155" rx="18" fill="#fffaf0" stroke="#d9ccb6" stroke-width="2"/>
-              <rect x="95" y="27" width="170" height="39" rx="18" fill="#1d4e42"/>
-              <rect x="95" y="49" width="170" height="18" fill="#1d4e42"/>
-              <circle cx="180" cy="46" r="13" fill="#e0b36c"/>
-              <path d="M174 46l4 4 8-9" fill="none" stroke="#173f36" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <rect x="122" y="86" width="80" height="10" rx="5" fill="#d8c9b0"/>
-              <rect x="122" y="109" width="116" height="8" rx="4" fill="#ebe1d1"/>
-              <rect x="122" y="127" width="98" height="8" rx="4" fill="#ebe1d1"/>
-              <rect x="122" y="151" width="70" height="18" rx="9" fill="#e6efe9"/>
-              <circle cx="259" cy="168" r="28" fill="#f2dfbd" stroke="#e0b36c" stroke-width="2"/>
-              <path d="M259 154v28M245 168h28" stroke="#9b7737" stroke-width="4" stroke-linecap="round"/>
-              <path d="M68 67c11-9 18-10 29-7M285 76c9 5 13 11 16 20M71 123l14 5M289 133l-13 5" fill="none" stroke="#cdbb9c" stroke-width="2.5" stroke-linecap="round"/>
-            </svg>
-          </div>
-          <p class="empty-kicker" id="emptyKicker">开始记录</p>
           <h3 id="emptyTitle">还没有作业记录</h3>
-          <p id="emptyText">点击“记作业”，或看一遍“新手引导”；也可以让老师用手机扫码上传，作业会立刻出现在屏幕上。</p>
+          <p id="emptyText">点“记作业”添加第一条作业，或让老师用手机扫码上传。</p>
           <div class="empty-actions">
             <button class="btn btn-primary btn-lg" id="emptyAddBtn" type="button">
               <svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>
               <span>记第一条作业</span>
             </button>
             <button class="btn btn-soft btn-lg" id="emptyGuideBtn" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+              <svg class="icon" aria-hidden="true"><use href="#icon-info"></use></svg>
               <span>新手引导</span>
             </button>
             <button class="btn btn-soft btn-lg" id="emptyHistoryBtn" type="button" hidden>
@@ -231,9 +212,8 @@
   <form class="modal-card assignment-form-card" id="assignmentForm" novalidate>
     <header class="modal-head">
       <div>
-        <p class="eyebrow" id="assignmentEyebrow">新建</p>
         <h2 id="assignmentDialogTitle">记作业</h2>
-        <p class="modal-sub" id="assignmentDialogSub">先选预设，或直接填写；保存后会立即显示在白板上。</p>
+        <p class="modal-sub" id="assignmentDialogSub">先选预设或直接填写，保存后立即显示在白板上。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="assignmentDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -248,11 +228,10 @@
       <section class="preset-panel preset-panel-primary" id="assignmentPresetPanel">
         <div class="section-label-row">
           <span class="field-label preset-panel-title">
-            <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+            <svg class="icon" aria-hidden="true"><use href="#icon-list"></use></svg>
             <span>从预设开始</span>
-            <span class="preset-panel-badge">推荐</span>
           </span>
-          <span class="field-note">点一下自动带出范围、科目与层级；全科通用预设不改变发布范围</span>
+          <span class="field-note">点一下带出范围、科目与层级；全科通用预设不改变发布范围。</span>
         </div>
         <div class="preset-chips" id="assignmentPresets"></div>
       </section>
@@ -263,12 +242,12 @@
           <button type="button" data-scope="subject">单科</button>
           <button type="button" data-scope="all">全科</button>
         </div>
-        <p class="field-hint" id="scopeHelp">单科只显示在所选科目；全科作业会出现在每个科目里。预设的“全科通用”只是各科都能选用，不会改变这里的选择。</p>
+        <p class="field-hint" id="scopeHelp">单科只显示在所选科目；全科作业出现在每个科目里。预设的“全科通用”不改变这里的选择。</p>
       </div>
 
       <div class="field" id="assignmentSubjectField">
         <span class="field-label">科目 <span class="req">*</span></span>
-        <p class="field-hint assignment-subject-hint" id="assignmentSubjectHint">还没有选择科目：请从下方选择，或点击上方预设自动带出。</p>
+        <p class="field-hint assignment-subject-hint" id="assignmentSubjectHint">请选择科目，或点击上方预设自动带出。</p>
         <div class="subject-picker" id="assignmentSubjects" role="group" aria-label="科目"></div>
       </div>
 
@@ -279,7 +258,7 @@
           <button type="button" data-level="B">B 层</button>
           <button type="button" data-level="AB">A/B 通用</button>
         </div>
-        <p class="field-hint">层级紧接科目：先选科目，再选择该科目适用的层级。</p>
+        <p class="field-hint">先选科目，再选择该科目适用的层级。</p>
       </div>
 
       <div class="field">
@@ -319,7 +298,7 @@
         </div>
       </div>
       <p class="inline-note assignment-due-preview" id="assignmentDuePreview" aria-live="polite"></p>
-      <p class="inline-note assignment-due-note" id="assignmentDueNote">截止日期格式为 YYYY/MM/DD，默认取下一个工作日，并按设置中的默认时间截止；周末和法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。</p>
+      <p class="inline-note assignment-due-note" id="assignmentDueNote">格式 YYYY/MM/DD；默认下一个工作日、按设置中的默认时间截止；周末与法定节假日自动顺延（内置 2026–2027 年国务院安排，含调休补班日）。</p>
 
       <div class="field">
         <span class="field-label">图片或文件 <span class="optional">可不传</span></span>
@@ -333,7 +312,7 @@
         <input type="file" id="assignmentFilesInput" multiple hidden>
         <div class="attachment-manage" id="assignmentExistingFiles" hidden></div>
         <div class="attachment-manage" id="assignmentNewFiles"></div>
-        <p class="field-hint">图片会显示为缩略图；其他文件可在白板上用电脑的默认程序打开。</p>
+        <p class="field-hint">图片显示为缩略图；其他文件可在白板上用电脑的默认程序打开。</p>
       </div>
 
       <p class="form-error" id="formError" role="alert" hidden></p>
@@ -357,9 +336,8 @@
   <div class="modal-card">
     <header class="modal-head">
       <div>
-        <p class="eyebrow">手机上传</p>
         <h2 id="qrDialogTitle">扫码发布作业</h2>
-        <p class="modal-sub">打开手机微信或相机扫描，在手机上填写并上传。</p>
+        <p class="modal-sub">用手机微信或相机扫码，在手机上填写并上传。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="qrDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -376,7 +354,7 @@
       </div>
       <div class="qr-link-row" id="qrLinkRow">
         <code id="qrDialogUrl"></code>
-        <button class="btn btn-soft" id="copyQrUrlBtn" type="button">
+        <button class="btn btn-primary" id="copyQrUrlBtn" type="button">
           <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
           <span>复制链接</span>
         </button>
@@ -384,7 +362,7 @@
       <ul class="qr-tips">
         <li>手机和白板需要连接同一个 Wi-Fi 或校园局域网。</li>
         <li>页面上可以直接选预设、分科目，也可以拍照上传。</li>
-        <li>如果扫码后打不开，请换一个网络地址，或点击“允许手机访问”。</li>
+        <li>扫码后打不开：换一个网络地址，或点“允许手机访问”。</li>
       </ul>
       <div class="qr-actions">
         <button class="btn btn-ghost" id="qrGoNetworkBtn" type="button">
@@ -394,7 +372,7 @@
       </div>
     </div>
     <footer class="modal-foot">
-      <button class="btn btn-primary" type="button" data-close-dialog="qrDialog">我知道了</button>
+      <button class="btn btn-ghost" type="button" data-close-dialog="qrDialog">关闭</button>
     </footer>
   </div>
 </dialog>
@@ -404,9 +382,8 @@
   <div class="modal-card">
     <header class="modal-head">
       <div>
-        <p class="eyebrow">倒计日</p>
-        <h2 id="countdownDialogTitle">记下重要的日子</h2>
-        <p class="modal-sub">记录考试、运动会、假期等重要日期，并在白板顶部显示倒计时。</p>
+        <h2 id="countdownDialogTitle">倒计日</h2>
+        <p class="modal-sub">记录考试、假期等重要日期，白板顶部会显示倒计时。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="countdownDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -451,9 +428,8 @@
   <div class="modal-card guide-card">
     <header class="modal-head">
       <div>
-        <p class="eyebrow">新手引导</p>
-        <h2 id="guideDialogTitle">三分钟用好班级作业板</h2>
-        <p class="modal-sub">首次使用自动显示；之后可在设置或空作业页重新打开。支持左右滑动切换步骤。</p>
+        <h2 id="guideDialogTitle">新手引导</h2>
+        <p class="modal-sub">首次使用自动显示；之后可在设置或空作业页重新打开。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="guideDialog" aria-label="关闭引导">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -463,25 +439,24 @@
       <section class="guide-step is-active" data-guide-step="0">
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-plus"></use></svg></div>
         <div class="guide-step-copy">
-          <h3>先“记作业”</h3>
-          <p>点底部工具条的 <strong>记作业</strong>（大屏模式为右上角）。新建窗口顶部是<strong>从预设开始</strong>，点一下就能带出范围、科目与层级；也可以直接填写。日期按 <strong>YYYY/MM/DD</strong> 输入（如 2027/01/15），默认取下一个工作日，时间采用设置中的默认截止时间（初始为 07:50）。</p>
+          <h3>记作业</h3>
+          <p>点<strong>记作业</strong>打开新建窗口（桌面便签在底部工具条，大屏模式在右上角）。顶部<strong>从预设开始</strong>可带出范围、科目与层级；日期按 <strong>YYYY/MM/DD</strong> 输入（如 2027/01/15），默认下一个工作日、默认时间截止（初始 07:50）。</p>
           <ul>
-            <li>创建模式不会默认选中科目：请先选科目（或点预设），再在科目下方选择层级。</li>
-            <li>“<strong>全科通用</strong>”预设任何科目都能点，<strong>不会改变发布范围</strong>；只有“发布范围”选“全科”才发到所有科目。</li>
-            <li>“单科”预设会顺便选好科目和层级。</li>
+            <li>创建时不默认选中科目：先选科目（或点预设），再在科目下方选层级。</li>
+            <li>“<strong>全科通用</strong>”预设任何科目都能点，<strong>不改变发布范围</strong>；只有“发布范围”选“全科”才发到所有科目。</li>
+            <li>“单科”预设会同时选好科目和层级。</li>
           </ul>
         </div>
       </section>
       <section class="guide-step" data-guide-step="1">
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-pencil"></use></svg></div>
         <div class="guide-step-copy">
-          <h3>卡片点一下就能改，锁定在编辑里</h3>
-          <p>无论桌面便签还是大屏模式，<strong>直接点击卡片</strong>都能打开编辑窗口；编辑窗口左下角提供<strong>锁定 / 解锁</strong>按钮。锁定后卡片只显示上锁图标，不再显示文字标签。</p>
+          <h3>点击卡片编辑，锁定在编辑里</h3>
+          <p>桌面便签和大屏模式都<strong>直接点击卡片</strong>打开编辑窗口；左下角提供<strong>锁定 / 解锁</strong>和删除。</p>
           <ul>
-            <li>锁定后，卡片不能编辑或删除；再次点击卡片打开编辑窗口，点“解锁”后才能修改。</li>
-            <li>删除位于编辑窗口左下角“删除作业”。</li>
-            <li>便签的每张作业卡会按内容自动取中 / 大 / 超大档（小档 = 日期栏高度），标题与正文完整显示，卡片内容更多时会继续增高。</li>
-            <li>附带图片的便签会在卡片内直接显示缩略图（最多 2 张 + “+N”），点击缩略图可放大预览。</li>
+            <li>锁定后卡片只显示锁图标，不能编辑或删除；再次点击卡片，解锁后才能修改。</li>
+            <li>便签作业卡按内容自动取中 / 大 / 超大档，标题与正文完整显示，内容更多时继续增高。</li>
+            <li>带图片的便签直接显示缩略图（最多 2 张 + “+N”），点击缩略图可放大预览。</li>
           </ul>
         </div>
       </section>
@@ -489,10 +464,10 @@
         <div class="guide-step-badge" aria-hidden="true"><svg class="icon"><use href="#icon-qr"></use></svg></div>
         <div class="guide-step-copy">
           <h3>手机扫码上传</h3>
-          <p>便签左下角常驻<strong>紧凑上传二维码</strong>，也可点工具条或设置中的 <strong>二维码</strong> 放大。大屏模式可点右上角的侧边栏按钮隐藏 / 显示侧边栏（含二维码）。手机连接同一 Wi‑Fi 后扫码，即可在浏览器中填写、拍照并发布，无需安装 App。</p>
+          <p>便签左下角常驻<strong>上传二维码</strong>，也可点工具条或设置中的<strong>二维码</strong>放大。大屏模式可用右上角侧边栏按钮隐藏 / 显示侧边栏（含二维码）。</p>
           <ul>
-            <li>手机无法连接时，请在“设置 → 网络与数据”中执行“允许手机访问”。</li>
-            <li>作业保存后会立即显示在桌面便签中。</li>
+            <li>手机与白板连接同一 Wi‑Fi 后扫码，即可在浏览器中填写、拍照并发布，无需安装 App。</li>
+            <li>连不上时，在“设置 → 网络与数据”中点“允许手机访问”。</li>
           </ul>
         </div>
       </section>
@@ -502,10 +477,10 @@
           <h3>工具条、历史与个性化</h3>
           <ul>
             <li>按住顶部日期栏或工具条左侧的六点拖动柄，可移动便签窗口。</li>
-            <li>点击顶部整张日期时间卡，可查看农历、节气、太阳位置与未来天气。</li>
-            <li>底部工具条从左到右：记作业、二维码、历史、倒计日、设置、退出；便签窗口固定占满工作区高度，内容超出时在便签内滚动；工具条与二维码固定在底部。</li>
-            <li>“历史”按截止日期展示已截止作业的时间轴，并可导出历史时间轴（仅已截止）；设置 → 网络与数据可导出当前未截止作业（不含已截止）。</li>
-            <li>设置中可调整显示方式（桌面便签 / 大屏模式）、字号、窗口、导出目录、默认截止时间、天气城市、预设、倒计日、三方共阅与更新日志等；反馈入口在设置左侧最下方。</li>
+            <li>点击顶部整张日期时间卡，查看农历、节气、太阳位置与未来天气。</li>
+            <li>底部工具条：记作业、二维码、历史、倒计日、设置、退出；窗口固定占满工作区高度，内容超出时在便签内滚动，工具条与二维码固定在底部。</li>
+            <li>“历史”按截止日期展示已截止作业，可导出历史时间轴（仅已截止）；设置 → 网络与数据可导出未截止作业（不含已截止）。</li>
+            <li>设置可调整显示方式、字号、窗口、导出目录、默认截止时间、天气城市、预设、倒计日、三方共阅与更新日志；反馈入口在设置左侧最下方。</li>
           </ul>
         </div>
       </section>
@@ -532,9 +507,8 @@
   <div class="modal-card history-card">
     <header class="modal-head">
       <div>
-        <p class="eyebrow">作业归档</p>
         <h2 id="historyDialogTitle">历史作业时间轴</h2>
-        <p class="modal-sub">按截止时间倒序展示已截止的作业；点击条目可查看或编辑。导出图片仅包含已截止作业。</p>
+        <p class="modal-sub">已截止作业按截止时间倒序；点击查看或编辑。导出仅包含已截止作业。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="historyDialog" aria-label="关闭历史作业">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -543,11 +517,11 @@
     <div class="modal-body history-body" id="historyBody"></div>
     <footer class="modal-foot history-foot">
       <span class="history-count" id="historyCount"></span>
-      <button class="btn btn-soft" id="historyExportBtn" type="button" title="导出历史时间轴（仅已截止）" aria-label="导出历史时间轴（仅已截止）">
+      <button id="historyExportBtn" class="btn btn-primary" type="button" title="导出历史时间轴（仅已截止）" aria-label="导出历史时间轴（仅已截止）">
         <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
         <span>导出历史时间轴</span>
       </button>
-      <button class="btn btn-primary" type="button" data-close-dialog="historyDialog">关闭</button>
+      <button class="btn btn-ghost" type="button" data-close-dialog="historyDialog">关闭</button>
     </footer>
   </div>
 </dialog>
@@ -557,9 +531,8 @@
   <div class="modal-card settings-card">
     <header class="modal-head">
       <div>
-        <p class="eyebrow">设置</p>
         <h2 id="settingsDialogTitle">设置</h2>
-        <p class="modal-sub">修改自动保存；切换显示方式会重启软件。</p>
+        <p class="modal-sub">字号、开关与显示方式即时保存；其余设置点对应保存按钮。切换显示方式会重启。</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="settingsDialog" aria-label="关闭">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -573,7 +546,7 @@
           <span>显示与窗口</span>
         </button>
         <button class="settings-tab" type="button" data-settings-tab="presets">
-          <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="#icon-list"></use></svg>
           <span>预设作业</span>
         </button>
         <button class="settings-tab" type="button" data-settings-tab="network">
@@ -585,7 +558,7 @@
           <span>三方共阅</span>
         </button>
         <button class="settings-tab" type="button" data-settings-tab="about">
-          <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="#icon-info"></use></svg>
           <span>关于</span>
         </button>
         <a class="settings-tab settings-tab-external" href="https://support.fire-tnt.cn/class" target="_blank" rel="noopener" title="在新窗口打开反馈页面">
@@ -598,7 +571,7 @@
         <!-- 显示与窗口 -->
         <section class="settings-panel" data-settings-panel="display">
           <h3 class="section-title">显示方式</h3>
-          <p class="section-desc">桌面便签：紧凑透明便签，窗口固定占满工作区高度，内容超出时在便签内滚动；大屏模式：完整管理界面，适合教室大屏，可隐藏侧边栏。切换后自动重启。</p>
+          <p class="section-desc">桌面便签：占满工作区高度的便签，内容超出时在便签内滚动；大屏模式：完整管理界面，可隐藏侧边栏。切换后自动重启。</p>
           <div class="segmented window-mode-control" id="windowModeControl" role="group" aria-label="显示方式">
             <button type="button" data-window-mode="desktop">桌面便签</button>
             <button type="button" data-window-mode="classic">大屏模式</button>
@@ -630,7 +603,7 @@
             <div class="settings-divider"></div>
             <h3 class="section-title">窗口大小</h3>
             <p class="section-desc">
-              {% if boot.desktop %}窗口固定占满工作区高度，内容超出在便签内滚动；两列按实际高度均衡排列，工具条与二维码固定在底部。宽度保持 620 / 800，关闭后记住宽度。{% else %}大屏模式提供小窗口、最大化与全屏；默认约 1440×900，关闭后记住大小。{% endif %}
+              {% if boot.desktop %}窗口固定占满工作区高度，内容超出在便签内滚动；两列按实际高度均衡排列，工具条与二维码固定在底部。宽度保持 620 / 800，关闭后记住。{% else %}大屏模式提供小窗口、最大化与全屏；默认约 1440×900，关闭后记住大小。{% endif %}
             </p>
             <div class="chip-actions">
               {% if boot.desktop %}
@@ -646,7 +619,7 @@
               浏览器模式无法调节独立窗口，请直接调整浏览器窗口或按 F11。
             </p>
             <p class="field-hint" id="noteHeightHint">
-              小/中/大/超大是<strong>单张作业卡</strong>的高度，不是窗口总高度：小档 = 日期时间卡 / 倒计日栏高度（1 格）；作业卡按内容自动取中（2 格）/ 大（3 格）/ 超大（4 格），内容更多时继续增高以完整显示标题与正文。窗口固定占满工作区高度，内容超出在便签内滚动；工具条与二维码固定在底部。
+              小/中/大/超大是<strong>单张作业卡</strong>的高度（小档 = 日期时间卡 / 倒计日栏高度）：作业卡按内容自动取中（2 格）/ 大（3 格）/ 超大（4 格），内容更多时继续增高以完整显示标题与正文；窗口高度固定，工具条与二维码固定在底部。
             </p>
           </div>
 
@@ -689,7 +662,7 @@
             </div>
           </div>
           <div class="inline-actions">
-            <button class="btn btn-primary" id="saveClassInfoBtn" type="button">保存班级与天气</button>
+            <button class="btn btn-soft" id="saveClassInfoBtn" type="button">保存班级与天气</button>
           </div>
           <p class="form-error" id="classInfoError" role="alert" hidden></p>
 
@@ -699,16 +672,16 @@
           <div class="inline-actions default-due-row">
             <label class="sr-only" for="defaultDueTimeInput">默认截止时间</label>
             <input class="text-input" id="defaultDueTimeInput" type="time" min="00:00" max="23:59" step="60" value="07:50">
-            <button class="btn btn-primary" id="saveDefaultDueTimeBtn" type="button">保存默认时间</button>
+            <button class="btn btn-soft" id="saveDefaultDueTimeBtn" type="button">保存默认时间</button>
           </div>
           <p class="field-hint" id="defaultDueTimeHint">当前默认：07:50。</p>
           <p class="form-error" id="defaultDueTimeError" role="alert" hidden></p>
 
           <div class="settings-divider"></div>
           <h3 class="section-title">新手引导</h3>
-          <p class="section-desc">重新查看 4 步引导：记作业、编辑锁定、手机上传、工具条与设置。</p>
+          <p class="section-desc">重新查看 4 步新手引导。</p>
           <button class="btn btn-soft" id="settingsGuideBtn" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+            <svg class="icon" aria-hidden="true"><use href="#icon-info"></use></svg>
             <span>重新查看新手引导</span>
           </button>
         </section>
@@ -744,7 +717,7 @@
               </div>
             </div>
             <div class="inline-actions">
-              <button class="btn btn-primary" id="presetSaveBtn" type="button">添加预设</button>
+              <button class="btn btn-soft" id="presetSaveBtn" type="button">添加预设</button>
               <button class="btn btn-ghost" id="presetCancelEditBtn" type="button" hidden>取消编辑</button>
             </div>
             <p class="form-error" id="presetError" role="alert" hidden></p>
@@ -787,7 +760,7 @@
 
           <div class="settings-divider"></div>
           <h3 class="section-title">导出</h3>
-          <p class="section-desc">导出当前未截止作业（不含已截止）为 PNG 图片；已截止作业请在“历史”窗口导出时间轴。桌面端或已设置目录时直接保存到文件夹。</p>
+          <p class="section-desc">导出未截止作业为 PNG（不含已截止）；已截止作业在“历史”窗口导出。桌面端或已设置目录时直接保存到文件夹。</p>
           <button class="btn btn-soft" id="exportImageBtn" type="button" title="导出当前未截止作业（不含已截止）" aria-label="导出当前未截止作业（不含已截止）">
             <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
             <span>导出当前未截止作业</span>
@@ -803,7 +776,7 @@
               <p class="field-hint export-effective-path" id="exportEffectivePath">当前生效：系统默认下载文件夹</p>
               <p class="field-hint export-browser-note" id="exportBrowserNote" hidden>浏览器模式请手动填写绝对路径。</p>
               <div class="inline-actions export-path-actions">
-                <button class="btn btn-primary" id="exportSaveDirBtn" type="button">保存路径</button>
+                <button class="btn btn-soft" id="exportSaveDirBtn" type="button">保存路径</button>
                 <button class="btn btn-soft" id="exportResetDirBtn" type="button">恢复默认</button>
                 <button class="btn btn-soft" id="exportOpenDirBtn" type="button">
                   <svg class="icon" aria-hidden="true"><use href="#icon-folder"></use></svg>
@@ -926,15 +899,30 @@
 
           <div class="settings-divider"></div>
           <h3 class="section-title">隐私与边界</h3>
-          <ul class="parent-sync-privacy">
-            <li><strong>仅同步未截止作业</strong>：已截止作业不出现在三方共阅，只留在“历史”。</li>
-            <li><strong>不上传学生信息与原图</strong>：不传姓名、家长手机号、原始附件、设置与日志。</li>
-            <li><strong>令牌只存本机</strong>：只在保存时提交，不回显，也不写入快照。</li>
-            <li><strong>关机后仍可查看</strong>：保留最后一次成功同步的快照。</li>
-            <li><strong>不会自动发微信消息</strong>：把三方共阅链接发到家长群并置顶即可。</li>
-            <li><strong>自动刷新与同步</strong>：三方共阅每 60 秒刷新；软件每 60 秒检查，变更后增量推送，每小时全量校准（可关闭）。</li>
-            <li><strong>开源</strong>：三方共阅服务端与班级作业板客户端均为 GPL 开源。</li>
-          </ul>
+          <div class="privacy-groups">
+            <div class="privacy-group">
+              <h4 class="privacy-group-title">同步范围</h4>
+              <ul class="parent-sync-privacy">
+                <li><strong>仅同步未截止作业</strong>：已截止作业不出现在三方共阅，只留在“历史”。</li>
+                <li><strong>不上传学生信息与原图</strong>：不传姓名、家长手机号、原始附件、设置与日志。</li>
+              </ul>
+            </div>
+            <div class="privacy-group">
+              <h4 class="privacy-group-title">本机与令牌</h4>
+              <ul class="parent-sync-privacy">
+                <li><strong>令牌只存本机</strong>：只在保存时提交，不回显，也不写入快照。</li>
+                <li><strong>关机后仍可查看</strong>：保留最后一次成功同步的快照。</li>
+              </ul>
+            </div>
+            <div class="privacy-group">
+              <h4 class="privacy-group-title">刷新与提醒</h4>
+              <ul class="parent-sync-privacy">
+                <li><strong>不会自动发微信消息</strong>：把三方共阅链接发到家长群并置顶即可。</li>
+                <li><strong>自动刷新与同步</strong>：三方共阅每 60 秒刷新；软件每 60 秒检查，变更后增量推送，每小时全量校准（可关闭）。</li>
+                <li><strong>开源</strong>：三方共阅服务端与班级作业板客户端均为 GPL 开源。</li>
+              </ul>
+            </div>
+          </div>
         </section>
 
         <!-- 关于 -->
@@ -951,7 +939,6 @@
             </div>
             <div>
               <h3>班级作业板</h3>
-              <p class="about-version" id="aboutVersion">版本 {{ boot.version }}</p>
             </div>
           </div>
           <p class="section-desc">
@@ -984,35 +971,19 @@
           </div>
           <div class="settings-divider"></div>
           <h3 class="section-title">更新日志</h3>
-          <p class="section-desc">查看各版本的更新内容、优化与修复记录。</p>
-          <button class="btn btn-soft" id="aboutChangelogBtn" type="button">
+          <p class="section-desc">各版本的更新内容、优化与修复记录。</p>
+          <!-- 关于 → 更新日志内联展开（#aboutChangelogBtn / #changelogInline / #changelogBody），不再弹窗。 -->
+          <button class="btn btn-soft" id="aboutChangelogBtn" type="button" aria-expanded="false" aria-controls="changelogBody">
             <svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>
-            <span>查看更新日志</span>
+            <span id="aboutChangelogBtnText">查看更新日志</span>
           </button>
+          <div class="changelog-inline" id="changelogInline" hidden>
+            <div class="changelog-body" id="changelogBody" aria-live="polite"></div>
+            <p class="changelog-footnote" id="changelogFootnote">更新日志来自本机 CHANGELOG.md</p>
+          </div>
         </section>
       </div>
     </div>
-  </div>
-</dialog>
-
-<!-- 更新日志 -->
-<dialog class="modal modal-changelog" id="changelogDialog" aria-labelledby="changelogDialogTitle">
-  <div class="modal-card changelog-card">
-    <header class="modal-head changelog-head">
-      <div>
-        <p class="eyebrow">关于</p>
-        <h2 id="changelogDialogTitle">更新日志</h2>
-        <p class="modal-sub" id="changelogSub">各版本更新内容与修复记录</p>
-      </div>
-      <button class="icon-btn modal-close" type="button" data-close-dialog="changelogDialog" aria-label="关闭更新日志">
-        <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
-      </button>
-    </header>
-    <div class="modal-body changelog-body" id="changelogBody" aria-live="polite"></div>
-    <footer class="modal-foot changelog-foot">
-      <span class="changelog-footnote" id="changelogFootnote">更新日志来自本机 CHANGELOG.md</span>
-      <button class="btn btn-primary" type="button" data-close-dialog="changelogDialog">关闭</button>
-    </footer>
   </div>
 </dialog>
 
@@ -1021,9 +992,8 @@
   <div class="modal-card almanac-card">
     <header class="modal-head almanac-head">
       <div class="almanac-heading">
-        <p class="eyebrow">日期知识</p>
         <h2 id="almanacDialogTitle">今日天时</h2>
-        <p class="modal-sub" id="almanacDateLine">农历、节气、未来天气与太阳位置</p>
+        <p class="modal-sub" id="almanacDateLine">正在读取日期…</p>
       </div>
       <button class="icon-btn modal-close" type="button" data-close-dialog="almanacDialog" aria-label="关闭今日天时">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
@@ -1032,7 +1002,7 @@
     <div class="modal-body almanac-body" id="almanacBody" aria-live="polite"></div>
     <footer class="modal-foot almanac-foot">
       <span class="almanac-footnote">太阳位置为近似计算（±1°/±2 分钟）；观测点与未来天气随天气城市，天气不可用时默认北京。</span>
-      <button class="btn btn-primary" type="button" data-close-dialog="almanacDialog">关闭</button>
+      <button class="btn btn-ghost" type="button" data-close-dialog="almanacDialog">关闭</button>
     </footer>
   </div>
 </dialog>

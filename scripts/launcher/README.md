@@ -115,7 +115,7 @@ v1.5.1 因此把“查找并唤起已有窗口”提前到**启动器本身**（
 - `dpiAwareness`: `PerMonitorV2, PerMonitor`（Windows 10 1703+；避免 200%/300% 缩放下 Windows 对启动器做 DWM 位图拉伸）
 - `supportedOS`: Windows 10 / 11 的 GUID `{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}`
 - Common Controls v6、`longPathAware`
-- 版本资源为 `1.5.1`（`app.rc`；`app.manifest` identity 为 `1.5.1.0`；随每次发版同步修改）
+- 版本资源为 `1.6.0`（`app.rc`；`app.manifest` identity 为 `1.6.0.0`；随每次发版同步修改）
 
 > 启动器的 manifest 只影响启动器自身（错误消息框、文件属性/兼容性判断）。启动器通过 `CreateProcess` 拉起独立的 `pythonw.exe`，**子进程的 DPI 感知不会被继承**；桌面便签/WebView2 的清晰度由 `pythonw.exe` 进程的 DPI 感知与 `app.py`/`pywebview` 的窗口缩放决定。详见仓库根目录下的交付说明或 bug-hunter 的 DPI 修复。
 
@@ -126,8 +126,8 @@ v1.5.1 因此把“查找并唤起已有窗口”提前到**启动器本身**（
 #    Debian/Ubuntu 示例：
 #    apt-get download binutils-mingw-w64-x86-64 && dpkg-deb -x binutils-mingw-w64-x86-64_*.deb /tmp/mingw
 #    export WINDRES=/tmp/mingw/usr/bin/x86_64-w64-mingw32-windres
-#    1.5.1 构建使用 Go 1.23.6（go1.23.6.linux-amd64.tar.gz）与 binutils-mingw-w64-x86-64 2.44
-#    的 x86_64-w64-mingw32-windres。
+#    1.6.0 构建沿用 1.5.1 的工具链：Go 1.23.6（go1.23.6.linux-amd64.tar.gz）与
+#    binutils-mingw-w64-x86-64 2.44 的 x86_64-w64-mingw32-windres。
 
 # 2) 一条命令重建 .syso + exe（脚本会校验 exe 内是否有 PerMonitorV2）
 GO_BIN=/path/to/go WINDRES=/path/to/x86_64-w64-mingw32-windres \
@@ -155,6 +155,9 @@ GO111MODULE=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
 > **1.5.1 重建记录（2026-12-30，紧急修复）**：`app.rc` 升为 `1,5,1,0` / `1.5.1`，`app.manifest` identity 升为 `1.5.1.0`；`main.go` 重写为“启动器内 `EnumWindows` 查找并唤起已有窗口 + 显式 `--classic`/`--desktop` 模式切换（`WM_CLOSE` 优雅关闭旧窗口后按目标模式重启，超时不强杀）+ `launcher.log` 诊断日志 + 保持 `app.pyc` 优先/参数转发/`AllowSetForegroundWindow`”；`启动班级作业板.bat` 改为优先 `班级作业板.exe`；`homework_board/winwindow.py` 收紧激活成功判定并修复激活日志格式；`app.py` 追加同文件诊断行。根 `班级作业板.exe` 由发布流程用 Go 1.23.6 + windres 2.44 重新生成 `.syso` 后重建，实际 SHA256 记录在 `dist/交付说明.md`。若只改版本号，务必重新运行 `build_windows.sh` 同时更新 `.syso` 与 exe；仅替换 exe 会导致文件属性版本与 manifest 不一致。
 >
 > 安装/升级/便携升级对旧 `app.py` 的清理由 `scripts/installer/` 负责（见其 README）；Wine 冒烟覆盖“同时存在旧 `app.py` 与新 `app.pyc`”以及“只有 `app.pyc`”两种启动场景。
+>
+> **1.6.0 重建记录（2027-01-02，UI 改版发布）**：`app.rc` 升为 `1,6,0,0` / `1.6.0`，`app.manifest` identity 升为 `1.6.0.0`；`main.go` **仅把 `launcherVersion` 从 `1.5.1` 改为 `1.6.0`**（`launcher.log` 的 `event=start version=1.6.0` 与版本资源一致），启动器逻辑与 v1.5.1 **完全一致**（`EnumWindows` 唤起、`--classic`/`--desktop` 模式切换、`launcher.log` 诊断/轮转、`app.pyc` 优先、`AllowSetForegroundWindow`）；`启动班级作业板.bat` 未改。根 `班级作业板.exe` 与 `rsrc_windows_amd64.syso` 由发布流程用 Go 1.23.6 + windres 2.44 重建，实际 SHA256 记录在 `dist/交付说明.md`。本次 UI 改版不涉及启动器行为变化。
+
 
 ## 测试与 Wine 原生窗口实测（v1.5.1）
 
@@ -223,7 +226,7 @@ GO111MODULE=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
 ## 验证 manifest
 
 ```bash
-.venv/bin/python - <<'PY'
+.tmp-build/venv/bin/python - <<'PY'
 import pefile
 pe = pefile.PE('班级作业板.exe')
 for e in pe.DIRECTORY_ENTRY_RESOURCE.entries:
@@ -234,4 +237,4 @@ for e in pe.DIRECTORY_ENTRY_RESOURCE.entries:
 PY
 ```
 
-应看到 `PerMonitorV2`、`dpiAware`、Win10/11 `supportedOS` 以及版本/图标资源（v1.5.1）。
+应看到 `PerMonitorV2`、`dpiAware`、Win10/11 `supportedOS` 以及版本/图标资源（v1.6.0）。

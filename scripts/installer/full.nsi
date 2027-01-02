@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "班级作业板"
-!define APP_VERSION "1.5.1"
+!define APP_VERSION "1.6.0"
 !define APP_PUBLISHER "BD1BWG"
 !define APP_ID "ClassHomeworkBoard"
 
@@ -146,7 +146,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 ManifestSupportedOS Win10
 
-VIProductVersion "1.5.1.0"
+VIProductVersion "1.6.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
@@ -158,7 +158,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 ${APP_NAME} ${APP_VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "面向教室电子白板的作业发布与查看工具。$\r$\n$\r$\n本安装包不包含应用 Python 源码；所有作业、附件和设置都保存在数据文件夹 data 中。$\r$\n$\r$\n更新或重新安装不会删除已有的 data 文件夹，并会清理旧版遗留的 app.py。$\r$\n$\r$\n1.5.1 修复：便签窗口固定占满工作区高度，底部工具条与二维码始终贴窗口底部（空状态/作业少时也一样），内容超出在便签内滚动；添加、编辑或删除作业后不再闪烁；移除“点击卡片查看今日天时”提示，时间放大并居中；大屏模式/窗口模式快捷方式优先唤起已有窗口并写入启动诊断日志（%LOCALAPPDATA%\ClassHomeworkBoard\launcher.log）；点大屏模式快捷方式时若当前是便签模式会自动切换到大屏，同模式/无参数只唤起；切换/唤起过程均写入 launcher.log。三方共阅默认关闭，不启用时软件仍完全本地运行。"
+!define MUI_WELCOMEPAGE_TEXT "面向教室电子白板的作业发布与查看工具。$\r$\n$\r$\n本安装包不包含应用 Python 源码；所有作业、附件和设置都保存在数据文件夹 data 中。$\r$\n$\r$\n更新或重新安装不会删除已有的 data 文件夹，并会清理旧版遗留的 app.py。$\r$\n$\r$\n1.6.0 界面改版：主界面、弹窗、上传页与导出图统一为“深绿黑板 + 浅灰绿画布 + 白卡”，移除米色模板、渐变网格、纸胶带、闪星小标与装饰性小标签；按钮主次更清晰，学科/层级只保留真实分类标签；设置→关于的更新日志改为面板内展开（不再弹窗套弹窗）；历史弹窗可直接导出；便签/大屏原有布局与功能不变（单卡自动高度、底部工具条与二维码贴底、时间居中、隐藏侧栏、锁定图标）。功能与数据不变，升级保留全部作业、设置与三方共阅配置。三方共阅默认关闭，不启用时软件仍完全本地运行。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 ; Directory page: explain and auto-complete the application folder name.

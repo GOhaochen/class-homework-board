@@ -1,10 +1,12 @@
-# 安装包构建说明（v1.5.1）
+# 安装包构建说明（v1.6.0）
 
-`full.nsi` / `update.nsi` 是 Windows 安装包与更新包的 NSIS 源码（当前版本 **1.5.1**，发布日期 2026-12-30，紧急修复）；`portable-update.bat` / `portable-update-readme.txt` 是便携版升级脚本与说明。它们默认从项目根目录读取 `.tmp-build/release-payload`（无源码运行目录）并输出到 `dist/`。
+`full.nsi` / `update.nsi` 是 Windows 安装包与更新包的 NSIS 源码（当前版本 **1.6.0**，发布日期 2027-01-02，UI 改版发布）；`portable-update.bat` / `portable-update-readme.txt` 是便携版升级脚本与说明。它们默认从项目根目录读取 `.tmp-build/release-payload`（无源码运行目录）并输出到 `dist/`。
 
 > **脱敏红线**：`cloudflare-parent/` 的服务端源码只进源码包，不进无源码 payload / 安装包 / 便携包；`cloudflare-parent/.dev.vars`、`.wrangler/`、`node_modules/`、`.tmp-cf-tools/`（含作业查看页同步配置包/令牌卡/OAuth 配置）、`dist/家长页同步*`、`parent-sync.json`、任何真实 `PUSH_TOKEN` / `CLASS_TOKEN` / Cloudflare API Token 都绝不能出现在 payload、安装包、Release 资产、文档、截图或日志里。详见“敏感信息与脱敏红线”。
 
-> **1.5.1 构建要点（紧急修复）**：启动器版本升 1.5.1（Go 1.23.6 + windres 2.44 重建 `.syso` 与 exe；**先枚举/唤起已有窗口，成功退出不 spawn，找不到才启动 `app.pyc`**；新增 `%LOCALAPPDATA%\ClassHomeworkBoard\launcher.log`（>512KB 轮转 `.1`）；保留 `app.pyc` 优先与 `AllowSetForegroundWindow`）；`full.nsi` / `update.nsi` 版本 1.5.1、欢迎文案突出 5 项修复（窗口固定占满工作区/dock/二维码贴底、无闪烁、无天时提示、时间放大居中、启动器唤起与日志），**保留清理遗留 `app.py`**（`SetFileAttributes ... NORMAL` + `Delete`，复制后再执行 `EnsureNoLegacyAppSource`）与开始菜单 `大屏模式.lnk` 替换；`启动班级作业板.bat` 同目录有 `班级作业板.exe` 时优先调用 exe；payload 使用 1.5.1 重拍截图与更新后的 README/CHANGELOG/教师使用说明/快速上手 PDF/教程（含桌面卡无入场动画、时间居中、无提示）；`portable-update.bat` 1.5.1 并在复制前后清理 `app.py`（无法删除时明确报错）。`finalize-release.sh` 会先把 v1.5.0 的 `SHA256SUMS.txt` 另存为 `SHA256SUMS-v1.5.0.txt` 再生成 v1.5.1 清单。
+> **1.6.0 构建要点（UI 改版）**：`full.nsi` / `update.nsi` 版本 **1.6.0**、欢迎文案改为 **1.6.0 界面改版**要点（深绿黑板 + 浅灰绿画布 + 白卡、去米色/渐变/网格/胶带/闪星/eyebrow、按钮主次与整行可点、更新日志内联、历史导出主按钮、H5/上传/导出统一；并保留 1.5.1 修复与启动器日志说明），保留旧 `app.py` 清理（`SetFileAttributes NORMAL` + `Delete` + `EnsureNoLegacyAppSource`）与开始菜单 `大屏模式.lnk` 替换；启动器仅 `launcherVersion` 升 **1.6.0**（逻辑与 v1.5.1 一致；Go 1.23.6 + windres 2.44 重建 `.syso`/exe）；payload 使用 1.6.0 重拍截图、`docs/UI设计规范.md`、更新后的 README/CHANGELOG/教师使用说明/快速上手 PDF/教程；`portable-update.bat` / `portable-update-readme.txt` 升 1.6.0 并保留旧 `app.py` 清理；`finalize-release.sh` 先把 v1.5.1 的 `SHA256SUMS.txt` 另存为 `SHA256SUMS-v1.5.1.txt` 再生成 1.6.0 清单。**Cloudflare H5 随本版本发布更新并部署**（仅 `public/parent.html|css|js` + `functions/index.js` landing 展示层；不写 KV、不清空快照；部署/回滚见下）。
+>
+> **1.5.1 构建要点（紧急修复，历史）**：启动器版本升 1.5.1（Go 1.23.6 + windres 2.44 重建 `.syso` 与 exe；**先枚举/唤起已有窗口，成功退出不 spawn，找不到才启动 `app.pyc`**；新增 `%LOCALAPPDATA%\ClassHomeworkBoard\launcher.log`（>512KB 轮转 `.1`）；保留 `app.pyc` 优先与 `AllowSetForegroundWindow`）；`full.nsi` / `update.nsi` 版本 1.5.1、欢迎文案突出 5 项修复（窗口固定占满工作区/dock/二维码贴底、无闪烁、无天时提示、时间放大居中、启动器唤起与日志），**保留清理遗留 `app.py`**（`SetFileAttributes ... NORMAL` + `Delete`，复制后再执行 `EnsureNoLegacyAppSource`）与开始菜单 `大屏模式.lnk` 替换；`启动班级作业板.bat` 同目录有 `班级作业板.exe` 时优先调用 exe；payload 使用 1.5.1 重拍截图与更新后的 README/CHANGELOG/教师使用说明/快速上手 PDF/教程（含桌面卡无入场动画、时间居中、无提示）；`portable-update.bat` 1.5.1 并在复制前后清理 `app.py`（无法删除时明确报错）。`finalize-release.sh` 会先把 v1.5.0 的 `SHA256SUMS.txt` 另存为 `SHA256SUMS-v1.5.0.txt` 再生成 v1.5.1 清单。
 
 ## DPI / 兼容性声明（重要）
 
@@ -31,7 +33,7 @@ ManifestSupportedOS Win10
 构建时校验安装器 manifest 与版本资源：
 
 ```bash
-.venv/bin/python - <<'PY'
+.tmp-build/venv/bin/python - <<'PY'
 import glob, pefile, re
 for p in sorted(glob.glob('dist/*.exe')):
     pe = pefile.PE(p, fast_load=True)
@@ -47,34 +49,37 @@ for p in sorted(glob.glob('dist/*.exe')):
 PY
 ```
 
-## 构建工具链（1.3.0 / 1.4.0 / 1.5.0 / 1.5.1 实测记录）
+## 构建工具链（1.3.0 / 1.4.0 / 1.5.0 / 1.5.1 / 1.6.0 实测记录）
 
-1.3.0–1.5.1 在本机（Linux + Wine 10）实际使用的工具链，均放在 `.tmp-build/tools/`（已 gitignore，不提交）：
+1.3.0–1.6.0 在本机（Linux + Wine 10）实际使用的工具链，均放在 `.tmp-build/tools/`（已 gitignore，不提交）：
 
 | 工具 | 版本 / 来源 | 位置（本机） | 状态 |
 | --- | --- | --- | --- |
 | NSIS | 官方 **3.13** zip（`nsis-3.13.zip`，SourceForge） | `.tmp-build/tools/nsis-3.13/nsis-3.13/makensis.exe` | Wine 下可编译 `full.nsi` / `update.nsi`；manifest、版本资源、payload 均正确 |
 | NSIS（备用） | Debian `nsis` **3.11-1** + `nsis-common` | `.tmp-build/tools/deb-extract/usr/bin/makensis` | 原生可编译；需把解包的 `nsis-common/usr/share/nsis` 绑到 `/usr/share/nsis`（`makensis` 把路径编译死在二进制里，`NSISDIR` 不生效） |
 | windres | `binutils-mingw-w64-x86-64` **2.44**（`apt-get download` + `dpkg-deb -x`，无需 root） | `.tmp-build/tools/deb-extract/usr/bin/x86_64-w64-mingw32-windres` | 原生可运行；对同一 `app.rc` 生成的 `.syso` 与仓库已提交版本 SHA256 完全一致 |
-| Go | 官方 **1.23.6** linux-amd64 | `.tmp-build/tools/go1.23.6/bin/go` | 重建启动器；1.5.1 重建后版本资源为 1.5.1、含 `PerMonitorV2`、`AllowSetForegroundWindow` 与 Go 侧已有窗口枚举/唤起/`launcher.log` |
+| Go | 官方 **1.23.6** linux-amd64 | `.tmp-build/tools/go1.23.6/bin/go` | 重建启动器；1.6.0 重建后版本资源为 1.6.0、含 `PerMonitorV2`、`AllowSetForegroundWindow` 与 Go 侧已有窗口枚举/唤起/`launcher.log`（逻辑同 v1.5.1） |
 | Wine | 10.0（Debian 包） | `/usr/bin/wine` | 用于编译安装器、安装/更新/便携/便携升级冒烟、`--no-window` 启动校验与增量 mock |
-| Playwright + Chromium | `.venv` + `.browsers` | `PLAYWRIGHT_BROWSERS_PATH=$PWD/.browsers` | 浏览器冒烟、截图重拍、快速上手/教程 PDF 与长图、H5 截图 |
+| Playwright + Chromium | `.tmp-build/venv`（Python 3.14）+ `.browsers` | `PLAYWRIGHT_BROWSERS_PATH=$PWD/.browsers` | 浏览器冒烟、截图重拍、快速上手/教程 PDF 与长图、H5 截图；**系统升级到 Python 3.14 后原 `.venv`（指向 3.13）不可用**，release 工具统一用 `.tmp-build/venv/bin/python` |
 
-**本机构建辅助脚本（`.tmp-build/tools/`，不提交；v1.4.0 版本备份在 `.tmp-build/tools-backup-v1.4.0/`，v1.5.0 版本备份在 `.tmp-build/tools-backup-v1.5.0/`）**：
+**本机构建辅助脚本（`.tmp-build/tools/`，不提交；v1.4.0 版本备份在 `.tmp-build/tools-backup-v1.4.0/`，v1.5.0 版本备份在 `.tmp-build/tools-backup-v1.5.0/`，v1.5.1 版本备份在 `.tmp-build/tools-backup-v1.5.1/`）**：
 
 | 脚本 | 作用 |
 | --- | --- |
-| `build-payload.sh` | 用 Wine 中运行时的 Windows Python 3.12 重新编译 `app.pyc` 与 `homework_board/*.pyc`（含 `almanac.pyc`、`parent_sync.pyc`、`winwindow.pyc`），装配 `.tmp-build/release-payload`，校验 1.5.1 启动器（Go 唤起/`launcher.log`/bat 优先 exe）、无 `.py`/无 `data`/无敏感路径、必需文件（含 `大屏模式.bat` 与新截图） |
+| `build-payload.sh` | 用 Wine 中运行时的 Windows Python 3.12 重新编译 `app.pyc` 与 `homework_board/*.pyc`（含 `almanac.pyc`、`parent_sync.pyc`、`winwindow.pyc`），装配 `.tmp-build/release-payload`，校验 1.6.0 启动器（Go 唤起/`launcher.log`/bat 优先 exe；无 1.5.1/1.5.0/1.4.0 残留）、无 `.py`/无 `data`/无敏感路径、必需文件（含 `大屏模式.bat`、`docs/UI设计规范.md` 与 1.6.0 新截图） |
 | `nsis-compile.sh full|update` | 用官方 NSIS 3.13 + Wine 编译 `full.nsi` / `update.nsi`，输出 `dist/` |
 | `make-release.sh` | 生成便携 zip、便携升级包、源码 zip（tag 导出）、git bundle 与 GitHub ASCII 副本 |
-| `finalize-release.sh` | 生成/校验 `SHA256SUMS.txt`、`SHA256SUMS-GitHub.txt`、ASCII 文档副本，并保留旧版校验和（v1.5.0 → `SHA256SUMS-v1.5.0.txt`） |
-| `verify-release.py` | 发布验收：PE manifest/版本（1.5.1）、启动器 Go 唤起/日志/bat 优先 exe、payload/安装器/便携/源码包/bundle/ASCII/SHA/文档/H5 品牌/新截图/旧任务清理等，输出 `VERIFY_RELEASE_OK` |
+| `finalize-release.sh` | 生成/校验 `SHA256SUMS.txt`、`SHA256SUMS-GitHub.txt`、ASCII 文档副本，并保留旧版校验和（v1.5.1 → `SHA256SUMS-v1.5.1.txt`，v1.5.0 及更早沿用） |
+| `verify-release.py` | 发布验收：PE manifest/版本（1.6.0）；**UI 源码门禁**（新 token、无旧米色/金/渐变/胶带/网格/闪星/eyebrow/入场动画、更新日志内联、历史导出主按钮、H5/上传/导出新视觉、测试）；启动器 Go 唤起/日志/bat 优先 exe；payload/安装器/便携/源码包/bundle/ASCII/SHA/文档；**H5 部署记录 + 只读/真实渲染验证**；新截图/旧资产保留等，输出 `VERIFY_RELEASE_OK` |
 | `secret-scan.py` | 从 `.dev.vars`、`.tmp-cf-tools` 等私有文件收集真实敏感值，扫描 payload、dist、源码包、镜像文本/截图/PDF，只输出文件名，输出 `SECRET_SCAN_OK` |
-| `wine-smoke-inner.sh` | 在 userns 中做 Wine 冒烟：**已有实例 + launcher 二次启动直接唤起（无第二个 pythonw）、模式切换（便签↔大屏）、`launcher.log` 与 >512KB 轮转、bat 走 exe、`--classic`/`--desktop` 转发、无 exe 回退**、v1.5.0→v1.5.1 更新（保留 data/令牌、清理旧 `app.py`）、全新装/卸载、便携、便携升级（含旧 `app.py` 清理）、启动器优先 `app.pyc`、`/api/changelog`、天气 `forecast`、导出 `all`/`history`、`classic_sidebar_hidden`、`YYYY/MM/DD` 文本域等；输出 `WINE_SMOKE: PASS=N FAIL=0` |
-| `build_tutorial.py` | 由 `docs/tutorials/three-party-view/三方共阅配置图片教程.md` 生成 HTML（`--pdf` 再生成 PDF/长图） |
-| `capture_screenshots.py` | 用真实服务 + Chromium 重拍 `docs/screenshots/`（固定窗口与 dock/QR 置底、空状态仍贴底、无天时提示、时间居中、无闪烁采样、大屏模式与隐藏侧边栏、新增作业、历史、今日天时/未来天气、设置/关于/更新日志、导出 all/history、上传页页脚、H5 品牌/空状态）与教程分步图 |
-| `render-quickstart.py` | 由 `docs/quick-start.html` 生成 `docs/班级作业板-教师快速上手.pdf` |
-| `measure-data-volume.py` | 用生产 `build_snapshot` + 增量 diff 实测全量/增量请求体字节（→ `.tmp-build/data-volume.json`；v1.5.0 未改协议） |
+| `wine-smoke-inner.sh` | 在 userns 中做 Wine 冒烟：**已有实例 + launcher 二次启动直接唤起（无第二个 pythonw）、模式切换（便签↔大屏）、`launcher.log` 与 >512KB 轮转、bat 走 exe、`--classic`/`--desktop` 转发、无 exe 回退**、v1.5.1→v1.6.0 更新/便携升级（保留 data/令牌、清理旧 `app.py`）、v1.4.0→v1.6.0 更新、全新装/卸载、便携、启动器优先 `app.pyc`、`/api/changelog`、1.6.0 更新日志内联/新文案源码检查、天气 `forecast`、导出 `all`/`history`、`classic_sidebar_hidden`、`YYYY/MM/DD` 文本域等；输出 `WINE_SMOKE: PASS=N FAIL=0` |
+| `build_tutorial.py` | 由 `docs/tutorials/three-party-view/三方共阅配置图片教程.md` 生成 HTML（`--pdf` 再生成 PDF/长图；v1.6.0 新配色） |
+| `capture_screenshots.py` + `ui_gates.py` | 用真实服务 + Chromium 重拍 `docs/screenshots/` 与教程分步图，并执行 v1.6.0 UI 门禁（字号/最小字号、无旧米色/渐变/eyebrow/闪星/胶带、白卡与深绿锚点、弹窗单层、键盘/hover、更新日志内联 ≤2 版+展开更早+技术折叠、620 tabs 不截断、H5/上传/导出新视觉、无横向溢出）；输出 `.tmp-build/capture-v160.json` 与 `CAPTURE_OK` |
+| `render_quickstart.py` | 由 `docs/quick-start.html` 生成 `docs/班级作业板-教师快速上手.pdf`（8 页） |
+| `cf-readonly.py` / `cf-h5-render-verify.py` | 生产只读快照 + H5/CSS/JS/API 验证；Playwright 真实生产数据 390/1280 渲染验证（不打印真实班名/标题/令牌） |
+| `cf-deploy-h5.py` / `cf-rollback-h5.py` / `cf_common.py` | 记录部署前 deployment、经 `--confirm` 批准后部署 H5+functions（不写 KV）、自动只读验证/失败回滚；官方 Pages rollback API 回滚并验证旧 H5 |
+| `fill-dist-v160.py` | 用草稿 + 实测日志/JSON 生成 `dist/发布说明-v1.6.0.md` 与 `dist/交付说明.md` |
+| `measure-data-volume.py` | 用生产 `build_snapshot` + 增量 diff 实测全量/增量请求体字节（→ `.tmp-build/data-volume.json`；v1.5.0 起协议未改） |
 
 **Wine + 中文工作区路径的两个环境注意点（DSH 沙箱）**：
 
@@ -146,33 +151,39 @@ Wine 冒烟场景（见 `wine-smoke-inner.sh`）：
 - 更新包 `update.nsi` 不涉及目录页，始终使用注册表里的现有安装目录。
 - 注意：安装器当前是 `RequestExecutionLevel user`；安装到 `C:\Program Files` 等目录需用户以管理员身份启动安装包（安装器不会自动提权）。
 
-## 自动化构建与发布步骤（v1.5.1）
+## 自动化构建与发布步骤（v1.6.0）
 
-0. **代码冻结**：`pytest` 全量通过、`scripts/browser_smoke.py` 输出 `BROWSER_SMOKE_OK`；负责人已提交并打 tag `v1.5.1`（发布 agent 不自行 commit/push/tag；源码 tag/提交哈希写入交付说明与源码 zip 注释）。
-1. **更新版本/文档**：`homework_board/constants.py`、`scripts/launcher/app.rc`（1.5.1 / 1.5.1.0）、`app.manifest`（1.5.1.0）、`full.nsi`/`update.nsi`（APP_VERSION/VIProductVersion/欢迎文案/快捷方式）、`portable-update.bat`/`portable-update-readme.txt`、README/CHANGELOG/教师使用说明/开发说明/quick-start/教程/cloudflare-parent/README；更新 `.tmp-build/tools/` 下工具（保留 v1.5.0 版工具/资产对照）。
-2. **重建启动器**：等 desktop-v151 完成 `main.go` 后，运行 `GO_BIN=.tmp-build/tools/go1.23.6/bin/go WINDRES=.tmp-build/tools/deb-extract/usr/bin/x86_64-w64-mingw32-windres scripts/launcher/build_windows.sh`，确认 `班级作业板.exe` 与 `rsrc_windows_amd64.syso` 均为 1.5.1、含 `PerMonitorV2`、`version="1.5.1.0"`，并含 `AllowSetForegroundWindow`、Go 侧窗口枚举/日志字符串（`launcher.log`/`ClassHomeworkBoard`）与 `app.pyc`（`grep -a`）。
-3. **重拍截图与更新文档**（代码冻结后）：`capture_screenshots.py` 重拍 `docs/screenshots/` 与教程分步图（校验 dock/QR 置底、空状态置底、无天时提示、时间居中、无闪烁采样）；`build_tutorial.py --pdf` 生成教程 HTML/PDF/长图；`render-quickstart.py docs/班级作业板-教师快速上手.pdf` 重新生成快速上手 PDF（8 页）；确认 README/CHANGELOG/docs/cloudflare-parent/README 版本与口径一致。
-4. **重新编译 `.pyc`**（必须用当前源码，不复用旧 payload / 旧 dist）：用 Windows 运行时 `runtime/python.exe -m compileall -b --invalidation-mode unchecked-hash`（Wine 下或真实 Windows；不要用 Linux Python 3.13 编译）。`app.py` → `app.pyc`；`homework_board/*.py` → `homework_board/*.pyc`（**必须包含 `almanac.pyc`、`parent_sync.pyc`、`winwindow.pyc`**）。编译时排除 `__pycache__`、`tests` 等。`build-payload.sh` 已封装此步骤并校验 1.5.1 启动器（含 Go 唤起/日志/bat 优先 exe）与必需文件。
-5. **准备 `.tmp-build/release-payload/`**（清单见文末“1.5.1 无源码 payload 清单”）：只从当前源码/资源复制；**不复制 `data/`、`.py`、`tests/`、`.git/`、`cloudflare-parent/`、`.tmp-cf-tools/`、`.dev.vars`、`parent-sync.json`、`dist/`**。
+0. **代码冻结**：`pytest` 全量通过、Cloudflare/Node 测试通过、`scripts/browser_smoke.py` 输出 `BROWSER_SMOKE_OK`、UI 门禁（`capture_screenshots.py`）通过；负责人提交并打 tag `v1.6.0`（发布 agent 不自行 commit/push/tag）。
+1. **更新版本/文档**：`homework_board/constants.py`（`VERSION=1.6.0`）、`scripts/launcher/app.rc`（1.6.0 / 1.6.0.0）、`app.manifest`（1.6.0.0）、`main.go`（仅 `launcherVersion=1.6.0`，逻辑同 v1.5.1）、`full.nsi`/`update.nsi`（APP_VERSION/VIProductVersion/1.6.0 欢迎文案/快捷方式）、`portable-update.bat`/`portable-update-readme.txt`、README/CHANGELOG/教师使用说明/开发说明/quick-start/教程/`docs/UI设计规范.md`/cloudflare-parent/README/launcher README；更新 `.tmp-build/tools/`（v1.5.1 版在 `tools-backup-v1.5.1/`）。
+2. **重建启动器**：`GO_BIN=.tmp-build/tools/go1.23.6/bin/go WINDRES=.tmp-build/tools/deb-extract/usr/bin/x86_64-w64-mingw32-windres scripts/launcher/build_windows.sh`；确认 `班级作业板.exe` 与 `rsrc_windows_amd64.syso` 均为 1.6.0、含 `PerMonitorV2`、`version="1.6.0.0"`、`AllowSetForegroundWindow`、Go 侧窗口枚举/日志字符串与 `app.pyc`；无 1.5.1/1.5.0/1.4.0 残留；`main.go` 逻辑与 v1.5.1 一致。
+3. **重拍截图/导出图/教程图与 PDF**（代码冻结后）：`PLAYWRIGHT_BROWSERS_PATH="$PWD/.browsers" .tmp-build/venv/bin/python .tmp-build/tools/capture_screenshots.py`（全套截图 + 教程分步图 + 导出图 + UI 门禁 → `.tmp-build/capture-v160.json`，应 `CAPTURE_OK`）；`build_tutorial.py --pdf` 生成教程 HTML/PDF/长图；`render_quickstart.py` 重建 `docs/班级作业板-教师快速上手.pdf`（8 页）；确认 README/CHANGELOG/docs/cloudflare-parent/README 版本与口径一致。
+4. **重新编译 `.pyc`**（必须用当前源码，不复用旧 payload / 旧 dist）：`build-payload.sh` 用 Windows 运行时 Python 3.12（Wine）编译 `app.pyc` → `homework_board/*.pyc`（含 `almanac.pyc`、`parent_sync.pyc`、`winwindow.pyc`、`exporter.pyc`），装配 `.tmp-build/release-payload` 并校验 1.6.0 启动器、无 `.py`/无 `data`/无敏感路径、必需文件（`docs/UI设计规范.md`、新截图/PDF 等）。
+5. **准备 `.tmp-build/release-payload/`**（清单见文末“1.6.0 无源码 payload 清单”）：只从当前源码/资源复制；**不复制 `data/`、`.py`、`tests/`、`.git/`、`cloudflare-parent/`、`.tmp-cf-tools/`、`.dev.vars`、`parent-sync.json`、`dist/`**。
 6. **编译安装器**（官方 NSIS 3.13 + Wine，`nsis-compile.sh full` / `nsis-compile.sh update`），输出到 `dist/`：
-   - `班级作业板-Setup-v1.5.1-win64.exe`
-   - `班级作业板-更新包-v1.5.1-win64.exe`
-7. **打包无源码便携 zip / 便携升级包 / 源码 zip / bundle / ASCII 副本**：`make-release.sh`（需 tag `v1.5.1` 已存在）；随后 `finalize-release.sh` 生成 `SHA256SUMS.txt` 与 `SHA256SUMS-GitHub.txt`（先把 v1.5.0 的清单归档为 `SHA256SUMS-v1.5.0.txt`）。
-8. **发布文档**：`dist/发布说明-v1.5.1.md`、`dist/交付说明.md`（更新为 v1.5.1）；ASCII 副本 `RELEASE-NOTES-v1.5.1-zh.md`、`Delivery-Guide-zh.md`（与中文文件字节一致）；v1.5.0 的发布说明/交付说明保留作对照。
-9. **Cloudflare：本轮只读确认，不部署**（v1.5.1 未改动 `cloudflare-parent/` 的 H5 与 `push.js`）：只读验证现有生产 H5 品牌“班级作业板”、无禁用词、页脚 logo、仅未截止、根跳转；**生产 KV 真实快照必须保留、不得清空、不得写入**；如实记录只读检查（2026-12-30 19:33 只读核对：revision=72、1 项未截止（due 2027-01-04）、无图片、sha256 `2ff90586…`（505 B）；H5/API 正常、无禁用词；不要求旧 sha 保持不变，学校电脑会正常同步；详见交付说明）；不运行写 E2E、不执行 `DELETE /api/push`、不在本轮 `wrangler pages deploy`。
-10. **校验**（见“发布前校验清单”）：`verify-release.py`（`VERIFY_RELEASE_OK`）、`secret-scan.py`（`SECRET_SCAN_OK`）、`wine-smoke-inner.sh`（`WINE_SMOKE: PASS=N FAIL=0`）、PE manifest/版本资源、payload 无 `.py`/无 `data`/无密钥、源码包敏感文件检查、`browser_smoke.py`、截图/教程/PDF 检查。
+   - `班级作业板-Setup-v1.6.0-win64.exe`
+   - `班级作业板-更新包-v1.6.0-win64.exe`
+7. **打包无源码便携 zip / 便携升级包 / 源码 zip / bundle / ASCII 副本**：`make-release.sh`（需 tag `v1.6.0` 已存在）；随后 `finalize-release.sh` 生成 `SHA256SUMS.txt` 与 `SHA256SUMS-GitHub.txt`（先把 v1.5.1 的清单归档为 `SHA256SUMS-v1.5.1.txt`）。
+8. **发布文档**：草稿 `.tmp-build/drafts/v160-{release-notes,delivery-guide}.md` → `fill-dist-v160.py` 生成 `dist/发布说明-v1.6.0.md`、`dist/交付说明.md`（ASCII 副本 `RELEASE-NOTES-v1.6.0-zh.md`、`Delivery-Guide-zh.md`，字节一致）；v1.5.1/v1.5.0 的发布说明与交付说明保留。
+9. **Cloudflare H5 部署（需负责人明确批准；不写 KV、不清空快照）**：
+   - 只读预检：`.tmp-build/venv/bin/python .tmp-build/tools/cf-deploy-h5.py --dry-run`（记录当前生产 deployment，1.6.0 部署前为 `7fcb3174-dcbe-447a-a691-f5dc00656292`；本地静态检查新 token/旧标记/禁词=0/landing）；生产快照只读（`wrangler kv key get`）。
+   - 部署：负责人批准后 `cf-deploy-h5.py --confirm "<批准说明>"`；部署 `public/parent.html|css|js` 与 `functions/index.js`（landing 展示层）；**不执行任何 `wrangler kv` 写入/删除、不运行写 E2E、不 `DELETE /api/push`**；脚本记录新 deployment ID 到 `.tmp-build/cf-deployment-v160.json`。
+   - 部署后只读验证：`cf-readonly.py`（`CF_READONLY_OK`：`/` 302→`/p/<token>` 200、新 CSS/HTML/JS 标记生效、旧标记=0、禁词=0、品牌/字标、API 与 KV 一致、无令牌泄露）+ `cf-h5-render-verify.py`（`CF_H5_RENDER_OK`：真实生产数据 390/1280 渲染，新色/白卡/真实未截止卡数与标题/同步文字/footer facts/只读/无溢出/无令牌入 DOM）；任一失败自动回滚。
+   - 回滚：`cf-rollback-h5.py --before`（目标 `7fcb3174-…`；Pages 官方 rollback API）或 Dashboard 回滚；记录写入交付说明。
+10. **校验**：`verify-release.py`（`VERIFY_RELEASE_OK`）、`secret-scan.py`（`SECRET_SCAN_OK`）、`wine-smoke-inner.sh`（`WINE_SMOKE: PASS=N FAIL=0`）、`capture-v160.json`（`CAPTURE_OK`）、PE manifest/版本资源、payload 无 `.py`/无 `data`/无密钥、源码包敏感文件检查、`browser_smoke.py`、截图/教程/PDF 检查、`sha256sum -c`。
 
 两个安装脚本都不会复制、修改或删除 `data`；更新包还会尝试先关闭正在运行的旧程序，并清理旧版源码（含 `app.py`）以启用 `app.pyc`。安装/卸载会自动保留 `data`；v1.3.0 及以后升级时 `data/settings.json` 中的三方共阅（原“家长页”）配置与令牌随之保留。
 
-便携升级包 = `portable-update.bat`（包内重命名为 `升级到1.5.1.bat`）+ `portable-update-readme.txt`（重命名为 `升级说明.txt`）+ `payload`（程序文件，不含 data）。
+便携升级包 = `portable-update.bat`（包内重命名为 `升级到1.6.0.bat`）+ `portable-update-readme.txt`（重命名为 `升级说明.txt`）+ `payload`（程序文件，不含 data）。
 
 ### 升级与兼容
 
-- **v1.5.0 → v1.5.1**：数据库结构不变（`user_version = 3`）；作业、附件、设置、历史、三方共阅地址/令牌/开关、`export_dir`、`parent_sync_hourly_full`、`classic_sidebar_hidden` 全部保留；`note_height_tier` 保留但不再生效；旧 `app.py` 被清理；开始菜单快捷方式“普通窗口模式”更新为“大屏模式”；启动器更新为 1.5.1（Go 内唤起已有窗口 + `launcher.log`）。
+- **v1.5.1 → v1.6.0**：数据库结构不变（`user_version = 3`）；作业、附件、设置、历史、三方共阅地址/令牌/开关、`export_dir`、`parent_sync_hourly_full`、`classic_sidebar_hidden` 全部保留；`note_height_tier` 保留读写兼容但不再生效；旧 `app.py` 被清理；启动器逻辑同 v1.5.1（仅版本号 1.6.0）；**Cloudflare H5 已随 v1.6.0 更新部署**（仅静态资源与 landing 展示层，不写 KV/不清空快照），无需重新配置。
+- **v1.5.0 → v1.6.0**：同上；数据库结构不变、令牌与导出路径保留；`note_height_tier` 保留但不再生效。
+- **v1.5.0 → v1.5.1（历史）**：数据库结构不变（`user_version = 3`）；作业、附件、设置、历史、三方共阅地址/令牌/开关、`export_dir`、`parent_sync_hourly_full`、`classic_sidebar_hidden` 全部保留；`note_height_tier` 保留但不再生效；旧 `app.py` 被清理；开始菜单快捷方式“普通窗口模式”更新为“大屏模式”；启动器更新为 1.5.1（Go 内唤起已有窗口 + `launcher.log`）。
 - **v1.4.0 → v1.5.1**：数据库结构不变（`user_version = 3`）；作业、附件、设置、历史全部保留；`data/settings.json` 中三方共阅地址/令牌/开关、`export_dir`、`parent_sync_hourly_full` 保留；新增 `classic_sidebar_hidden`（默认 `false`）自动补默认；`note_height_tier` 保留但不再生效；旧 `app.py` 被清理；开始菜单快捷方式“普通窗口模式”更新为“大屏模式”。
 - **v1.3.0 / v1.2.0 / v1.1.0 / v1.0.0 → v1.5.1**：数据库仍自动迁移/补齐到 `user_version = 3`；作业、附件、设置、历史全部保留；“家长页”配置自动沿用到“三方共阅”；旧 `parent-sync.json` 只导入 URL 与令牌、不自动启用。旧版独立同步任务需卸载（`卸载同步任务.bat` 会清理 `班级作业板-作业查看页同步` 与历史 `班级作业板-家长页同步`）。
 - **旧版“家长页”配置迁移（1.3.0 起）**：若升级前的程序目录或 `data` 目录存在旧版独立同步脚本的 `parent-sync.json`，启动时只导入其中的 URL 与令牌（不自动启用同步，不写回旧文件）；用户仍需在“设置 → 三方共阅”打开开关或点“保存并同步”。该文件不进入 payload、安装包或源码包；升级后建议移出程序目录并在确认设置已保存后删除，避免多留一份明文令牌。
-- **Cloudflare 兼容**：v1.5.1 未改动服务端/H5/`push.js`，v1.4.0 的增量协议与旧快照完全兼容；无需重新部署。旧 `sync_parent.py` 仍仅全量、可继续用，但建议迁移到内置同步。
+- **Cloudflare 兼容**：v1.6.0 仅更新 H5 静态资源（`public/parent.html|css|js`）与 `functions/index.js` landing 展示页；`push.js` 增量协议、KV 结构与 v1.4.0 完全兼容，不写 KV/不清空快照；旧 `sync_parent.py` 仍仅全量、可继续用，但建议迁移到内置同步。
 
 ## 敏感信息与脱敏红线（发布前必查）
 
@@ -188,43 +199,44 @@ Wine 冒烟场景（见 `wine-smoke-inner.sh`）：
 
 发布前扫描：直接运行 `.tmp-build/tools/secret-scan.py`（从 `.dev.vars`、`.tmp-cf-tools` 私有配置收集值，扫描 payload、dist 文本/安装器/zip、源码 zip、文档/截图/教程 PDF，**只输出文件名与计数，不打印值**）；应输出 `SECRET_SCAN_OK`。若命中的是旧 v1.3.0/v1.4.0 资产或本地测试目录，先确认是否需要保留；任何真实密钥命中都必须先移出公开产物再继续。
 
-## 发布前校验清单（v1.5.1）
+## 发布前校验清单（v1.6.0）
 
-1. **启动器**：`班级作业板.exe` 版本资源 `1.5.1`、manifest `PerMonitorV2` + Win10 supportedOS + `version="1.5.1.0"`、含 `AllowSetForegroundWindow`、Go 侧窗口枚举/唤起、模式切换（`mode-check`/`mode-switch`/`close-existing`/`--desktop`）与 `launcher.log` 字符串；`rsrc_windows_amd64.syso` 为本次重建；`app.rc`/`app.manifest` 为 1.5.1；无 1.5.0/1.4.0 残留版本资源。
-2. **安装器 / 更新包**：PE manifest 含 `PerMonitorV2` + Win10 supportedOS；文件版本 `1.5.1`（无 1.5.0/1.4.0/1.3.0 残留）；`7z l` 可见 payload 与 `stop_running_app.ps1`，不含 `.py`/`data`/敏感文件；含 `大屏模式.bat`；欢迎文案含 1.5.1 修复要点与启动器日志路径；`full.nsi`/`update.nsi` 前 3 字节为 `EF BB BF`。
+1. **启动器**：`班级作业板.exe` 版本资源 `1.6.0`、manifest `PerMonitorV2` + Win10 supportedOS + `version="1.6.0.0"`、含 `AllowSetForegroundWindow`、Go 侧窗口枚举/唤起、模式切换（`mode-check`/`mode-switch`/`close-existing`/`--desktop`）与 `launcher.log` 字符串；`rsrc_windows_amd64.syso` 为本次重建；`app.rc`/`app.manifest` 为 1.6.0；无 1.5.1/1.5.0/1.4.0 残留版本资源；`main.go` 仅 `launcherVersion` 变化。
+2. **安装器 / 更新包**：PE manifest 含 `PerMonitorV2` + Win10 supportedOS；文件版本 `1.6.0`（无旧版残留）；`7z l` 可见 payload 与 `stop_running_app.ps1`，不含 `.py`/`data`/敏感文件；含 `大屏模式.bat`；欢迎文案含 1.6.0 UI 改版、更新日志内联、历史导出与启动器日志；`full.nsi`/`update.nsi` 前 3 字节为 `EF BB BF`。
 3. **payload**：
    ```bash
-   find .tmp-build/release-payload -name '*.py' -not -path '*/runtime/*'   # 应为空
-   find .tmp-build/release-payload -name '*.py' -path '*/runtime/*' | wc -l # 应为 0
-   ls .tmp-build/release-payload/homework_board/ | grep -E 'parent_sync.pyc|almanac.pyc|winwindow.pyc'
+   find .tmp-build/release-payload -name '*.py' -not -path '*/runtime/*'          # 应为空
+   find .tmp-build/release-payload -name '*.py' -path '*/runtime/*' | wc -l       # 应为 0
+   ls .tmp-build/release-payload/homework_board/ | grep -E 'parent_sync.pyc|almanac.pyc|winwindow.pyc|exporter.pyc'
    ls .tmp-build/release-payload/大屏模式.bat .tmp-build/release-payload/普通窗口模式.bat
-   ls .tmp-build/release-payload/homework_board/static/img/bd1bwg-wordmark.svg
+   ls .tmp-build/release-payload/docs/UI设计规范.md
+   ls .tmp-build/release-payload/docs/screenshots/ | grep -E 'classic-1280|classic-1920|desktop-plain|desktop-edit|settings-about-changelog-more'
    ls .tmp-build/release-payload/docs/tutorials/three-party-view/
    find .tmp-build/release-payload -maxdepth 4 \( -name 'data' -o -name '*.dev.vars' -o -name 'parent-sync.json' -o -name 'cloudflare-parent' \)  # 应为空
    ```
-4. **Wine 冒烟**（隔离前缀，不动 `~/.wine`；`wine-smoke-inner.sh`）：
-   - v1.5.0 安装 → 配置 → v1.5.1 更新：data/令牌保留；版本 1.5.1；旧 `app.py` 清理；`classic_sidebar_hidden` 默认/保存；`/api/changelog`；天气 `forecast`；导出 `all` 不含已截止/无锁、`history` 为时间轴；`/api/almanac`；`/desktop`、`/upload`、`/license`；
+4. **UI 门禁**（`capture_screenshots.py` + `ui_gates.py` → `.tmp-build/capture-v160.json`）：`CAPTURE_OK`、`failed=0`；覆盖无旧米色/金/渐变/光晕/网格/胶带/闪星/eyebrow/入场动画、白卡 + 深绿锚点、字号 ≤6 档且最小 ≥12px、弹窗单层（更新日志内联/设置→QR）、历史导出主按钮+关闭 ghost、卡片 Tab/Enter/`:focus-visible`/hover、620 设置 tabs 不截断、更新日志默认 ≤2 版+展开更早+技术折叠且默认可见文本无开发术语、H5/上传/导出新视觉、无横向溢出。
+5. **Wine 冒烟**（隔离前缀，不动 `~/.wine`；`wine-smoke-inner.sh` 在 `xvfb-run -a` 下）：
+   - v1.5.1 安装 → 配置 → v1.6.0 更新：data/令牌保留；版本 1.6.0；旧 `app.py` 清理；`classic_sidebar_hidden` 默认/保存；`/api/changelog`；1.6.0 更新日志内联与新视觉文案源码；天气 `forecast`；导出 `all`/`history` 新调色板；`/api/almanac`；`/desktop`、`/upload`、`/license`；
    - **已有实例 + launcher 二次启动**：常驻实例在运行 → 再次运行 `班级作业板.exe` → 直接唤起/提交激活并退出 0、无第二个 pythonw/app 进程；`%LOCALAPPDATA%\ClassHomeworkBoard\launcher.log` 生成且含窗口匹配/动作/结果；`大屏模式.bat` 的 `--classic` 参数转发；
    - **bat 优先 exe**：`启动班级作业板.bat` 在存在 exe 时走 exe（launcher.log 可证），否则回退 pythonw；
-   - 全新 v1.5.1 Setup 安装（预置旧 `app.py` → 断言被清理）+ 卸载保留 data；
-   - 便携 v1.5.1 zip + `--no-window`；便携升级 v1.5.0→v1.5.1（预置旧 `app.py` → 清理；data/令牌保留）；便携升级 v1.4.0/v1.3.0/1.2.0→v1.5.1（data 保留）；
+   - 全新 v1.6.0 Setup 安装（预置旧 `app.py` → 断言被清理）+ 卸载保留 data；
+   - 便携 v1.6.0 zip + `--no-window`；便携升级 v1.5.1→v1.6.0（预置旧 `app.py` → 清理；data/令牌保留）；便携升级 v1.5.0/更早→v1.6.0（data 保留）；
    - 启动器/Wine 启动“旧 `app.py` + 新 `app.pyc`”与“仅 `app.pyc`”两种目录，确认运行 `app.pyc` 且参数正确传递；
    - 安装后开始菜单含 `大屏模式.lnk`、无 `普通窗口模式.lnk`（Wine 路径检查）。
-5. **导出/天气/API/启动器回归**：`tests/test_export_image.py`、`test_weather.py`、`test_changelog_api.py`、`test_api.py`、`test_window_activation_center.py` 与新增/更新的启动器日志、bat 优先 exe、`--classic` 转发等测试与全量 `pytest`（713 passed）。
-6. **脱敏扫描**：`secret-scan.py` → `SECRET_SCAN_OK`（含 PDF/截图/源码/安装器/便携包/源码包/旧版资产分离检查；旧 v1.4.0/v1.5.0 资产保留对照）。
-7. **`verify-release.py`**：`VERIFY_RELEASE_OK`（PE/版本/启动器唤起+日志/bat 优先 exe/`app.py` 清理宏/大屏模式快捷方式/新截图/文档版本/ASCII/SHA/源码包无敏感文件等）。
-8. **Cloudflare 只读确认（不部署、不写生产 KV）**：现有生产 H5 品牌/仅未截止/页脚/根 302/API 正常；只读核对生产 KV 当前状态并如实记录（2026-12-30 19:33 只读核对：revision=72、1 项未截止（due 2027-01-04）、无图片、sha256 `2ff90586…`（505 B）；不要求旧 sha 保持不变，学校电脑会正常同步；无合成数据）；本轮不运行写 E2E、不部署、不清理。
-9. **`browser_smoke.py`**（负责人执行）：输出 `BROWSER_SMOKE_OK`。
-10. **SHA256**：`SHA256SUMS.txt` / `SHA256SUMS-GitHub.txt` 与 ASCII 副本逐项一致；旧版 `SHA256SUMS-v1.2.0/1.3.0/1.4.0/1.5.0.txt` 保留。
+6. **导出/天气/API/启动器回归**：`tests/test_export_image.py`（22 项，v1.6 新配色/单计数/无“附件 0”/历史无逐行已截止）、`test_weather.py`、`test_changelog_api.py`、`test_api.py`、`test_parent_sync.py`、`test_window_activation_center.py` 与全量 `pytest`（720+）；Cloudflare 目录测试 14 项 + Node 增量协议 17 项。
+7. **脱敏扫描**：`secret-scan.py` → `SECRET_SCAN_OK`（含 PDF/截图/源码/安装器/便携包/源码包/旧版资产分离检查）。
+8. **`verify-release.py`**：`VERIFY_RELEASE_OK`（UI 源码门禁/PE/启动器/payload/安装器/便携/源码包/bundle/ASCII/SHA/文档/H5 部署与只读+渲染验证/新截图/旧资产保留）。
+9. **Cloudflare**：部署记录（`.tmp-build/cf-deployment-v160.json`：before `7fcb3174…`、after 新 ID、`verify_ok:true`、`rolled_back:false`、无 KV 写入）+ `cf-readonly.py`（`CF_READONLY_OK`）+ `cf-h5-render-verify.py`（`CF_H5_RENDER_OK`）；交付说明记录部署 ID、只读快照、回滚命令与结果；不写 KV、不清空快照。
+10. **SHA256**：`SHA256SUMS.txt` / `SHA256SUMS-GitHub.txt` 与 ASCII 副本逐项一致；旧版 `SHA256SUMS-v1.2.0/1.3.0/1.4.0/1.5.0/1.5.1.txt` 保留。
 
-## 1.5.1 无源码 payload 清单
+## 1.6.0 无源码 payload 清单
 
 安装器和便携无源码 zip 使用同一套 payload（不含 `.py`、`tests/`、开发脚本、`cloudflare-parent/` 与 `data/`）：
 
 ```text
 （payload 根目录 = 安装目录/便携“班级作业板/”）
-├─ 班级作业板.exe                  # 1.5.1 启动器（PerMonitorV2 manifest、版本 1.5.1、先唤起已有窗口+launcher.log、app.pyc 优先）
-├─ app.pyc                         # 由 1.5.1 app.py 用 Windows Python 3.12 重新编译
+├─ 班级作业板.exe                  # 1.6.0 启动器（PerMonitorV2 manifest、版本 1.6.0、先唤起已有窗口+launcher.log、app.pyc 优先；逻辑同 v1.5.1）
+├─ app.pyc                         # 由 1.6.0 app.py 用 Windows Python 3.12 重新编译
 ├─ 启动班级作业板.bat（有 exe 优先调用 exe）/ 大屏模式.bat / 普通窗口模式.bat（兼容别名）
 ├─ 创建桌面快捷方式.bat / 允许手机访问.bat
 ├─ homework_board/
@@ -238,9 +250,9 @@ Wine 冒烟场景（见 `wine-smoke-inner.sh`）：
 ├─ assets/                         # app.ico（11 帧）、app-icon.png；托盘图标复用 app.ico
 ├─ scripts/                        # allow_firewall.ps1、create_shortcut.ps1、stop_running_app.ps1
 ├─ docs/                           # 教师快速上手 PDF、教师使用说明、开发说明、quick-start、
-│                                  # screenshots/（v1.5.1 重拍）、tutorials/three-party-view/（教程 PDF/长图/分步图）
+│                                  # UI设计规范.md、screenshots/（v1.6.0 重拍）、tutorials/three-party-view/（教程 PDF/长图/分步图）
 ├─ licenses/、LICENSE、THIRD_PARTY_NOTICES.md
-├─ README.md、CHANGELOG.md         # 1.5.1 版本
+├─ README.md、CHANGELOG.md         # 1.6.0 版本（保持 1.5.1/1.5.0 历史）
 └─ (可选) requirements.txt
 ```
 
@@ -261,7 +273,7 @@ find "$PAYLOAD/runtime" -name '*.py' | wc -l            # 应为 0（强无源�
 ls "$PAYLOAD/homework_board/holidays"                    # 2026.txt 2027.txt README.md
 ls "$PAYLOAD/homework_board/" | grep -E 'almanac.pyc|parent_sync.pyc|winwindow.pyc'
 ls "$PAYLOAD/大屏模式.bat" "$PAYLOAD/普通窗口模式.bat"
-ls "$PAYLOAD/docs/screenshots/" | grep -E 'classic-sidebar-hidden|classic-add-dialog|settings-about-changelog|export-history'
+ls "$PAYLOAD/docs/screenshots/" | grep -E 'classic-1280|classic-1920|desktop-plain|desktop-edit|settings-about-changelog|export-history'
 ls "$PAYLOAD/docs/tutorials/three-party-view/"
 find "$PAYLOAD" \( -name 'data' -o -name '*.dev.vars' -o -name 'parent-sync.json' -o -name 'cloudflare-parent' \)  # 应为空
 ```

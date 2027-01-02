@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 BD1BWG
-"""Tests for the v1.5 export image exporter and /api/export/image.
+"""Tests for the v1.6 export image exporter and /api/export/image.
 
 The exporter has two scopes:
 
 * ``all``     — two-column card overview of **active (not overdue)** homework
   only; no lock icons, no "locked" badges/counts and no overdue items.
 * ``history`` — a **timeline** of **overdue** homework only, most recently due
-  first and grouped by deadline date; no lock icons.
+  first and grouped by deadline date; no lock icons and no per-row "已截止"
+  tag (the header count chip and subtitle carry that state).
+
+The v1.6 visual language mirrors the board/H5 tokens: flat neutral gray-green
+paper, a deep-green header band as the single strong anchor, white cards with a
+hairline border and soft shadow, brand-green timeline nodes on a neutral rail,
+and no warm paper gradient or decorative stripes.
 
 :func:`homework_board.exporter.build_export_layout` exposes the exact text and
 geometry plan behind the renderer so these tests can assert filtering,
@@ -28,11 +34,26 @@ import pytest
 from PIL import Image
 
 from homework_board import exporter
+from homework_board.constants import CLASS_NAME_MAX_LENGTH, SUBJECTS
 
 from conftest import HEADERS
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 REMOTE = {"REMOTE_ADDR": "203.0.113.50"}
+#: Pre-v1.6 subject accents still present in older fixtures / saved payloads;
+#: they must remain readable after the exporter's tag-ink darkening.
+LEGACY_SUBJECT_COLORS = (
+    "#a94e41",
+    "#3565a6",
+    "#66519a",
+    "#257782",
+    "#b0722b",
+    "#4c8245",
+    "#8b6238",
+    "#3d7897",
+    "#a14f67",
+    "#9b7a36",
+)
 
 
 def png_dimensions(data: bytes) -> tuple[int, int]:
@@ -64,13 +85,52 @@ def open_png(data: bytes) -> Image.Image:
     return image
 
 
-def assert_warm_paper(image: Image.Image) -> None:
-    """The palette stays on the warm paper gradient (R >= G >= B)."""
+def rgb_at(image: Image.Image, x: float, y: float) -> tuple[int, int, int]:
+    return image.getpixel((int(x), int(y)))[:3]
+
+
+def region_colors(image: Image.Image, box: tuple[int, int, int, int]) -> set[tuple[int, int, int]]:
+    """Return the exact RGB colours present in *box* (inclusive start, exclusive end)."""
+    crop = image.crop(box)
+    colors = crop.getcolors(maxcolors=2_000_000)
+    assert colors is not None
+    return {color[:3] for _count, color in colors}
+
+
+def assert_flat_board_canvas(image: Image.Image, layout: dict) -> None:
+    """The v1.6 canvas: solid deep-green band + flat neutral paper, no gradient."""
     width, height = image.size
-    for x, y in ((12, 20), (width - 12, 20), (width - 12, height // 2)):
-        red, green, blue = image.getpixel((x, y))[:3]
-        assert red >= green >= blue, (x, y, (red, green, blue))
-        assert red >= 230 and red - blue >= 4, (x, y, (red, green, blue))
+    band_bottom = layout["content_top"] - exporter.HEADER_CONTENT_GAP
+    # The header band is one solid deep-green block: no gradient, no gold/green
+    # decorative stripe and no warm top bar. Text starts at MARGIN_X, so the
+    # outer 64px columns stay pure band colour from row 0 to the band's last row.
+    for x in (8, width - 8):
+        for y in (0, 8, band_bottom // 2, band_bottom - 1):
+            assert rgb_at(image, x, y) == exporter.TOPBAR_BG, (x, y)
+    # Hard edge between the band and the neutral paper canvas.
+    assert rgb_at(image, 16, band_bottom - 1) == exporter.TOPBAR_BG
+    assert rgb_at(image, 16, band_bottom) == exporter.PAPER
+    # The paper below is flat: identical at top/middle/bottom, never warm beige
+    # and never a vertical gradient.
+    paper_xs = (8, width // 2, width - 8) if layout["scope"] == "all" else (8, width - 8)
+    for y in (
+        band_bottom + 4,
+        layout["content_top"] - 8,
+        layout["footer_divider_y"] - 6,
+        height - 6,
+    ):
+        for x in paper_xs:
+            assert rgb_at(image, x, y) == exporter.PAPER, (x, y)
+    # In a populated overview, the column gap (canvas centre) is pure paper too.
+    if layout["scope"] == "all" and layout["items"]:
+        for y in range(layout["content_top"], layout["footer_divider_y"], 23):
+            assert rgb_at(image, width // 2, y) == exporter.PAPER, y
+    # Safe margins: the outer 32px of the content/footer area never gets clipped text.
+    for y in range(layout["content_top"], height, 37):
+        for x in (0, 15, 31):
+            assert rgb_at(image, x, y) == exporter.PAPER, (x, y)
+        for x in (width - 32, width - 16, width - 1):
+            assert rgb_at(image, x, y) == exporter.PAPER, (x, y)
 
 
 def sample_history_items():
@@ -170,6 +230,115 @@ def test_exporter_has_no_lock_glyph_or_locked_wording():
     # The old "全部作业" header wording was replaced by the active-only wording.
     assert "全部作业" not in source
     assert "历史作业（已截止）" not in source
+
+
+def test_exporter_source_has_no_warm_paper_or_per_row_overdue_tag():
+    """v1.6 removed the warm-paper gradient/top bar and per-row status pills."""
+    source = Path(exporter.__file__).read_text(encoding="utf-8")
+    assert "_paper_canvas" not in source
+    for old_token in (
+        "PAPER_TOP",
+        "PAPER_BOTTOM",
+        "ACCENT",
+        "GREEN",
+        "GREEN_SOFT",
+        "NEUTRAL_SOFT",
+    ):
+        assert old_token not in source, old_token
+    # The overdue state is still explained by the header chip and empty state,
+    # but it is never drawn as a per-row pill again.
+    assert "已截止" in source
+    assert 'tag = "已截止"' not in source
+    assert "history: bool" not in source
+    assert "已锁定" not in source
+
+
+def test_v16_export_palette_font_scale_and_geometry():
+    """Tokens mirror static/css/base.css; export typography follows audit B4."""
+    assert exporter.PAPER == (241, 244, 241)  # --paper #F1F4F1
+    assert exporter.SURFACE == (255, 255, 255)  # --surface #FFFFFF
+    assert exporter.SURFACE_SOFT == (246, 248, 246)  # --surface-soft #F6F8F6
+    assert exporter.INK == (20, 35, 31)  # --ink #14231F
+    assert exporter.INK_SOFT == (51, 68, 63)  # --ink-soft #33443F
+    assert exporter.MUTED == (94, 111, 105)  # --muted #5E6F69
+    assert exporter.LINE == (220, 228, 223)  # --line #DCE4DF
+    assert exporter.LINE_STRONG == (196, 209, 203)  # --line-strong #C4D1CB
+    assert exporter.BRAND == (27, 77, 63)  # --brand #1B4D3F
+    assert exporter.BRAND_SOFT == (228, 239, 234)  # --brand-soft #E4EFEA
+    assert exporter.TOPBAR_BG == (22, 63, 53)  # --topbar-bg #163F35
+    assert exporter.TOPBAR_INK == (246, 248, 246)  # --topbar-ink #F6F8F6
+    assert exporter.DANGER == (163, 60, 50)  # --danger #A33C32
+    assert exporter.DANGER_SOFT == (248, 231, 228)  # --danger-soft #F8E7E4
+
+    # The paper canvas is neutral light gray-green, not warm beige/cream.
+    red, green, blue = exporter.PAPER
+    assert red == blue and green >= red
+    assert red <= 244 and green >= 241
+    # White cards with 8-10px radius and one soft neutral shadow; no gold accent.
+    assert exporter.CARD_RADIUS == exporter.TIMELINE_CARD_RADIUS == 10
+    assert min(exporter.CARD_SHADOW) > 200
+    assert exporter.CARD_SHADOW != exporter.PAPER
+    assert not hasattr(exporter, "GOLD")
+    # History rail is neutral and nodes are brand green (no orange/green mix).
+    assert exporter.TIMELINE_RAIL == exporter.LINE_STRONG
+    assert exporter.TIMELINE_NODE_SMALL == exporter.BRAND
+    assert exporter.TIMELINE_NODE_RADIUS > exporter.TIMELINE_NODE_SMALL_RADIUS
+
+    # Export type scale from audit B4 (1600px canvas): 48/32/26/22/20.
+    fonts = exporter._build_fonts()
+    sizes = {
+        name: getattr(getattr(fonts, name), "size", None)
+        for name in ("header", "title", "body", "meta", "brand", "badge", "footer", "empty")
+    }
+    if all(isinstance(size, int) for size in sizes.values()):
+        assert sizes["header"] == 48
+        assert sizes["title"] == 32
+        assert sizes["body"] == 26
+        assert sizes["meta"] == 22
+        assert sizes["brand"] == sizes["badge"] == sizes["footer"] == 20
+        assert sizes["header"] > sizes["empty"] > sizes["title"] > sizes["body"] > sizes["meta"]
+    assert exporter.TITLE_LINE_HEIGHT >= 44
+    assert exporter.BODY_LINE_HEIGHT >= 40
+    assert exporter.META_HEIGHT >= 30
+    assert exporter.BADGE_HEIGHT >= 32
+
+
+def test_export_palette_contrast_is_print_readable():
+    """Every exported text token clears 4.5:1; subject tags use a darkened ink."""
+    text_pairs = {
+        "card title": (exporter.INK, exporter.SURFACE),
+        "card body": (exporter.INK_SOFT, exporter.SURFACE),
+        "card meta/placeholder": (exporter.MUTED, exporter.SURFACE),
+        "footer": (exporter.MUTED, exporter.PAPER),
+        "empty title": (exporter.INK, exporter.PAPER),
+        "band title": (exporter.TOPBAR_INK, exporter.TOPBAR_BG),
+        "band brand/subtitle": (exporter.TOPBAR_MUTED, exporter.TOPBAR_BG),
+        "active count chip": (exporter.BRAND, exporter.BRAND_SOFT),
+        "overdue count chip": (exporter.DANGER, exporter.DANGER_SOFT),
+        "level tag": (exporter.INK_SOFT, exporter.SURFACE_SOFT),
+    }
+    for name, (foreground, background) in text_pairs.items():
+        ratio = exporter.contrast_ratio(foreground, background)
+        assert ratio >= 4.5, (name, round(ratio, 2))
+    # The timeline rail is decorative but must still be visible on the paper.
+    rail_delta = sum(
+        abs(first - second)
+        for first, second in zip(exporter.TIMELINE_RAIL, exporter.PAPER)
+    )
+    assert rail_delta >= 60
+    # Every real subject colour (updated constants) and every legacy fixture
+    # colour gets a tag ink that reaches 4.5:1 on its soft background.
+    for subject in SUBJECTS:
+        color = exporter._hex_to_rgb(subject["color"], exporter.DEFAULT_SUBJECT_COLOR)
+        soft = exporter._hex_to_rgb(subject["soft"], exporter.BRAND_SOFT)
+        ink = exporter.readable_subject_ink(color, soft)
+        assert exporter.contrast_ratio(ink, soft) >= 4.5, subject["name"]
+    for legacy in LEGACY_SUBJECT_COLORS:
+        color = exporter._hex_to_rgb(legacy, exporter.DEFAULT_SUBJECT_COLOR)
+        soft = exporter._mix(color, exporter.SURFACE, 0.86)
+        ink = exporter.readable_subject_ink(color, soft)
+        assert exporter.contrast_ratio(ink, soft) >= 4.5, legacy
+        assert exporter.contrast_ratio(ink, soft) < 8.0, legacy
 
 
 # ---------------------------------------------------------------------------
@@ -348,22 +517,33 @@ def test_all_scope_layout_only_contains_active_and_no_locked_or_overdue_text():
     assert layout["height"] == layout["content_top"] + layout["content_height"] + 44 + 24 + exporter.MARGIN_BOTTOM
 
     header = layout["header"]
-    assert header["brand"] == "班级作业板 · 作业总览"
+    assert header["brand"] == "班级作业板"
     assert header["title"] == "高二（3）班 作业总览"
     assert header["title_lines"] == ["高二（3）班 作业总览"]
-    assert header["subtitle"] == (
-        "2026年12月26日 星期六 · 当前未截止作业 · 共 3 项 · 生成于 17:30"
-    )
-    assert header["chips"] == ["共 3 项", "未截止 3 项"]
+    assert header["subtitle_parts"] == [
+        "2026年12月26日 星期六",
+        "按截止时间从近到远",
+        "生成于 17:30",
+    ]
+    assert header["subtitle"] == "2026年12月26日 星期六 按截止时间从近到远 生成于 17:30"
+    assert header["chips"] == ["未截止 3 项"]
     assert layout["footer"]["left"] == f"班级作业板 v{exporter.VERSION} · 作业总览"
-    assert layout["footer"]["right"] == "2026-12-26 17:30 · 共 3 项"
+    assert layout["footer"]["left_parts"] == [f"班级作业板 v{exporter.VERSION}", "作业总览"]
+    assert layout["footer"]["right"] == "2026-12-26 17:30"
+    assert layout["footer"]["right_parts"] == ["2026-12-26 17:30"]
     assert layout["footer"]["text"] == (
-        f"班级作业板 v{exporter.VERSION} · 作业总览 · 2026-12-26 17:30 · 共 3 项"
+        f"班级作业板 v{exporter.VERSION} · 作业总览 · 2026-12-26 17:30"
     )
+    # The count lives once, in the header chip; no "·" separators in the
+    # header metadata spans and no repeated "共 N 项" in the footer.
+    assert "共 3 项" not in json.dumps(layout, ensure_ascii=False)
+    assert " · " not in header["subtitle"]
+    assert " · " not in layout["footer"]["right"]
 
     active_json = json.dumps(layout, ensure_ascii=False)
     assert "已截止" not in active_json
     assert "已锁定" not in active_json
+    assert "过期" not in active_json
     assert "昨天的物理实验报告" not in active_json
     assert "更早的化学作业" not in active_json
     assert layout["empty_state"]["title"] == "暂无未截止作业"
@@ -375,6 +555,9 @@ def test_all_scope_layout_only_contains_active_and_no_locked_or_overdue_text():
     assert first["level"] == "A 层"
     assert first["due_text"] == "截止 2026-12-27 07:50"
     assert first["attachments"] == 0
+    # Zero attachments never render "附件 0"; the layout still carries the real count.
+    assert exporter._attachment_text(first["attachments"]) == ""
+    assert exporter._attachment_text(2) == "附件 2"
     # Empty content is still rendered as a placeholder.
     third = layout["items"][2]
     assert third["content_empty"] is True
@@ -417,17 +600,32 @@ def test_history_scope_layout_only_contains_overdue_and_timeline_wording():
     assert [item["id"] for item in layout["items"]] == ["o1", "o2"]
     assert layout["empty"] is False
     header = layout["header"]
-    assert header["brand"] == "班级作业板 · 历史作业时间轴"
+    assert header["brand"] == "班级作业板"
     assert header["title"] == "高二（3）班 历史作业时间轴"
-    assert header["subtitle"] == (
-        "已截止作业按截止时间倒序 · 共 2 项 · 生成于 17:30"
-    )
-    assert header["chips"] == ["2026年12月26日 星期六", "已截止 2 项"]
+    assert header["subtitle_parts"] == [
+        "2026年12月26日 星期六",
+        "按截止时间倒序",
+        "生成于 17:30",
+    ]
+    assert header["subtitle"] == "2026年12月26日 星期六 按截止时间倒序 生成于 17:30"
+    assert header["chips"] == ["已截止 2 项"]
     assert layout["footer"]["left"] == f"班级作业板 v{exporter.VERSION} · 历史作业时间轴"
-    assert layout["footer"]["right"] == "2026-12-26 17:30 · 共 2 项"
+    assert layout["footer"]["left_parts"] == [
+        f"班级作业板 v{exporter.VERSION}",
+        "历史作业时间轴",
+    ]
+    assert layout["footer"]["right"] == "2026-12-26 17:30"
+    assert layout["footer"]["text"] == (
+        f"班级作业板 v{exporter.VERSION} · 历史作业时间轴 · 2026-12-26 17:30"
+    )
     history_json = json.dumps(layout, ensure_ascii=False)
     assert "已锁定" not in history_json
     assert "未截止作业" not in history_json
+    assert "共 2 项" not in history_json
+    # No per-row "已截止" tag: the state lives in the header chip/subtitle only.
+    for item in layout["items"]:
+        assert "已截止" not in json.dumps(item, ensure_ascii=False)
+        assert item["due_text"].startswith("截止 ")
     assert layout["timeline"] is not None
     entries = layout["timeline"]["entries"]
     assert [(entry["date"], entry["weekday"], entry["time"]) for entry in entries] == [
@@ -446,6 +644,14 @@ def test_history_scope_layout_only_contains_overdue_and_timeline_wording():
     assert empty_history["timeline"]["entries"] == []
     assert empty_history["empty_state"]["title"] == "暂无历史作业"
     assert "已截止" in empty_history["empty_state"]["subtitle"]
+    # Empty headers drop the ordering hint but keep date, generated time and a
+    # muted zero-count chip (no red for "0 项").
+    assert empty_history["header"]["subtitle_parts"] == [
+        "2026年12月26日 星期六",
+        "生成于 17:30",
+    ]
+    assert empty_history["header"]["subtitle"] == "2026年12月26日 星期六 生成于 17:30"
+    assert empty_history["header"]["chips"] == ["已截止 0 项"]
 
     empty_all = exporter.build_export_layout(
         [overdue_recent, overdue_old], class_name="高二（3）班", scope="all", now=now
@@ -453,6 +659,12 @@ def test_history_scope_layout_only_contains_overdue_and_timeline_wording():
     assert empty_all["empty"] is True
     assert empty_all["items"] == []
     assert empty_all["empty_state"]["title"] == "暂无未截止作业"
+    assert empty_all["header"]["subtitle_parts"] == [
+        "2026年12月26日 星期六",
+        "生成于 17:30",
+    ]
+    assert empty_all["header"]["subtitle"] == "2026年12月26日 星期六 生成于 17:30"
+    assert empty_all["header"]["chips"] == ["未截止 0 项"]
     assert "已截止" not in json.dumps(empty_all, ensure_ascii=False)
 
 
@@ -504,7 +716,7 @@ def test_scopes_render_only_their_own_items_and_ignore_lock_state():
 # ---------------------------------------------------------------------------
 # PNG rendering / palette
 # ---------------------------------------------------------------------------
-def test_render_overview_png_returns_valid_warm_paper_images():
+def test_render_overview_png_uses_v16_board_palette():
     now = datetime(2026, 12, 26, 17, 30)
     assignments = [
         make_assignment(
@@ -591,11 +803,28 @@ def test_render_overview_png_returns_valid_warm_paper_images():
         assert image.size == (width, height)
         colors = image.getcolors(maxcolors=1_000_000)
         assert colors is not None
-        assert len(colors) > 50  # gradient, cards, badges and text were drawn
-        assert_warm_paper(image)
-        # Green/gold top bar is kept from the board's palette.
-        assert image.getpixel((0, 0))[:3] == exporter.ACCENT
-        assert image.getpixel((width - 1, 4))[:3] == exporter.GREEN
+        assert len(colors) > 50  # band, cards, badges and text were drawn
+        assert_flat_board_canvas(image, all_layout)
+        # One solid deep-green header band; the old gold/green decorative top
+        # bar is gone, so corner, centre and right edge are the same green.
+        assert rgb_at(image, 0, 0) == exporter.TOPBAR_BG
+        assert rgb_at(image, width // 2, 4) == exporter.TOPBAR_BG
+        assert rgb_at(image, width - 1, 4) == exporter.TOPBAR_BG
+        # No warm paper anywhere: the card surface is pure white and the
+        # canvas around it is the neutral gray-green --paper token.
+        first_card_top = all_layout["content_top"]
+        assert rgb_at(image, exporter.MARGIN_X + 40, first_card_top + 10) == exporter.SURFACE
+        assert rgb_at(image, exporter.MARGIN_X - 12, first_card_top + 10) == exporter.PAPER
+        assert rgb_at(image, width - exporter.MARGIN_X + 12, first_card_top + 10) == exporter.PAPER
+        # The first card has a 1px --line border and a soft neutral shadow
+        # (card radius 10, no 24px bubble, no beige shadow).
+        card_mid_x = exporter.MARGIN_X + exporter.CARD_WIDTH // 2
+        first_height = all_layout["columns"][0][0]["height"]
+        assert rgb_at(image, card_mid_x, first_card_top) == exporter.LINE
+        assert rgb_at(image, card_mid_x, first_card_top + first_height + 2) == exporter.CARD_SHADOW
+        assert rgb_at(image, card_mid_x, first_card_top - 2) == exporter.PAPER
+        # Footer divider is a neutral hairline on paper, not a warm divider.
+        assert rgb_at(image, width // 2, all_layout["footer_divider_y"]) == exporter.LINE
         # Cards and columns fit inside the canvas with the footer below them.
         for column in all_layout["columns"]:
             for index, entry in enumerate(column):
@@ -611,11 +840,6 @@ def test_render_overview_png_returns_valid_warm_paper_images():
             < all_layout["footer_divider_y"]
             < all_layout["footer_text_y"]
             < height
-        )
-        # Card background exists where the first card is placed.
-        assert (
-            image.getpixel((exporter.MARGIN_X + 40, all_layout["content_top"] + 10))[:3]
-            == exporter.CARD_BG
         )
 
     history_layout = exporter.build_export_layout(
@@ -638,7 +862,7 @@ def test_render_overview_png_returns_valid_warm_paper_images():
         assert image.size == (history_width, history_height)
         colors = image.getcolors(maxcolors=1_000_000)
         assert colors is not None and len(colors) > 50
-        assert_warm_paper(image)
+        assert_flat_board_canvas(image, history_layout)
         # The vertical rail and its nodes are really painted at the layout
         # coordinates, and the date column stays left of the rail.
         timeline = history_layout["timeline"]
@@ -653,21 +877,327 @@ def test_render_overview_png_returns_valid_warm_paper_images():
         )
         first_entry = entries[0]
         first_node_y = history_layout["content_top"] + first_entry["node_y"]
-        assert image.getpixel((rail_x, first_node_y))[:3] == exporter.CARD_BG
+        # Brand-green node with a white core; the rail and connector are neutral.
+        assert rgb_at(image, rail_x, first_node_y) == exporter.SURFACE
         assert (
-            image.getpixel((rail_x + exporter.TIMELINE_NODE_RADIUS - 3, first_node_y))[:3]
-            == exporter.ACCENT
+            rgb_at(image, rail_x + exporter.TIMELINE_NODE_RADIUS - 3, first_node_y)
+            == exporter.BRAND
         )
+        connector_x = (rail_x + exporter.TIMELINE_CARD_X) // 2
+        assert rgb_at(image, connector_x, first_node_y) == exporter.TIMELINE_RAIL
         for previous, current in zip(entries, entries[1:]):
             previous_y = history_layout["content_top"] + previous["node_y"]
             current_y = history_layout["content_top"] + current["node_y"]
             midpoint = (previous_y + current_y) // 2
-            assert image.getpixel((rail_x, midpoint))[:3] == exporter.TIMELINE_RAIL
+            assert rgb_at(image, rail_x, midpoint) == exporter.TIMELINE_RAIL
         assert (
             history_layout["content_top"] + entries[-1]["top"] + entries[-1]["height"]
             < history_layout["footer_divider_y"]
             < history_height
         )
+
+
+def test_zero_attachments_never_draw_attachment_zero():
+    """No per-card "附件 0"; real counts still show and zero cards stay clean."""
+    now = datetime(2026, 12, 26, 17, 30)
+    zero = make_assignment(
+        id="zero",
+        title="无附件作业",
+        content="完成练习并按时提交。",
+        subject_name="语文",
+        subject_color="#a94e41",
+        due_date="2026-12-27",
+        due_time="07:50",
+        attachments=[],
+    )
+    with_files = make_assignment(
+        id="files",
+        title="有附件作业",
+        content="完成练习并按时提交。",
+        subject_name="数学",
+        subject_color="#3565a6",
+        level_name="A 层",
+        due_date="2026-12-28",
+        due_time="07:50",
+        attachments=[{"id": 1}, {"id": 2}],
+    )
+    layout = exporter.build_export_layout(
+        [zero, with_files], class_name="高二（3）班", scope="all", now=now
+    )
+    assert [item["id"] for item in layout["items"]] == ["zero", "files"]
+    assert [item["attachments"] for item in layout["items"]] == [0, 2]
+    # Attachments do not change card height; both keep their due-text meta row.
+    for item in layout["items"]:
+        assert item["height"] == (
+            2 * exporter.CARD_PAD
+            + exporter.BADGE_HEIGHT
+            + 16
+            + len(item["title_lines"]) * exporter.TITLE_LINE_HEIGHT
+            + 10
+            + len(item["content_lines"]) * exporter.BODY_LINE_HEIGHT
+            + 16
+            + 1
+            + 16
+            + exporter.META_HEIGHT
+        )
+
+    data = exporter.render_overview_png(
+        [zero, with_files], class_name="高二（3）班", scope="all", now=now
+    )
+    with open_png(data) as image:
+        assert_flat_board_canvas(image, layout)
+        for column_index, item in enumerate(layout["items"]):
+            x = exporter.MARGIN_X + column_index * (
+                exporter.CARD_WIDTH + exporter.COLUMN_GAP
+            )
+            top = layout["content_top"]
+            center_y = top + item["height"] - exporter.CARD_PAD - exporter.META_HEIGHT / 2
+            right = x + exporter.CARD_WIDTH - exporter.CARD_PAD
+            left = x + exporter.CARD_PAD
+            right_box = (
+                int(right - 130),
+                int(center_y - 10),
+                int(right),
+                int(center_y + 10),
+            )
+            right_colors = region_colors(image, right_box)
+            if item["attachments"]:
+                # "附件 2" is drawn in the muted meta colour.
+                assert right_colors != {exporter.SURFACE}, item["id"]
+                assert exporter.MUTED in right_colors, item["id"]
+            else:
+                # Zero attachments leave the right meta area pure white.
+                assert right_colors == {exporter.SURFACE}, item["id"]
+            # The due text (普通文字) still lives on the left of the meta row.
+            due_box = (
+                int(left),
+                int(center_y - 10),
+                int(left + 260),
+                int(center_y + 10),
+            )
+            due_colors = region_colors(image, due_box)
+            assert exporter.INK_SOFT in due_colors, item["id"]
+
+
+def test_history_cards_shed_per_row_overdue_tag_and_repeated_deadline():
+    """History rows carry no red "已截止" pill and do not repeat the deadline."""
+    now = datetime(2026, 12, 29, 21, 45)
+    items = sample_history_items()
+    layout = exporter.build_export_layout(
+        items, class_name="高二（3）班", scope="history", now=now
+    )
+    entries = layout["timeline"]["entries"]
+    layout_items = layout["items"]
+    # h1 (index 0) has 2 attachments -> keeps a meta row for the attachment only;
+    # h2 (index 1) has none -> no divider/meta row at all.
+    assert layout_items[0]["attachments"] == 2
+    assert layout_items[1]["attachments"] == 0
+    assert layout_items[0]["height"] == (
+        2 * exporter.TIMELINE_CARD_PAD
+        + exporter.BADGE_HEIGHT
+        + 16
+        + len(layout_items[0]["title_lines"]) * exporter.TITLE_LINE_HEIGHT
+        + 10
+        + len(layout_items[0]["content_lines"]) * exporter.BODY_LINE_HEIGHT
+        + 16
+        + 1
+        + 16
+        + exporter.META_HEIGHT
+    )
+    assert layout_items[1]["height"] == (
+        2 * exporter.TIMELINE_CARD_PAD
+        + exporter.BADGE_HEIGHT
+        + 16
+        + len(layout_items[1]["title_lines"]) * exporter.TITLE_LINE_HEIGHT
+        + 10
+        + len(layout_items[1]["content_lines"]) * exporter.BODY_LINE_HEIGHT
+    )
+    # The deadline data is still available to tests/callers (and drawn in the
+    # left date/time column), but never repeated as a per-row tag.
+    for item in layout_items:
+        assert "已截止" not in json.dumps(item, ensure_ascii=False)
+        assert item["due_text"].startswith("截止 ")
+
+    data = exporter.render_overview_png(
+        items, class_name="高二（3）班", scope="history", now=now
+    )
+    with open_png(data) as image:
+        assert_flat_board_canvas(image, layout)
+        timeline = layout["timeline"]
+        card_x = timeline["card_x"]
+        card_w = timeline["card_width"]
+        # (a) The area where the red "已截止" pill used to sit (right side of the
+        # badge row) is plain white for every row.
+        for entry in entries:
+            card_top = layout["content_top"] + entry["top"]
+            badge_cy = card_top + exporter.TIMELINE_CARD_PAD + exporter.BADGE_HEIGHT // 2
+            right = card_x + card_w - exporter.TIMELINE_CARD_PAD
+            badge_box = (
+                int(right - 130),
+                int(badge_cy - 10),
+                int(right),
+                int(badge_cy + 10),
+            )
+            assert region_colors(image, badge_box) == {exporter.SURFACE}, entry["index"]
+        # (b) No red pills or red deadline text in the content area; the only
+        # semantic red is the single header "已截止 N 项" count chip.
+        content_box = (
+            0,
+            layout["content_top"],
+            exporter.CANVAS_WIDTH,
+            layout["content_top"] + layout["content_height"] + 8,
+        )
+        content_colors = region_colors(image, content_box)
+        assert exporter.DANGER not in content_colors
+        assert exporter.DANGER_SOFT not in content_colors
+        band_bottom = layout["content_top"] - exporter.HEADER_CONTENT_GAP
+        band_colors = region_colors(image, (0, 0, exporter.CANVAS_WIDTH, band_bottom))
+        assert exporter.DANGER in band_colors
+        assert exporter.DANGER_SOFT in band_colors
+        # (c) h1 shows "附件 2" on the right of its meta row, while the left side
+        # (where "截止 2026-…" used to repeat the date column) stays white.
+        first = entries[0]
+        first_top = layout["content_top"] + first["top"]
+        first_center_y = (
+            first_top
+            + first["height"]
+            - exporter.TIMELINE_CARD_PAD
+            - exporter.META_HEIGHT / 2
+        )
+        left = card_x + exporter.TIMELINE_CARD_PAD
+        right = card_x + card_w - exporter.TIMELINE_CARD_PAD
+        repeated_due_box = (
+            int(left),
+            int(first_center_y - 10),
+            int(left + 360),
+            int(first_center_y + 10),
+        )
+        assert region_colors(image, repeated_due_box) == {exporter.SURFACE}
+        attachment_box = (
+            int(right - 130),
+            int(first_center_y - 10),
+            int(right),
+            int(first_center_y + 10),
+        )
+        attachment_colors = region_colors(image, attachment_box)
+        assert attachment_colors != {exporter.SURFACE}
+        assert exporter.MUTED in attachment_colors
+        # (d) h2 has no meta row: its bottom area is plain white card and the
+        # neutral shadow starts right below the card border.
+        second = entries[1]
+        second_bottom = layout["content_top"] + second["top"] + second["height"]
+        middle_x = card_x + card_w // 2
+        assert rgb_at(image, middle_x, second_bottom - 8) == exporter.SURFACE
+        assert rgb_at(image, middle_x, second_bottom) == exporter.LINE
+        assert rgb_at(image, middle_x, second_bottom + 2) == exporter.CARD_SHADOW
+        assert (
+            rgb_at(
+                image,
+                middle_x,
+                second_bottom + exporter.TIMELINE_CARD_SHADOW_OFFSET + 2,
+            )
+            == exporter.PAPER
+        )
+
+
+def test_long_class_name_wraps_in_band_without_overlapping_cards():
+    now = datetime(2026, 12, 29, 21, 45)
+    long_name = "高二（3）班" * 5 + "物理竞赛实验班"
+    assert len(long_name) <= CLASS_NAME_MAX_LENGTH
+    active = make_assignment(due_date="2026-12-30", due_time="08:30")
+    short_layout = exporter.build_export_layout(
+        [active], class_name="高二（3）班", scope="all", now=now
+    )
+    layout = exporter.build_export_layout(
+        [active], class_name=long_name, scope="all", now=now
+    )
+    assert layout["header"]["title"] == f"{long_name} 作业总览"
+    assert len(layout["header"]["title_lines"]) == 2
+    assert all(line.strip() for line in layout["header"]["title_lines"])
+    band_bottom = layout["content_top"] - exporter.HEADER_CONTENT_GAP
+    short_band_bottom = short_layout["content_top"] - exporter.HEADER_CONTENT_GAP
+    assert band_bottom > short_band_bottom
+    data = exporter.render_overview_png(
+        [active], class_name=long_name, scope="all", now=now
+    )
+    with open_png(data) as image:
+        assert image.size == (exporter.CANVAS_WIDTH, layout["height"])
+        fonts = exporter._build_fonts()
+        max_title_width = (
+            exporter.CANVAS_WIDTH
+            - 2 * exporter.MARGIN_X
+            + exporter._text_em(fonts.header)
+        )
+        for line in layout["header"]["title_lines"]:
+            assert exporter._text_width(fonts.header, line) <= max_title_width, line
+        assert rgb_at(image, 16, band_bottom - 1) == exporter.TOPBAR_BG
+        assert rgb_at(image, 16, band_bottom) == exporter.PAPER
+        assert_flat_board_canvas(image, layout)
+        # The card starts below the taller band; nothing is overlapped by it.
+        assert (
+            rgb_at(image, exporter.MARGIN_X + 40, layout["content_top"] + 10)
+            == exporter.SURFACE
+        )
+        assert rgb_at(image, exporter.MARGIN_X + 40, band_bottom + 4) == exporter.PAPER
+
+
+def test_wrap_text_keeps_words_and_punctuation_attached():
+    """Long titles/contents never strand punctuation or split numbers/words."""
+    fonts = exporter._build_fonts()
+    title_width = exporter.TIMELINE_CARD_WIDTH - 2 * exporter.TIMELINE_CARD_PAD
+    title = "“一二·九”主题班会观后感（超长标题示例，用于验证自动换行与布局不重叠）"
+    title_lines = exporter._wrap_text(
+        title, fonts.title, title_width, exporter.TITLE_MAX_LINES
+    )
+    assert title_lines and "".join(title_lines) == title
+    for line in title_lines:
+        assert not line.startswith(("）", "。", "，", "、", "；", "：", "”"))
+        assert not line.endswith(("（", "“", "《", "【"))
+
+    content_width = exporter.CARD_WIDTH - 2 * exporter.CARD_PAD
+    content = (
+        "实验报告需要包含实验目的、步骤、数据记录与误差分析，字数不少于 300 字。"
+        "请在周五前交给班长。"
+    )
+    content_lines = exporter._wrap_text(
+        content, fonts.body, content_width, exporter.CONTENT_MAX_LINES
+    )
+    assert content_lines
+    # Only wrap-boundary spaces may disappear; all real characters survive.
+    assert "".join(content_lines).replace(" ", "") == content.replace(" ", "")
+    assert any("300" in line for line in content_lines)  # numbers are not split
+    for line in content_lines:
+        assert not line.startswith(("。", "，", "、", "；", "："))
+        assert not line.endswith(("（", "“", "《", "【"))
+        assert (
+            exporter._text_width(fonts.body, line)
+            <= content_width + exporter._text_em(fonts.body)
+        )
+
+    # Latin words stay whole even at a narrow width.
+    words = exporter._wrap_text("请完成 Unit 5 单词表并背诵。", fonts.body, 190, 8)
+    assert any("Unit" in line for line in words), words
+    assert all(
+        exporter._text_width(fonts.body, line)
+        <= 190 + exporter._text_em(fonts.body)
+        for line in words
+    )
+
+    # Over-long text is clipped to the line cap with an ellipsis.
+    long_text = "这是一段很长的作业内容，用来验证自动换行、截断与省略号。" * 12
+    clipped = exporter._wrap_text(
+        long_text, fonts.body, content_width, exporter.CONTENT_MAX_LINES
+    )
+    assert len(clipped) == exporter.CONTENT_MAX_LINES
+    assert clipped[-1].endswith("…")
+    assert (
+        exporter._text_width(fonts.body, clipped[-1]) <= content_width
+    )
+    assert all(
+        exporter._text_width(fonts.body, line)
+        <= content_width + exporter._text_em(fonts.body)
+        for line in clipped
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -689,9 +1219,13 @@ def test_history_timeline_groups_by_date_orders_desc_and_never_overlaps():
     )
     assert layout["empty"] is False
     assert layout["header"]["title"] == "高二（3）班 历史作业时间轴"
-    assert layout["header"]["subtitle"] == (
-        "已截止作业按截止时间倒序 · 共 5 项 · 生成于 21:45"
-    )
+    assert layout["header"]["subtitle_parts"] == [
+        "2026年12月29日 星期二",
+        "按截止时间倒序",
+        "生成于 21:45",
+    ]
+    assert layout["header"]["subtitle"] == "2026年12月29日 星期二 按截止时间倒序 生成于 21:45"
+    assert layout["header"]["chips"] == ["已截止 5 项"]
     items = layout["items"]
     assert [item["id"] for item in items] == ["h1", "h2", "h3", "h4", "h5"]
     assert all(item["id"] not in {"a1", "u1"} for item in items)
@@ -783,18 +1317,22 @@ def test_history_timeline_groups_by_date_orders_desc_and_never_overlaps():
     with open_png(data) as image:
         colors = image.getcolors(maxcolors=1_000_000)
         assert colors is not None and len(colors) > 50
-        assert_warm_paper(image)
+        assert_flat_board_canvas(image, layout)
         rail_x = timeline["rail_x"]
         # Big node for the first row of a group; small node for the second row.
         first_node_y = layout["content_top"] + entries[0]["node_y"]
         second_node_y = layout["content_top"] + entries[1]["node_y"]
-        assert image.getpixel((rail_x, first_node_y))[:3] == exporter.CARD_BG
-        assert image.getpixel((rail_x, second_node_y))[:3] == exporter.TIMELINE_NODE_SMALL
+        assert rgb_at(image, rail_x, first_node_y) == exporter.SURFACE
+        assert (
+            rgb_at(image, rail_x + exporter.TIMELINE_NODE_RADIUS - 3, first_node_y)
+            == exporter.BRAND
+        )
+        assert rgb_at(image, rail_x, second_node_y) == exporter.TIMELINE_NODE_SMALL
         for previous, current in zip(entries, entries[1:]):
             midpoint = (
                 layout["content_top"] + previous["node_y"] + layout["content_top"] + current["node_y"]
             ) // 2
-            assert image.getpixel((rail_x, midpoint))[:3] == exporter.TIMELINE_RAIL
+            assert rgb_at(image, rail_x, midpoint) == exporter.TIMELINE_RAIL
 
 
 def test_history_timeline_grows_with_many_entries_and_handles_long_text():
@@ -891,9 +1429,28 @@ def test_history_empty_state_and_full_font_fallback():
     assert width == 1600
     assert height == layout["height"] >= exporter.MIN_CANVAS_HEIGHT
     assert len(data) > 5_000
+    assert layout["header"]["chips"] == ["已截止 0 项"]
+    assert layout["header"]["subtitle_parts"] == [
+        "2026年12月5日 星期六",
+        "生成于 09:00",
+    ]
     with open_png(data) as image:
         assert image.size == (width, height)
         assert image.mode == "RGB"
+        assert_flat_board_canvas(image, layout)
+        # Empty state: white card + brand-soft document icon tile + friendly copy.
+        center_x = exporter.CANVAS_WIDTH // 2
+        card_top = layout["content_top"]
+        assert rgb_at(image, center_x, card_top + 10) == exporter.SURFACE
+        assert rgb_at(image, center_x, card_top + 60) == exporter.BRAND_SOFT
+        assert rgb_at(image, center_x, card_top + 140) == exporter.SURFACE
+        assert rgb_at(image, center_x, card_top + exporter.EMPTY_CARD_HEIGHT - 10) == exporter.SURFACE
+        band_colors = region_colors(
+            image, (0, 0, exporter.CANVAS_WIDTH, card_top - exporter.HEADER_CONTENT_GAP)
+        )
+        assert exporter.TOPBAR_CHIP_BG in band_colors  # muted "已截止 0 项" chip
+        assert exporter.DANGER not in band_colors  # zero count is not red
+        assert exporter.BRAND_SOFT not in band_colors
 
     # Empty active overview when every assignment is already overdue.
     overdue_only = [
@@ -913,6 +1470,20 @@ def test_history_empty_state_and_full_font_fallback():
     assert empty_all[:8] == PNG_SIGNATURE
     assert png_dimensions(empty_all)[0] == 1600
     assert len(empty_all) > 5_000
+    assert all_layout["header"]["chips"] == ["未截止 0 项"]
+    with open_png(empty_all) as image:
+        assert image.size == (exporter.CANVAS_WIDTH, all_layout["height"])
+        assert_flat_board_canvas(image, all_layout)
+        center_x = exporter.CANVAS_WIDTH // 2
+        card_top = all_layout["content_top"]
+        assert rgb_at(image, center_x, card_top + 10) == exporter.SURFACE
+        assert rgb_at(image, center_x, card_top + 60) == exporter.BRAND_SOFT
+        band_colors = region_colors(
+            image, (0, 0, exporter.CANVAS_WIDTH, card_top - exporter.HEADER_CONTENT_GAP)
+        )
+        assert exporter.TOPBAR_CHIP_BG in band_colors  # muted "未截止 0 项" chip
+        assert exporter.DANGER not in band_colors
+        assert exporter.BRAND_SOFT not in band_colors
 
 
 # ---------------------------------------------------------------------------
