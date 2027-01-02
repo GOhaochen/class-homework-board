@@ -85,6 +85,7 @@ PY
 
 - `wineserver` 需要 `/run/user/1000/wine`，但沙箱把 `/run/user/1000` 设为只读。解决：用 `unshare -r -m` 新建 user+mount namespace，在其中 `mount -t tmpfs tmpfs /run/user/1000`，再设置 `XDG_RUNTIME_DIR=/run/user/1000`；`XAUTHORITY` 可复制到工作区一份。`unshare -r -m` 本身可用，无需 root。
 - 工作区路径含中文（`文档`），`makensis.exe` 与默认 `Z:` 路径会乱码导致 `File` 找不到。解决：在同一个 userns 里 `mount --bind "$ROOT" /run/user/1000/chb`，用 ASCII 路径 `Z:\run\user\1000\chb\...` 传入 `-DPAYLOAD` / `-DOUTDIR` / `-DICON` / `-DSTOP_SCRIPT` 与脚本路径。
+- **禁用 `winemenubuilder`，避免污染宿主机应用菜单**（2027-01-02 实测问题）：Wine 的 `winemenubuilder` 会把测试安装创建的 Windows 开始菜单快捷方式导出为宿主 `~/.local/share/applications/wine/Programs/班级作业板/` 下的 `.desktop`，并在 GNOME 应用列表里生成 4 个重复的“班级作业板/大屏模式/教师快速上手/卸载 班级作业板”条目与图标。解决：所有 Wine/NSIS 调用（`with-wine.sh`、`build-payload.sh`、`nsis-compile.sh`、`run-wine-smoke-v160.sh`、`wine-smoke-inner.sh`）统一 `export WINEDLLOVERRIDES="winemenubuilder.exe=d"`（保留 `mscoree,mshtml=`）；冒烟脚本收尾**只清理** `~/.local/share/applications/wine/Programs/班级作业板` 及其 `.desktop` 的 `Icon=` 对应图标（`~/.local/share/icons/hicolor/*/apps/<icon>.*`），再运行 `update-desktop-database`/`gtk-update-icon-cache`（如可用），**不删除其他 Wine 应用**（CAROTMAS / Akko Hub / 天学网 等）；若曾中断，先 `pgrep -af 'wineserver|pythonw|makensis|wine64'` 确认无残留进程再重跑。
 - 本机辅助脚本 `with-wine.sh` 封装 userns + tmpfs + bind mount，并保留当前目录映射；`nsis-compile.sh` 调用官方 3.13 编译 `full|update`。官方 3.13 编译命令等价于：
 
 ```bash
